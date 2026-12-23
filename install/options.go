@@ -42,6 +42,7 @@ type Options struct {
 	Password string // empty: one is made
 	Samples  string // how much sample data, a Size; empty: not said, which means none
 	Lang     string // the person's; empty: not said
+	Upgrade  bool   // from an older version: an installation is not taken to a new one unasked
 }
 
 const (
@@ -117,6 +118,7 @@ type State struct {
 	Version string    `json:"version"`
 	Samples string    `json:"samples,omitempty"`
 	Lang    string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
+	Backup  string    `json:"backup,omitempty"` // the last copy of the database
 	NodeID  string    `json:"nodeId,omitempty"` // of the container that is the cluster
 	Making  bool      `json:"making,omitempty"` // the cluster was being created
 	Since   time.Time `json:"since"`

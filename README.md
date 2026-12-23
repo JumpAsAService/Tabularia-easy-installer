@@ -33,6 +33,7 @@ data. To install from a script:
 |---|---|
 | `install` | installs, or completes an installation that was interrupted |
 | `ui` | the same, in the browser |
+| `upgrade` | takes an installation to the version this installer carries; the data stays |
 | `check` | looks at this computer, changes nothing |
 | `status` | says how the installation is |
 | `stop`, `start` | frees the memory and takes it back; the data stays |
@@ -58,6 +59,29 @@ Tabularia can be used while they arrive, and they keep arriving if you close the
 To add them to an installation that has none: `tabularia-installer install --samples small`.
 
 If something stops it, run `install` again: it recognises what is already there and goes on.
+
+## Upgrade
+
+Each version of the installer carries one version of Tabularia. To upgrade, download the new
+one: the page offers the upgrade, and in the terminal it is
+
+    tabularia-installer upgrade
+
+1. It downloads the new images while Tabularia goes on working.
+2. It saves a copy of the database in the installation's folder, under `backups`, and reads it
+   to the end. If the copy fails, nothing has been changed.
+3. It upgrades Tabularia, waits until every part of the new version answers, and removes the
+   old images.
+
+Projects, flows, connections and data stay where they are. If something stops it, run
+`upgrade` again: it goes on from there, and keeps the first copy.
+
+- The copy is of the database: projects, flows, connections, users. It is a PostgreSQL archive,
+  for `pg_restore`. The data of the datasources is not in it, and the upgrade does not touch it.
+- It never goes back: an older installer refuses a newer installation.
+- It upgrades only what it installed.
+- `uninstall` removes the copies too.
+- Let the flows that are running finish first: the upgrade restarts what runs them.
 
 ## Good to know
 

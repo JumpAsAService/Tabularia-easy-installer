@@ -100,6 +100,9 @@ func Steps(o Options, h Home) []engine.Step {
 				return engine.M("done.cluster", "name", o.Name), clusterThere(ctx, o, h) && base(ctx, h) == nil
 			},
 			Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+				if o.Upgrade { // there is one, with the data in it: it is only not answering
+					return engine.Msg{}, engine.Fail("cluster_failed", errors.New("the cluster is there and does not answer"))
+				}
 				if err := makeCluster(ctx, o, h, r); err != nil {
 					return engine.Msg{}, err
 				}
@@ -163,6 +166,11 @@ func Steps(o Options, h Home) []engine.Step {
 				if err != nil {
 					return engine.Msg{}, err
 				}
+				if st, err := h.State(); o.Upgrade && err == nil && st != nil {
+					if err := st.version(Version, h); err != nil {
+						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+					}
+				}
 				return engine.M("done.app", "version", Version), nil
 			}},
 
@@ -171,8 +179,16 @@ func Steps(o Options, h Home) []engine.Step {
 			if err := answers(ctx, o.Port, 2*time.Minute); err != nil {
 				return engine.Msg{}, engine.Fail("no_answer", err, "url", URL(o.Port))
 			}
+			if refs, err := chartImages(v); o.Upgrade && err == nil {
+				sweep(ctx, node, append(refs, samplesImages()...))
+			}
 			return engine.M("done.open", "url", URL(o.Port)), nil
 		}},
+	}
+	if o.Upgrade { // the sample data stays as it is
+		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
+		steps[i].Needs = append(steps[i].Needs, StepBackup)
+		return slices.Insert(steps, i, backupStep(h))
 	}
 	if o.size().ID != "" {
 		steps = append(steps, samplesStep(o, h))

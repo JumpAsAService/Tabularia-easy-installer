@@ -196,7 +196,10 @@ func (t *tally) sum() (cur, tot int64) {
 // container is what docker says of the node; nil when there is none.
 type container struct {
 	ID    string
-	State struct{ Running bool }
+	State struct {
+		Running   bool
+		StartedAt time.Time
+	}
 }
 
 func inspect(ctx context.Context, name string) (*container, error) {

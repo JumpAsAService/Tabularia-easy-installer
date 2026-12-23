@@ -109,12 +109,14 @@ func Main(args []string) int {
 		return a.check(ctx)
 	case "install":
 		return a.install(ctx)
+	case "upgrade":
+		return a.upgrade(ctx)
 	case "ui":
 		return a.ui(ctx)
 	case "status":
 		return a.status(ctx)
 	case "start":
-		return a.operate(ctx, a.w.T("ui.start"), install.StartSteps(a.opts.Name, a.home), a.back)
+		return a.operate(ctx, a.w.T("ui.start"), install.StartSteps(a.opts.Name, a.home), func(p palette) { a.back(p, a.w.T("ui.running_now")) })
 	case "stop":
 		return a.operate(ctx, a.w.T("ui.stop"), install.StopSteps(a.opts.Name, a.home), func(p palette) {
 			a.say("\n  %s\n  %s\n", a.w.T("ui.stopped_ok"), ink(p.muted, a.w.T("cli.start_with", "command", a.command("start"))))
@@ -164,9 +166,19 @@ func (a *app) fail(err error) int {
 func (a *app) failed(p palette, pr *engine.Problem) {
 	lipgloss.Fprintf(os.Stderr, "\n%s\n", indent(p.problem(a.w, pr, a.width()-2), 2))
 	if pr.Detail != "" && pr.Code != "stopped" {
-		lipgloss.Fprintf(os.Stderr, "\n%s\n", indent(ink(p.muted, wrap(pr.Detail, a.width()-4)), 4))
+		lipgloss.Fprintf(os.Stderr, "\n%s\n", indent(ink(p.muted, shorten(wrap(pr.Detail, a.width()-4), 14)), 4))
 	}
 	fmt.Fprintln(os.Stderr)
+}
+
+// shorten keeps the first lines: Kubernetes can answer with hundreds, and what to do next
+// must stay on the screen. --json and the page have them all.
+func shorten(s string, lines int) string {
+	l := strings.Split(s, "\n")
+	if len(l) <= lines {
+		return s
+	}
+	return strings.Join(l[:lines-1], "\n") + fmt.Sprintf("\n… +%d", len(l)-lines+1)
 }
 
 func (a *app) help() {
@@ -180,6 +192,7 @@ func (a *app) help() {
 	}
 	list(w.T("cli.commands"), [][2]string{
 		{"install", w.T("cli.help_install")}, {"ui", w.T("cli.help_ui")}, {"check", w.T("cli.help_check")},
+		{"upgrade", w.T("cli.help_upgrade", "version", install.Version)},
 		{"status", w.T("cli.help_status")}, {"stop", w.T("cli.help_stop")}, {"start", w.T("cli.help_start")},
 		{"uninstall", w.T("cli.help_uninstall")}, {"version", w.T("cli.help_version")},
 	})
@@ -194,6 +207,7 @@ func (a *app) help() {
 
 func (a *app) check(ctx context.Context) int {
 	o, _ := install.Settled(a.opts, a.home)
+	o.Upgrade = install.Upgradable(a.home)
 	checks := install.Checks(ctx, o, a.home)
 	code := 0
 	for _, c := range checks {
@@ -242,6 +256,35 @@ func (a *app) install(ctx context.Context) int {
 	return a.operate(ctx, a.w.T("ui.title"), install.Steps(o, a.home), a.ready)
 }
 
+// upgrade takes an older installation to the version this installer carries.
+func (a *app) upgrade(ctx context.Context) int {
+	o, there := install.Settled(a.opts, a.home)
+	if !there {
+		return a.fail(engine.Fail("not_installed", nil))
+	}
+	o.Upgrade = true
+	if st, err := a.home.State(); err == nil && st.Version == install.Version {
+		if a.json {
+			return 0
+		}
+		a.say("\n  %s %s\n\n", ink(a.palette().good, markDone), a.w.T("ui.up_to_date", "version", install.Version))
+		return 0
+	}
+	return a.operate(ctx, a.w.T("ui.upgrade", "version", install.Version), install.Steps(o, a.home), func(p palette) {
+		a.back(p, a.w.T("ui.upgraded", "version", install.Version))
+		a.say("%s    %s\n\n", a.copyAt(p), ink(p.muted, install.ReleaseURL(install.Version)))
+	})
+}
+
+// copyAt says where the copy of the database is, when there is one.
+func (a *app) copyAt(p palette) string {
+	st, err := a.home.State()
+	if err != nil || st == nil || st.Backup == "" {
+		return ""
+	}
+	return indent(ink(p.muted, wrap(a.w.T("ui.copy_at"), a.width()-6)), 4) + "\n    " + st.Backup + "\n\n"
+}
+
 // operate runs steps in the way that suits where the output goes, then tells the end.
 func (a *app) operate(ctx context.Context, title string, steps []engine.Step, after func(palette)) int {
 	if a.json {
@@ -260,8 +303,15 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 	if err != nil {
 		pr := engine.AsProblem(err)
 		a.failed(p, pr)
-		if st, _ := a.home.State(); st != nil && title == a.w.T("ui.title") {
+		if pr.Code == "newer_here" {
+			return 1 // nothing this program can go on with
+		}
+		if pr.Code == "older_here" {
+			a.say("  %s\n\n", a.w.T("cli.upgrade_with", "version", install.Version, "command", a.command("upgrade")))
+		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.title") {
 			a.say("  %s\n\n", ink(p.muted, a.w.T("cli.go_on", "command", a.command("install"))))
+		} else if title == a.w.T("ui.upgrade", "version", install.Version) {
+			a.say("%s  %s\n\n", a.copyAt(p), ink(p.muted, a.w.T("cli.go_on", "command", a.command("upgrade"))))
 		}
 		return 1
 	}
@@ -309,14 +359,14 @@ func (a *app) samples() string {
 	return s.Samples
 }
 
-// back is the end of a start: who starts it again knows the rest already.
-func (a *app) back(p palette) {
+// back is the end of a start or an upgrade: who does it knows the rest already.
+func (a *app) back(p palette, title string) {
 	st, _ := a.home.State()
 	if st == nil {
 		return
 	}
 	url := install.URL(st.Port)
-	a.say("\n  %s %s\n\n    %s\n    %s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")),
+	a.say("\n  %s %s\n\n    %s\n    %s\n\n", ink(p.good, markDone), bold(title),
 		lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url), st.Email)
 	if !a.plain && !a.quiet && !a.yes {
 		OpenBrowser(url)
@@ -360,6 +410,9 @@ func (a *app) status(ctx context.Context) int {
 	}
 	if s.Samples == install.SamplesFailed {
 		next = w.T("cli.samples_with", "command", a.command("install"))
+	}
+	if s.Upgrade != "" {
+		next = w.T("cli.upgrade_with", "version", s.Upgrade, "command", a.command("upgrade"))
 	}
 	if next != "" {
 		a.say("\n    %s\n", next)

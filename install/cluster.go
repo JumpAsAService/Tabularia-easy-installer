@@ -21,10 +21,6 @@ func nodeName(cluster string) string { return cluster + "-control-plane" }
 const doorPort = 30080
 
 func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) error {
-	r.Note(engine.M("note.node_image"))
-	if err := pullOnHost(ctx, defaults.Image, r); err != nil {
-		return err
-	}
 	st, err := h.State()
 	if err != nil {
 		return err
@@ -36,11 +32,18 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		if !st.Making && st.NodeID != node.ID {
 			return engine.Fail("cluster_not_ours", nil, "name", o.Name)
 		}
+		if !st.Making { // it was finished once, so there may be data in it
+			return engine.Fail("cluster_failed", errors.New("the cluster is there and does not answer"))
+		}
 		// left half made by an interruption, or never got ready: there is nothing in it
 		r.Note(engine.M("note.cluster_again"))
 		if err := kind.Delete(o.Name, h.Kubeconfig()); err != nil {
 			return engine.Fail("cluster_failed", err)
 		}
+	}
+	r.Note(engine.M("note.node_image"))
+	if err := pullOnHost(ctx, defaults.Image, r); err != nil {
+		return err
 	}
 	st.Making, st.NodeID = true, ""
 	if err := h.write("state.json", st); err != nil {
@@ -98,10 +101,6 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	if err != nil || node == nil {
 		return engine.Fail("cluster_failed", errors.Join(err, errors.New("the node is not there")))
 	}
-	st.Making, st.NodeID = false, node.ID
-	if err := h.write("state.json", st); err != nil {
-		return err
-	}
 	r.Note(engine.M("note.kind_wait"))
 	k, err := connect(h)
 	if err != nil {
@@ -109,6 +108,10 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	}
 	if err := k.waitNode(ctx, 3*time.Minute); err != nil {
 		return engine.Fail("cluster_failed", err)
+	}
+	st.Making, st.NodeID = false, node.ID // from here on it is never made again
+	if err := h.write("state.json", st); err != nil {
+		return err
 	}
 	return nil
 }
@@ -132,7 +135,13 @@ func clusterThere(ctx context.Context, o Options, h Home) bool {
 	if err != nil {
 		return false
 	}
-	return k.waitAPI(ctx, 90*time.Second) == nil
+	if k.waitAPI(ctx, 90*time.Second) != nil {
+		return false
+	}
+	if node, err = inspect(ctx, node.ID); err == nil && node != nil {
+		k.waitFresh(ctx, node.State.StartedAt, 90*time.Second)
+	}
+	return true
 }
 
 // kindLog turns kind's own story into notes and log lines.

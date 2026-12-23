@@ -33,6 +33,8 @@ type Status struct {
 	Since   time.Time `json:"since,omitzero"`
 	Memory  int64     `json:"memory,omitempty"` // bytes in use now
 	Files   string    `json:"files,omitempty"`
+	Upgrade string    `json:"upgrade,omitempty"` // the newer version this installer carries
+	Backup  string    `json:"backup,omitempty"`  // the last copy of the database
 	Samples string    `json:"samples,omitempty"` // loading, ready or failed; empty: none here
 }
 
@@ -43,6 +45,10 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 		return s, err
 	}
 	s.URL, s.Email, s.Version, s.Since, s.Files = URL(st.Port), st.Email, st.Version, st.Since, string(h)
+	s.Backup = st.Backup
+	if st.against() < 0 {
+		s.Upgrade = Version
+	}
 	node, err := inspect(ctx, nodeName(name))
 	if err != nil {
 		return s, engine.Fail("docker_stopped", err)
@@ -183,6 +189,9 @@ func RemoveSteps(name string, h Home) []engine.Step {
 				if err := os.Remove(h.file(f)); err != nil && !os.IsNotExist(err) {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}
+			}
+			if err := os.RemoveAll(h.backups()); err != nil { // of no use without the keys
+				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 			}
 			os.Remove(string(h)) // only if nothing else was put there
 			return engine.M("done.files"), nil

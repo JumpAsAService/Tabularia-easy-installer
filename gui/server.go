@@ -190,7 +190,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	reply(w, http.StatusOK, map[string]any{
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
-		"sizes": install.Sizes, "version": install.Version, "build": s.build, "guides": install.GuidesURL,
+		"sizes": install.Sizes, "version": install.Version, "build": s.build, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
 		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "minPassword": install.MinPassword},
 		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "keysFile": s.home.KeysFile(),
 	})
@@ -259,6 +259,14 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.opts = o
+		steps = install.Steps(o, s.home)
+	case "upgrade":
+		o, there := install.Settled(s.opts, s.home)
+		if !there {
+			reply(w, http.StatusUnprocessableEntity, nil)
+			return
+		}
+		o.Upgrade = true
 		steps = install.Steps(o, s.home)
 	case "start":
 		steps = install.StartSteps(s.opts.Name, s.home)

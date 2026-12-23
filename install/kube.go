@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,10 +14,12 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -33,6 +36,7 @@ const (
 type clients struct {
 	kubernetes.Interface
 	dyn dynamic.Interface
+	cfg *rest.Config
 }
 
 // connect reads the installation's own kubeconfig: the person's one is never opened.
@@ -50,7 +54,7 @@ func connect(h Home) (*clients, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &clients{set, dyn}, nil
+	return &clients{set, dyn, cfg}, nil
 }
 
 func (k *clients) waitAPI(ctx context.Context, limit time.Duration) error {
@@ -65,6 +69,31 @@ func (k *clients) waitAPI(ctx context.Context, limit time.Duration) error {
 			return err
 		}
 	}
+}
+
+// waitFresh waits until nothing is told any more of what ran before the node started. Until
+// then everything looks up, as it was when the node was stopped. What does not change in
+// time is left to the steps, which know what to say.
+func (k *clients) waitFresh(ctx context.Context, boot time.Time, limit time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for {
+		old := false
+		for _, ns := range []string{depsNS, appNS} {
+			pods, err := k.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{})
+			old = old || err != nil || slices.ContainsFunc(pods.Items, func(p corev1.Pod) bool { return stale(&p, boot) })
+		}
+		if !old || pause(ctx, time.Second) != nil {
+			return
+		}
+	}
+}
+
+// stale: a container is said to run since before its node.
+func stale(p *corev1.Pod, boot time.Time) bool {
+	return slices.ContainsFunc(p.Status.ContainerStatuses, func(c corev1.ContainerStatus) bool {
+		return c.State.Running != nil && c.State.Running.StartedAt.Time.Before(boot.Truncate(time.Second))
+	})
 }
 
 // waitNode waits for the one node to be able to take work.
@@ -140,12 +169,32 @@ func (k *clients) secret(ctx context.Context, name string, values map[string]str
 	return nil
 }
 
+// available: the pods asked for are the new ones, they answer, and no old one is left to
+// answer in their place.
 func available(d *appsv1.Deployment) bool {
 	want := int32(1)
 	if d.Spec.Replicas != nil {
 		want = *d.Spec.Replicas
 	}
-	return d.Status.ObservedGeneration >= d.Generation && d.Status.UpdatedReplicas >= want && d.Status.AvailableReplicas >= want
+	s := d.Status
+	return s.ObservedGeneration >= d.Generation && s.UpdatedReplicas >= want && s.Replicas <= s.UpdatedReplicas && s.AvailableReplicas >= want
+}
+
+// answering: the pods say so too. After the node was stopped a Deployment goes on telling
+// how it was before, until whoever writes it is up again.
+func answering(d *appsv1.Deployment, pods []corev1.Pod) bool {
+	of, err := metav1.LabelSelectorAsSelector(d.Spec.Selector)
+	if err != nil {
+		return false
+	}
+	ready := int32(0)
+	for _, p := range pods {
+		cs := p.Status.ContainerStatuses
+		if of.Matches(labels.Set(p.Labels)) && len(cs) > 0 && !slices.ContainsFunc(cs, func(c corev1.ContainerStatus) bool { return !c.Ready }) {
+			ready++
+		}
+	}
+	return d.Spec.Replicas == nil && ready > 0 || d.Spec.Replicas != nil && ready >= *d.Spec.Replicas
 }
 
 // waitFor waits until the Deployments of a namespace that match are available, telling
@@ -156,10 +205,14 @@ func (k *clients) waitFor(ctx context.Context, ns, selector string, limit time.D
 	var last error
 	for {
 		ds, err := k.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+		var pods *corev1.PodList
+		if err == nil {
+			pods, err = k.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+		}
 		if err == nil && len(ds.Items) > 0 {
 			ready, waiting := 0, []string{}
 			for i := range ds.Items {
-				if available(&ds.Items[i]) {
+				if available(&ds.Items[i]) && answering(&ds.Items[i], pods.Items) {
 					ready++
 				} else {
 					waiting = append(waiting, component(&ds.Items[i]))

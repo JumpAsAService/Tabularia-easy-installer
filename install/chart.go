@@ -16,8 +16,14 @@ import (
 	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/kube"
 	helmrelease "helm.sh/helm/v4/pkg/release"
+	"helm.sh/helm/v4/pkg/release/common"
+	releasev1 "helm.sh/helm/v4/pkg/release/v1"
 	"sigs.k8s.io/yaml"
 )
+
+// Helm signs what it applies with the name of the program's file, unless told: a new
+// installer downloaded under another name would be refused the fields of the old one.
+func init() { kube.ManagedFieldsManager = manager }
 
 func loadChart() (chart.Charter, error) {
 	b, err := assets.ReadFile("assets/chart.tgz")
@@ -183,8 +189,16 @@ func installChart(ctx context.Context, h Home, v vals) error {
 				return err
 			}
 		} else {
+			if old, ok := rel.(*releasev1.Release); ok && old.Info.Status.IsPending() {
+				// whoever was at it is gone, and Helm would wait for them for ever
+				old.SetStatus(common.StatusFailed, "interrupted")
+				if err := cfg.Releases.Update(old); err != nil {
+					return err
+				}
+			}
 			up := action.NewUpgrade(cfg)
 			up.Namespace, up.WaitStrategy, up.Timeout = appNS, kube.HookOnlyStrategy, 5*time.Minute
+			up.ForceConflicts = true // `helm upgrade` by hand signs as "helm"
 			_, err := up.RunWithContext(ctx, release, c, v)
 			return err
 		}

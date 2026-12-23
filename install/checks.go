@@ -43,7 +43,10 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	if p != nil {
 		return []Check{{ID: "docker", Level: Blocked, Found: engine.M("found.docker_none"), Problem: p}}
 	}
-	size := o.size()
+	size, needDisk, wantDisk, freeMem := o.size(), int64(needDisk), int64(wantDisk), int64(freeMem)
+	if o.Upgrade { // the new programs only: the rest is there, and running
+		size, needDisk, wantDisk, freeMem = Size{}, 4*gb, 6*gb, gb
+	}
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}
 	add := func(id string, l Level, found engine.Msg, p *engine.Problem) {
 		if l == Fine {
@@ -84,6 +87,12 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 
 	// the cluster and the port: ours are not in the way
 	st, _ := h.State()
+	switch age := st.against(); {
+	case age > 0:
+		add("version", Blocked, engine.M("found.version", "version", st.Version), engine.Fail("newer_here", nil, "here", st.Version, "version", Version))
+	case age < 0 && !o.Upgrade:
+		add("version", Blocked, engine.M("found.version", "version", st.Version), engine.Fail("older_here", nil, "here", st.Version, "version", Version))
+	}
 	node, err := inspect(ctx, nodeName(o.Name))
 	mine := node != nil && st != nil && (st.NodeID == node.ID || st.Making)
 	switch {

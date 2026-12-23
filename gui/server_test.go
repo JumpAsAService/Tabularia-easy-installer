@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -230,5 +233,28 @@ func TestState(t *testing.T) {
 				t.Errorf("%s%s is not written", k, p.ID)
 			}
 		}
+	}
+}
+
+func TestTheScriptsOfThePageAreWhole(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node here")
+	}
+	files, _ := filepath.Glob("web/*.js")
+	if len(files) == 0 {
+		t.Fatal("no scripts found")
+	}
+	for _, f := range files {
+		src, err := os.Open(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command(node, "--input-type=module", "--check")
+		c.Stdin = src
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Errorf("%s: %s", f, out)
+		}
+		src.Close()
 	}
 }

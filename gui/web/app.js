@@ -154,7 +154,7 @@ async function act(action, more = {}) {
 const looks = {
   checks: ['list-checks', '#38bdf8'], keys: ['key-round', '#a78bfa'], cluster: ['boxes', '#38bdf8'],
   images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
-  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'],
+  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'],
   stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
 const nodes = new Map()
@@ -163,7 +163,7 @@ const nodes = new Map()
 function steps() {
   if (run && run.action !== 'uninstall' && run.steps.size && !(run.end && !run.end.problem)) return [...run.steps.values()]
   if (run?.action === 'uninstall' && !run.end) return [...run.steps.values()]
-  if (run?.action === 'install' && run.end) return [...run.steps.values()]
+  if (['install', 'upgrade'].includes(run?.action) && run.end) return [...run.steps.values()]
   const there = ['running', 'starting'].includes(S.status.phase)
   const wants = view() === 'setup' ? answers.samples : S.options.samples
   return S.plan.filter((p) => p.id !== 'samples' || (wants && wants !== 'none')).map((p) => ({ ...p, needs: p.needs ?? [], state: there ? 'done' : 'waiting', quiet: true }))
@@ -179,16 +179,16 @@ function place(list, width, height) {
   const col = depth(list)
   const cols = Math.max(...col.values()) + 1
   const spots = new Map()
-  if (width >= 860 || (cols < 4 && width >= 560)) {
-    const gap = Math.min(64, Math.max(26, width * 0.028))
-    const w = Math.min(190, Math.floor((width - 40 - gap * (cols - 1)) / cols))
+  const gap = Math.min(64, Math.max(26, width * 0.028)) * (cols > 6 ? 0.7 : 1)
+  const w = Math.min(190, Math.floor((width - 40 - gap * (cols - 1)) / cols))
+  if (w >= 108) { // under this the names do not fit
     const left = (width - w * cols - gap * (cols - 1)) / 2
     const H = 66, step = Math.min(98, Math.max(82, height / 6.4))
     const tall = Math.max(...[...col.values()].map((c) => list.filter((s) => col.get(s.id) === c).length))
     const full = Math.max(height, tall * step + 40)
     for (let c = 0; c < cols; c++) {
       const here = list.filter((s) => col.get(s.id) === c)
-      here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H }))
+      here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H, tight: w < 126 }))
     }
     return { spots, height: full, across: true }
   }
@@ -226,7 +226,7 @@ function drawCanvas() {
     el.style.setProperty('--at', at)
     el.style.transform = at
     el.style.width = `${p.w}px`
-    el.className = `node ${s.state}${across ? '' : ' flat'}${run && !run.end && now?.id === s.id && picked ? ' picked' : ''}`
+    el.className = `node ${s.state}${across ? '' : ' flat'}${p.tight ? ' tight' : ''}${run && !run.end && now?.id === s.id && picked ? ' picked' : ''}`
     el.querySelector('.head span').textContent = t(`step.${s.id}`)
     const slot = el.querySelector('.state-box')
     if (slot.dataset.is !== s.state) {
@@ -245,7 +245,7 @@ function drawCanvas() {
 
 function says(s) {
   // a node is narrow: it names the thing, and the panel tells the story
-  const brief = S.text[`brief.${s.id}`] && t(`brief.${s.id}`, { version: S.version, url: `localhost:${answers.port || S.options.port}` })
+  const brief = S.text[`brief.${s.id}`] && t(`brief.${s.id}`, { version: (!run && S.status.version) || S.version, url: `localhost:${answers.port || S.options.port}` })
   if (s.state === 'failed') return t('ui.node_failed')
   if (s.state === 'stopped') return t('ui.node_stopped')
   if (s.state === 'waiting' && run && !run.end) return t('ui.waiting')
@@ -357,7 +357,7 @@ function view() {
 }
 
 function drawPanel() {
-  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' ? '' : S.status.phase + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}`
+  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}`
   const box = $('panel')
   if (id !== shown) {
     const same = shown.split('/')[0] === v
@@ -546,7 +546,7 @@ const views = {
       return [top, lead, field, figures, body, h('p', {}, t('ui.samples_wait')), ...access(), h('div.foot', {}, stop)]
     }
     return [top, lead, field, figures, body,
-      run.action === 'install' && h('div.foot', {}, h('p.small', {}, t('ui.stop_note')), stop)]
+      ['install', 'upgrade'].includes(run.action) && h('div.foot', {}, h('p.small', {}, t('ui.stop_note')), stop)]
   },
 
   failed() {
@@ -554,7 +554,7 @@ const views = {
     const usable = again === 'install' && S.status.phase === 'running' // only the sample data is missing
     const go = button(usable ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
     const other = again === 'install' && S.status.phase === 'absent' && button('quiet.wide', null, t('ui.setup_title'), () => { run = null; look() })
-    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, fix(p)), go, other, ...(usable ? access() : []), details(p),
+    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, fix(p)), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
       command(`tabularia-installer ${again}${flags()}`)]
   },
 
@@ -563,23 +563,25 @@ const views = {
   },
 
   partial() {
+    if (S.status.upgrade) return [heading('triangle-alert', t('ui.upgrade_partial'), 'warn'), h('p', {}, t('ui.upgrade_partial_fix')), button('primary.wide', 'play', t('ui.resume'), () => act('upgrade')), saved(), removal()]
     return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, fix({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), removal()]
   },
 
   asleep() {
-    return [heading('power', t('ui.asleep'), 'dim'), h('p.lead', {}, t('cli.not_running_note')), button('primary.wide', 'play', t('ui.start'), () => act('start')), facts(), removal()]
+    return [heading('power', t('ui.asleep'), 'dim'), h('p.lead', {}, t('cli.not_running_note')), button('primary.wide', 'play', t('ui.start'), () => act('start')), upgrade(), facts(), removal()]
   },
 
   ready() {
     const s = S.status, waking = s.phase === 'starting'
-    const now = run?.action === 'install' && run.end
+    const now = run?.action === 'install' && run.end, newer = run?.action === 'upgrade' && run.end
     if (waking) setTimeout(refresh, 3000)
     else if (s.samples === 'loading') setTimeout(refresh, 10000)
     return [
-      heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now ? 'ui.installed_in' : 'ui.running_now'), waking ? 'dim' : 'ok'),
+      heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
       ...access(),
+      upgrade(), newer && saved(), newer && news(),
       s.samples && h('p', {}, t(`samples.${s.samples}`)),
-      s.samples === 'failed' && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
+      s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
       h('div.small', {}, t('ui.keys_at'), h('code.path', {}, S.keysFile)), h('p.small', {}, t('ui.facts')), h('p.small', {}, t('ui.more')),
       !now && facts(),
       h('div.row', {}, button('plain', 'power', t('ui.stop'), () => act('stop'))),
@@ -591,6 +593,15 @@ const views = {
     return [heading('power', t('ui.lost'), 'dim'), h('p', {}, t('ui.lost_fix'))]
   },
 }
+
+/** What an older installation is offered. */
+function upgrade() {
+  if (!S.status.upgrade || (run?.action === 'upgrade' && run.end)) return null // done: the state is being read again
+  return h('div.offer', {}, h('b', {}, icon('circle-arrow-up'), t('ui.upgrade_new', { version: S.version })), h('p', {}, t('ui.upgrade_about')),
+    h('div.row', {}, button('plain', null, t('ui.upgrade', { version: S.version }), () => act('upgrade')), news()))
+}
+const news = () => h('a.small', { href: S.news, target: '_blank', rel: 'noopener' }, t('ui.whats_new'))
+const saved = () => S.status.backup && h('div.small', {}, t('ui.copy_at'), h('code.path', {}, S.status.backup))
 
 function facts() {
   const s = S.status

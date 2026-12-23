@@ -83,6 +83,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0
 .node .head .state { width: 15px; height: 15px; opacity: 0; transform: scale(.6); transition: opacity var(--dur-2), transform var(--dur-3) var(--ease-out); }
 .node.done .state { opacity: 1; transform: none; color: var(--accent-2); }
 .node.failed .state { opacity: 1; transform: none; color: var(--danger); }
+.node:not(.flat) .head { gap: 6px; padding: 8px; }
+.node.tight .head > svg.i:first-child, .node.tight .head > .mark { display: none; } /* the whole name says more */
+.node.tight .body { padding-inline: 8px; }
 .node .body { padding: 6px 10px 8px; min-height: 31px; font-size: 12px; line-height: 1.4; color: var(--muted); border-top: 1px solid var(--border-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .node.waiting .head span { color: var(--muted); }
 .node.waiting .head > svg.i:first-child, .node.waiting .head > .mark { opacity: .6; }
@@ -185,6 +188,9 @@ details pre, .cmd { margin: 10px 0 0; padding: 10px 12px; background: var(--bg-s
 .path { display: block; margin-top: 3px; color: var(--text); overflow-wrap: anywhere; }
 .pass .tools { display: flex; justify-content: flex-end; min-height: 32px; }
 .url { font-size: 16px; font-weight: 500; }
+.offer { display: grid; gap: 10px; padding: 14px; background: var(--bg-soft); border: 1px solid var(--control-border); border-radius: 10px; }
+.offer b { display: flex; align-items: center; gap: 8px; } .offer b svg { width: 17px; height: 17px; color: var(--accent); }
+.offer p { color: var(--muted); font-size: 13px; } .offer .row { align-items: center; gap: 14px; } .offer .row > a { flex: none; }
 .sure { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border-soft); }
 
 .panel > * { animation: arrive var(--dur-3) var(--ease-out) backwards; }
@@ -193,7 +199,7 @@ details pre, .cmd { margin: 10px 0 0; padding: 10px 12px; background: var(--bg-s
 
 /* a narrow window: the flow goes down instead of across, and the panel comes first,
    because it is where one acts */
-@media (max-width: 1360px) { main { grid-template-columns: minmax(0, 1fr) 340px; } .node:not(.flat) .head { gap: 6px; padding: 8px; } }
+@media (max-width: 1360px) { main { grid-template-columns: minmax(0, 1fr) 340px; } }
 @media (max-width: 900px) {
   body { height: auto; min-height: 100dvh; grid-template-rows: 52px auto; }
   main { grid-template-columns: minmax(0, 1fr); }
