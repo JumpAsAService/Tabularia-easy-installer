@@ -50,7 +50,27 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		return ctx.Err()
 	}
 	r.Note(engine.M("note.cluster_making"))
-	// kind cannot be interrupted: it is left to end, and its cluster is found next time
+	// kind cannot be interrupted, but it fails at once when its node goes away. A cluster
+	// half made has nothing in it, so that is what stopping does.
+	made := make(chan struct{})
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		select {
+		case <-made:
+			return
+		case <-ctx.Done():
+		}
+		for { // again: the node may not have been there yet the first time
+			kind.Delete(o.Name, h.Kubeconfig())
+			select {
+			case <-made:
+				kind.Delete(o.Name, h.Kubeconfig())
+				return
+			case <-time.After(2 * time.Second):
+			}
+		}
+	}()
 	err = kind.Create(o.Name,
 		cluster.CreateWithV1Alpha4Config(&v1alpha4.Cluster{
 			Nodes: []v1alpha4.Node{{
@@ -62,8 +82,12 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 			}},
 		}),
 		cluster.CreateWithKubeconfigPath(h.Kubeconfig()),
-		cluster.CreateWithWaitForReady(3*time.Minute),
 		cluster.CreateWithDisplayUsage(false), cluster.CreateWithDisplaySalutation(false))
+	close(made)
+	<-gone
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "port is already allocated") || strings.Contains(err.Error(), "address already in use") {
 			return engine.Fail("port_taken", err, "port", o.Port)
@@ -75,7 +99,18 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		return engine.Fail("cluster_failed", errors.Join(err, errors.New("the node is not there")))
 	}
 	st.Making, st.NodeID = false, node.ID
-	return h.write("state.json", st)
+	if err := h.write("state.json", st); err != nil {
+		return err
+	}
+	r.Note(engine.M("note.kind_wait"))
+	k, err := connect(h)
+	if err != nil {
+		return err
+	}
+	if err := k.waitNode(ctx, 3*time.Minute); err != nil {
+		return engine.Fail("cluster_failed", err)
+	}
+	return nil
 }
 
 // clusterThere: ours, whole, and answering.
@@ -128,7 +163,6 @@ var kindPhases = []struct{ says, key string }{
 	{"Starting control-plane", "note.kind_control"},
 	{"Installing CNI", "note.kind_network"},
 	{"Installing StorageClass", "note.kind_storage"},
-	{"Waiting", "note.kind_wait"},
 }
 
 // plain takes the pictures out of what kind says: they are of no use in a log.

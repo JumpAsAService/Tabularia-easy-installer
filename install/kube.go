@@ -67,6 +67,28 @@ func (k *clients) waitAPI(ctx context.Context, limit time.Duration) error {
 	}
 }
 
+// waitNode waits for the one node to be able to take work.
+func (k *clients) waitNode(ctx context.Context, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for {
+		nodes, err := k.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err == nil {
+			err = errors.New("the node is not ready")
+			for _, n := range nodes.Items {
+				for _, c := range n.Status.Conditions {
+					if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
+						return nil
+					}
+				}
+			}
+		}
+		if pause(ctx, time.Second) != nil {
+			return err
+		}
+	}
+}
+
 // apply sends a file of manifests, server-side: again and again, with the same result.
 func (k *clients) apply(ctx context.Context, asset string) error {
 	f, err := assets.Open("assets/" + asset)
