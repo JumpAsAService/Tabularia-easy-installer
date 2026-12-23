@@ -1,0 +1,187 @@
+package install
+
+import (
+	"context"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"sigs.k8s.io/kind/pkg/cluster"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+)
+
+// Phase is where an installation stands.
+type Phase string
+
+const (
+	Absent  Phase = "absent"  // nothing here
+	Partial Phase = "partial" // begun and not finished: installing again completes it
+	Asleep  Phase = "stopped"
+	Waking  Phase = "starting" // running, not answering yet
+	Running Phase = "running"
+)
+
+// Status of an installation, as it really is now.
+type Status struct {
+	Phase   Phase     `json:"phase"`
+	Name    string    `json:"name"`
+	URL     string    `json:"url,omitempty"`
+	Email   string    `json:"email,omitempty"`
+	Version string    `json:"version,omitempty"`
+	Since   time.Time `json:"since,omitzero"`
+	Memory  int64     `json:"memory,omitempty"` // bytes in use now
+	Files   string    `json:"files,omitempty"`
+}
+
+func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
+	s := Status{Phase: Absent, Name: name}
+	st, err := h.State()
+	if err != nil || st == nil {
+		return s, err
+	}
+	s.URL, s.Email, s.Version, s.Since, s.Files = URL(st.Port), st.Email, st.Version, st.Since, string(h)
+	node, err := inspect(ctx, nodeName(name))
+	if err != nil {
+		return s, engine.Fail("docker_stopped", err)
+	}
+	switch {
+	case node == nil || st.Making || node.ID != st.NodeID:
+		s.Phase = Partial
+		return s, nil
+	case !node.State.Running:
+		s.Phase = Asleep
+		return s, nil
+	}
+	if out, err := docker(ctx, "stats", "--no-stream", "--format", "{{.MemUsage}}", node.ID); err == nil {
+		used, _, _ := strings.Cut(out, "/")
+		s.Memory = bytesOf(strings.TrimSpace(used))
+	}
+	if answers(ctx, st.Port, 2*time.Second) == nil {
+		s.Phase = Running
+	} else if _, whole := deployed(h); whole {
+		s.Phase = Waking
+	} else {
+		s.Phase = Partial
+	}
+	return s, nil
+}
+
+// bytesOf reads a size as Docker writes it: «1.763GiB». 0 is one it cannot read.
+func bytesOf(s string) int64 {
+	for i, unit := range []string{"KiB", "MiB", "GiB", "TiB"} {
+		if n, ok := strings.CutSuffix(s, unit); ok {
+			f, _ := strconv.ParseFloat(n, 64)
+			return int64(f * float64(int64(1)<<(10*(i+1))))
+		}
+	}
+	return 0
+}
+
+// ours gives the installation's node, or the reason it cannot be touched.
+func ours(ctx context.Context, name string, h Home) (*State, *container, error) {
+	st, err := h.State()
+	if err != nil {
+		return nil, nil, err
+	}
+	if st == nil {
+		return nil, nil, engine.Fail("not_installed", nil)
+	}
+	node, err := inspect(ctx, nodeName(name))
+	if err != nil {
+		return nil, nil, engine.Fail("docker_stopped", err)
+	}
+	if node != nil && node.ID != st.NodeID && !st.Making {
+		return nil, nil, engine.Fail("cluster_not_ours", nil, "name", name)
+	}
+	return st, node, nil
+}
+
+// StopSteps frees the memory; the data stays in the node's disk.
+func StopSteps(name string, h Home) []engine.Step {
+	return []engine.Step{{ID: "stop", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+		_, node, err := ours(ctx, name, h)
+		if err != nil {
+			return engine.Msg{}, err
+		}
+		if node == nil {
+			return engine.Msg{}, engine.Fail("not_finished", nil)
+		}
+		// The containers first, all together, so that the database closes its files well:
+		// a node that is only stopped leaves them running until its own patience ends.
+		docker(ctx, "exec", node.ID, "sh", "-c", "systemctl stop kubelet; crictl ps -q | xargs -r crictl stop --timeout 25")
+		if _, err := docker(ctx, "stop", "--time", "60", node.ID); err != nil {
+			return engine.Msg{}, engine.Fail("unexpected", err)
+		}
+		return engine.M("done.stop"), nil
+	}}}
+}
+
+func StartSteps(name string, h Home) []engine.Step {
+	return []engine.Step{
+		{ID: "wake", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			st, node, err := ours(ctx, name, h)
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			if node == nil || st.Making {
+				return engine.Msg{}, engine.Fail("not_finished", nil)
+			}
+			if !node.State.Running && !portFree(st.Port) {
+				return engine.Msg{}, engine.Fail("port_taken", nil, "port", st.Port)
+			}
+			if _, err := docker(ctx, "start", node.ID); err != nil {
+				return engine.Msg{}, engine.Fail("unexpected", err)
+			}
+			k, err := connect(h)
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			if err := k.waitAPI(ctx, 2*time.Minute); err != nil {
+				return engine.Msg{}, engine.Fail("cluster_failed", err)
+			}
+			return engine.M("done.wake"), nil
+		}},
+		{ID: StepOpen, Needs: []string{"wake"}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			st, err := h.State()
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			r.Note(engine.M("note.answering"))
+			if err := answers(ctx, st.Port, 6*time.Minute); err != nil {
+				return engine.Msg{}, engine.Fail("no_answer", err, "url", URL(st.Port))
+			}
+			return engine.M("done.open", "url", URL(st.Port)), nil
+		}},
+	}
+}
+
+// RemoveSteps takes away the cluster, with everything in it, and the installer's files.
+// Never a cluster it did not make.
+func RemoveSteps(name string, h Home) []engine.Step {
+	return []engine.Step{
+		{ID: "remove", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			_, node, err := ours(ctx, name, h)
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			if node != nil {
+				kind := cluster.NewProvider(cluster.ProviderWithDocker(), cluster.ProviderWithLogger(kindLog{r}))
+				if err := kind.Delete(name, h.Kubeconfig()); err != nil {
+					return engine.Msg{}, engine.Fail("unexpected", err)
+				}
+			}
+			return engine.M("done.remove", "name", name), nil
+		}},
+		{ID: "files", Needs: []string{"remove"}, Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {
+			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", "state.json"} {
+				if err := os.Remove(h.file(f)); err != nil && !os.IsNotExist(err) {
+					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+				}
+			}
+			os.Remove(string(h)) // only if nothing else was put there
+			return engine.M("done.files"), nil
+		}},
+	}
+}

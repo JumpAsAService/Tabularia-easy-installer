@@ -1,0 +1,77 @@
+package cli
+
+import (
+	tea "charm.land/bubbletea/v2"
+
+	"charm.land/bubbles/v2/textinput"
+)
+
+// confirm asks to type a name: for what cannot be undone.
+type confirm struct {
+	w     words
+	p     palette
+	name  string
+	text  string
+	field textinput.Model
+	width int
+	yes   bool
+	over  bool
+}
+
+func (m *confirm) Init() tea.Cmd { return tea.Batch(m.field.Focus(), tea.RequestBackgroundColor) }
+
+func (m *confirm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		m.p = colours(msg.IsDark())
+		dress(&m.field, m.p)
+		return m, nil
+	case tea.WindowSizeMsg:
+		m.width = msg.Width
+		return m, nil
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "ctrl+c", "esc":
+			m.over = true
+			return m, tea.Quit
+		case "enter":
+			if m.yes = m.field.Value() == m.name; m.yes || m.field.Value() == "" {
+				m.over = true
+				return m, tea.Quit
+			}
+			return m, nil
+		}
+	}
+	var cmd tea.Cmd
+	m.field, cmd = m.field.Update(msg)
+	return m, cmd
+}
+
+func (m *confirm) View() tea.View {
+	width := m.width
+	if width == 0 {
+		width = 80
+	}
+	s := "\n" + indent(header(m.p, m.w.T("ui.uninstall")), 2) + "\n\n" + indent(wrap(m.text, width-7), 7) + "\n\n"
+	value := m.field.View()
+	if m.over {
+		value = m.field.Value()
+	}
+	s += "       " + ink(m.p.warn, m.w.T("ui.uninstall_type", "name", m.name)) + "  " + value + "\n"
+	if !m.over && m.field.Value() == m.name {
+		s += "       " + ink(m.p.muted, m.w.T("cli.confirm_hint")) + "\n"
+	} else if !m.over {
+		s += "\n"
+	}
+	return tea.NewView(s)
+}
+
+func sure(w words, name string) (bool, error) {
+	t := textinput.New()
+	t.Prompt = ""
+	t.SetWidth(34)
+	dress(&t, colours(true))
+	m := &confirm{w: w, p: colours(true), name: name, text: w.T("ui.uninstall_sure", "name", name), field: t}
+	_, err := tea.NewProgram(m).Run()
+	return m.yes, err
+}

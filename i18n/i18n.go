@@ -1,0 +1,115 @@
+// Package i18n holds every sentence the installer says, once for the CLI and the GUI.
+package i18n
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+)
+
+//go:embed *.json
+var files embed.FS
+
+// Languages, the first being the one to fall back to.
+var Languages = []string{"en", "it"}
+
+// Catalog is one language.
+type Catalog struct {
+	Lang string
+	Text map[string]string
+}
+
+// Load gives the catalog of lang, or English.
+func Load(lang string) *Catalog {
+	b, err := files.ReadFile(lang + ".json")
+	if err != nil {
+		lang = Languages[0]
+		b, _ = files.ReadFile(lang + ".json")
+	}
+	c := &Catalog{Lang: lang}
+	if err := json.Unmarshal(b, &c.Text); err != nil {
+		panic(err) // the catalogs are compiled in: a test reads them
+	}
+	return c
+}
+
+// Detect finds the person's language as the other programs of the terminal do.
+func Detect() string {
+	for _, v := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		if s := os.Getenv(v); s != "" {
+			for _, l := range Languages {
+				if strings.HasPrefix(strings.ToLower(s), l) {
+					return l
+				}
+			}
+			break
+		}
+	}
+	return Languages[0]
+}
+
+var slot = regexp.MustCompile(`\{(\w+)(\|\w+)?\}`)
+
+// T says the sentence of key, with name/value pairs for its slots.
+func (c *Catalog) T(key string, kv ...any) string { return c.Msg(engine.M(key, kv...)) }
+
+// Msg says a sentence of the engine.
+func (c *Catalog) Msg(m engine.Msg) string {
+	text, ok := c.Text[m.Key]
+	if !ok {
+		return m.Key
+	}
+	return slot.ReplaceAllStringFunc(text, func(s string) string {
+		f := slot.FindStringSubmatch(s)
+		v, ok := m.Args[f[1]]
+		if !ok {
+			return s
+		}
+		if f[2] == "|gb" {
+			return c.GB(number(v))
+		}
+		return fmt.Sprint(v)
+	})
+}
+
+// Problem gives what happened and what to do.
+func (c *Catalog) Problem(p *engine.Problem) (title, fix string) {
+	return c.Msg(engine.Msg{Key: "problem." + p.Code + ".title", Args: p.Args}),
+		c.Msg(engine.Msg{Key: "problem." + p.Code + ".fix", Args: p.Args})
+}
+
+func (c *Catalog) comma(s string) string {
+	if c.Lang == "it" {
+		return strings.Replace(s, ".", ",", 1)
+	}
+	return s
+}
+
+// GB writes bytes as whole gigabytes, or with a decimal under ten.
+func (c *Catalog) GB(n int64) string {
+	g := float64(n) / (1 << 30)
+	if g < 9.95 && g != float64(int64(g)) {
+		return c.comma(fmt.Sprintf("%.1f", g)) + " GB"
+	}
+	return fmt.Sprintf("%.0f GB", g)
+}
+
+// MB writes bytes as a download counts them.
+func (c *Catalog) MB(n int64) string { return fmt.Sprintf("%.0f MB", float64(n)/1e6) }
+
+func number(v any) int64 {
+	switch n := v.(type) {
+	case int:
+		return int64(n)
+	case int64:
+		return n
+	case float64:
+		return int64(n)
+	}
+	return 0
+}

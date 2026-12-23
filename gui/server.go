@@ -1,0 +1,332 @@
+// Package gui is the installer in a browser: a page served to this computer alone, over
+// the same engine as the CLI.
+package gui
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"embed"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/i18n"
+	"github.com/JumpAsAService/tabularia-installer/install"
+)
+
+//go:embed web
+var web embed.FS
+
+// Server holds one installation and the run in progress, if any. The run belongs to the
+// server and not to the page: closing the browser does not stop it.
+type Server struct {
+	opts  install.Options
+	home  install.Home
+	lang  string
+	build string
+	l     net.Listener
+	key   string // in the address, once
+	pass  string // in the cookie, after
+	quit  chan struct{}
+	once  sync.Once
+
+	mu      sync.Mutex
+	action  string // of the last run: install, start, stop, uninstall
+	events  []engine.Event
+	news    chan struct{} // closed and made again at each event
+	running bool
+	cancel  context.CancelFunc
+	over    chan struct{}
+}
+
+// Listen takes a free port of this computer.
+func Listen(o install.Options, h install.Home, lang, build string) (*Server, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	return &Server{opts: o, home: h, lang: lang, build: build, l: l, key: rand.Text(), pass: rand.Text(),
+		quit: make(chan struct{}), news: make(chan struct{})}, nil
+}
+
+// Address to open: it carries the key, which the page trades for a cookie.
+func (s *Server) Address() string { return "http://" + s.l.Addr().String() + "/?key=" + s.key }
+
+// Serve answers until ctx ends or the page asks to close. A run in progress is stopped
+// in good order first.
+func (s *Server) Serve(ctx context.Context) error {
+	base, end := context.WithCancel(context.Background())
+	defer end()
+	srv := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return base }}
+	fail := make(chan error, 1)
+	go func() { fail <- srv.Serve(s.l) }()
+	select {
+	case err := <-fail:
+		return err
+	case <-ctx.Done():
+	case <-s.quit:
+	}
+	s.mu.Lock()
+	cancel, over := s.cancel, s.over
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		<-over
+	}
+	end() // the open event streams
+	// long enough for the last answer; browsers keep spare connections, not worth a wait
+	bye, done := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer done()
+	if srv.Shutdown(bye) != nil {
+		srv.Close()
+	}
+	return nil
+}
+
+func (s *Server) handler() http.Handler {
+	files, _ := fs.Sub(web, "web")
+	m := http.NewServeMux()
+	m.Handle("GET /", http.FileServerFS(files))
+	m.HandleFunc("GET /api/state", s.state)
+	m.HandleFunc("GET /api/checks", s.checks)
+	m.HandleFunc("GET /api/events", s.stream)
+	m.HandleFunc("GET /api/keys", s.keys)
+	m.HandleFunc("POST /api/run", s.run)
+	m.HandleFunc("POST /api/stop", s.stop)
+	m.HandleFunc("POST /api/quit", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+		s.once.Do(func() { close(s.quit) })
+	})
+	return s.guard(m)
+}
+
+// guard keeps everybody else out. Other pages of the browser can send requests here too,
+// and a name of the internet can be made to point here: so the Host must be this address,
+// what changes something must come from this very page, and all of it needs the key.
+func (s *Server) guard(next http.Handler) http.Handler {
+	host := s.l.Addr().String()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cache-Control", "no-store")
+		if r.Host != host {
+			http.Error(w, "wrong host", http.StatusForbidden)
+			return
+		}
+		if k := r.URL.Query().Get("key"); r.URL.Path == "/" && k != "" {
+			if !same(k, s.key) {
+				http.Error(w, "wrong key", http.StatusForbidden)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.pass, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		if c, err := r.Cookie(s.cookie()); err != nil || !same(c.Value, s.pass) {
+			http.Error(w, "open the address the terminal shows", http.StatusForbidden)
+			return
+		}
+		if r.Method != http.MethodGet && r.Header.Get("Origin") != "http://"+host {
+			http.Error(w, "wrong origin", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// cookie has the port in its name: the browser gives the cookies of 127.0.0.1 to every
+// port, and two installers can be open together.
+func (s *Server) cookie() string {
+	_, port, _ := net.SplitHostPort(s.l.Addr().String())
+	return "tabularia_installer_" + port
+}
+
+func same(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+// state is all the page needs to draw itself, at the start and after a run.
+func (s *Server) state(w http.ResponseWriter, r *http.Request) {
+	lang := r.URL.Query().Get("lang")
+	if lang == "" {
+		lang = s.lang
+	}
+	cat := i18n.Load(lang)
+	o, _ := install.Settled(s.opts, s.home)
+	st, err := install.StatusOf(r.Context(), o.Name, s.home)
+	var problem *engine.Problem
+	if err != nil {
+		problem = engine.AsProblem(err)
+	}
+	var plan []engine.StepInfo
+	for _, x := range install.Steps(o, s.home) {
+		plan = append(plan, engine.StepInfo{ID: x.ID, Needs: x.Needs})
+	}
+	s.mu.Lock()
+	running, action := s.running, s.action
+	s.mu.Unlock()
+	reply(w, http.StatusOK, map[string]any{
+		"lang": cat.Lang, "languages": i18n.Languages, "text": cat.Text,
+		"version": install.Version, "build": s.build, "guides": install.GuidesURL,
+		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "minPassword": install.MinPassword},
+		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "keysFile": s.home.KeysFile(),
+	})
+}
+
+func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
+	o, _ := install.Settled(s.opts, s.home)
+	reply(w, http.StatusOK, install.Checks(r.Context(), o, s.home))
+}
+
+// keys gives the administrator's password when the installer made it: the person has
+// never seen it. One they chose is not sent back.
+func (s *Server) keys(w http.ResponseWriter, _ *http.Request) {
+	k, err := s.home.Keys()
+	if err != nil {
+		reply(w, http.StatusNotFound, nil)
+		return
+	}
+	out := map[string]any{"made": k.AdminMade}
+	if k.AdminMade {
+		out["password"] = k.AdminPassword
+	}
+	reply(w, http.StatusOK, out)
+}
+
+type order struct {
+	Action   string `json:"action"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	Port     int    `json:"port"`
+	Name     string `json:"name"` // typed again, to uninstall
+}
+
+func (s *Server) run(w http.ResponseWriter, r *http.Request) {
+	var ask order
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&ask); err != nil {
+		reply(w, http.StatusBadRequest, nil)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running {
+		reply(w, http.StatusConflict, nil)
+		return
+	}
+	var steps []engine.Step
+	switch ask.Action {
+	case "install":
+		o, goingOn := install.Settled(s.opts, s.home)
+		if !goingOn {
+			o.Email, o.Password, o.Port = strings.TrimSpace(ask.Email), ask.Password, ask.Port
+			if bad := o.Validate(); len(bad) > 0 {
+				reply(w, http.StatusUnprocessableEntity, bad)
+				return
+			}
+			s.opts = o
+		}
+		steps = install.Steps(o, s.home)
+	case "start":
+		steps = install.StartSteps(s.opts.Name, s.home)
+	case "stop":
+		steps = install.StopSteps(s.opts.Name, s.home)
+	case "uninstall":
+		if ask.Name != s.opts.Name {
+			reply(w, http.StatusUnprocessableEntity, nil)
+			return
+		}
+		steps = install.RemoveSteps(s.opts.Name, s.home)
+	default:
+		reply(w, http.StatusBadRequest, nil)
+		return
+	}
+	s.begin(ask.Action, steps)
+	reply(w, http.StatusAccepted, map[string]string{"action": ask.Action})
+}
+
+// begin starts a run; the caller holds the lock.
+func (s *Server) begin(action string, steps []engine.Step) {
+	ctx, cancel := context.WithCancel(context.Background())
+	over := make(chan struct{})
+	s.action, s.events, s.running, s.cancel, s.over = action, nil, true, cancel, over
+	go func() {
+		defer close(over)
+		defer cancel()
+		engine.Run(ctx, steps, func(e engine.Event) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.events = append(s.events, e)
+			if e.Kind == engine.Finish {
+				s.running, s.cancel = false, nil
+			}
+			close(s.news)
+			s.news = make(chan struct{})
+		})
+	}()
+}
+
+func (s *Server) stop(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stream tells the run from its beginning, then as it goes on: a page opened late, or
+// opened again, sees the same run. It ends with the run.
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	out := http.NewResponseController(w)
+	for sent := 0; ; {
+		s.mu.Lock()
+		batch, news, running := s.events[min(sent, len(s.events)):], s.news, s.running
+		s.mu.Unlock()
+		var b bytes.Buffer
+		for _, e := range batch {
+			j, _ := json.Marshal(e)
+			b.WriteString("data: ")
+			b.Write(j)
+			b.WriteString("\n\n")
+		}
+		sent += len(batch)
+		if _, err := w.Write(b.Bytes()); err != nil {
+			return
+		}
+		if err := out.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return
+		}
+		if !running && len(batch) == 0 {
+			return
+		}
+		if !running {
+			continue
+		}
+		select {
+		case <-news:
+		case <-r.Context().Done():
+			return
+		case <-time.After(15 * time.Second): // the page knows the server is alive
+			if _, err := w.Write([]byte(": here\n\n")); err != nil {
+				return
+			}
+		}
+	}
+}

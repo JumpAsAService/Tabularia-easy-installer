@@ -1,0 +1,52 @@
+# The one address of Tabularia: /api goes to the gateway, everything else to the
+# interface, as the chart's own Ingress does. No limit on the size of an upload and no
+# buffering: files stream through. The gateway's internal routes are not published.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: door, namespace: tabularia-deps }
+data:
+  Caddyfile: |
+    {
+      admin off
+      auto_https off
+      persist_config off
+    }
+    :8080 {
+      @internal path /api/internal /api/internal/*
+      @api path /api /api/*
+      handle @internal {
+        reverse_proxy tabularia-tabularia-frontend.tabularia.svc.cluster.local:3000
+      }
+      handle @api {
+        reverse_proxy tabularia-tabularia-gateway.tabularia.svc.cluster.local:8000
+      }
+      handle {
+        reverse_proxy tabularia-tabularia-frontend.tabularia.svc.cluster.local:3000
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: door, namespace: tabularia-deps }
+spec:
+  type: NodePort
+  selector: { app: door }
+  ports: [{ port: 8080, nodePort: 30080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: door, namespace: tabularia-deps, labels: { app: door } }
+spec:
+  selector: { matchLabels: { app: door } }
+  template:
+    metadata: { labels: { app: door } }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: caddy
+          image: caddy:2.11-alpine
+          ports: [{ containerPort: 8080 }]
+          resources: { requests: { cpu: 25m, memory: 32Mi }, limits: { memory: 256Mi } }
+          readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 3 }
+          volumeMounts: [{ name: config, mountPath: /etc/caddy }]
+      volumes: [{ name: config, configMap: { name: door } }]

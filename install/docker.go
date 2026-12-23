@@ -1,0 +1,215 @@
+package install
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+)
+
+// dockerInfo is the part of `docker info` that matters here.
+type dockerInfo struct {
+	NCPU            int
+	MemTotal        int64
+	ServerVersion   string
+	DockerRootDir   string
+	OperatingSystem string
+	OSType          string
+	Architecture    string
+	ServerErrors    []string
+}
+
+// desktop: Docker runs in a virtual machine, whose disk cannot be measured from here.
+func (d dockerInfo) desktop() bool { return strings.Contains(d.OperatingSystem, "Docker Desktop") }
+
+func (d dockerInfo) arch() string {
+	switch d.Architecture {
+	case "aarch64", "arm64":
+		return "arm64"
+	case "x86_64", "amd64":
+		return "amd64"
+	}
+	return d.Architecture
+}
+
+func docker(ctx context.Context, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	var out, errs bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errs
+	cmd.WaitDelay = 2 * time.Second
+	if err := cmd.Run(); err != nil {
+		if said := strings.TrimSpace(errs.String()); said != "" {
+			return out.String(), errors.New(said)
+		}
+		return out.String(), err
+	}
+	return out.String(), nil
+}
+
+// askDocker tells the ways Docker can be unusable apart: each has its own remedy.
+func askDocker(ctx context.Context) (dockerInfo, *engine.Problem) {
+	var d dockerInfo
+	if _, err := exec.LookPath("docker"); err != nil {
+		return d, engine.Fail("docker_missing", nil)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	out, err := docker(ctx, "info", "--format", "{{json .}}")
+	if json.Unmarshal([]byte(out), &d); err == nil && len(d.ServerErrors) > 0 {
+		err = errors.New(strings.Join(d.ServerErrors, "\n"))
+	}
+	switch {
+	case err != nil && strings.Contains(err.Error(), "permission denied"):
+		return d, engine.Fail("docker_permission", err)
+	case err != nil || d.ServerVersion == "":
+		return d, engine.Fail("docker_stopped", err)
+	case d.OSType != "linux":
+		return d, engine.Fail("docker_windows_containers", nil)
+	}
+	return d, nil
+}
+
+// pullOnHost downloads an image into this computer's Docker, counting the bytes.
+func pullOnHost(ctx context.Context, ref string, r *engine.Reporter) error {
+	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref); err == nil {
+		return nil
+	}
+	sock := dockerSocket(ctx)
+	if sock == "" { // a remote or Windows endpoint: the command knows how to reach it
+		_, err := docker(ctx, "pull", "--quiet", ref)
+		return pullProblem(ref, err)
+	}
+	api := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
+	}}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://docker/images/create?fromImage="+url.QueryEscape(ref), nil)
+	if err != nil {
+		return err
+	}
+	res, err := api.Do(req)
+	if err != nil {
+		return pullProblem(ref, err)
+	}
+	defer res.Body.Close()
+	var layers tally
+	lines := json.NewDecoder(bufio.NewReader(res.Body))
+	for {
+		var m struct {
+			ID             string `json:"id"`
+			Status         string `json:"status"`
+			Error          string `json:"error"`
+			Message        string `json:"message"`
+			ProgressDetail struct{ Current, Total int64 }
+		}
+		if err := lines.Decode(&m); err != nil {
+			break // the end; whether it worked is asked below
+		}
+		if said := m.Error + m.Message; said != "" {
+			return pullProblem(ref, errors.New(said))
+		}
+		switch m.Status {
+		case "Downloading":
+			layers.set(m.ID, m.ProgressDetail.Current, m.ProgressDetail.Total)
+		case "Download complete", "Pull complete":
+			layers.complete(m.ID)
+		default:
+			continue
+		}
+		if cur, tot := layers.sum(); tot > 0 {
+			r.Progress(cur, tot, "bytes")
+		}
+	}
+	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref); err != nil {
+		return pullProblem(ref, err)
+	}
+	return nil
+}
+
+func dockerSocket(ctx context.Context) string {
+	host := os.Getenv("DOCKER_HOST")
+	if host == "" {
+		out, err := docker(ctx, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+		if err != nil {
+			return ""
+		}
+		host = strings.TrimSpace(out)
+	}
+	path, unix := strings.CutPrefix(host, "unix://")
+	if !unix {
+		return ""
+	}
+	return path
+}
+
+func pullProblem(ref string, err error) error {
+	if err == nil {
+		return nil
+	}
+	said := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(said, "toomanyrequests") || strings.Contains(said, "rate limit"):
+		return engine.Fail("pull_limit", err, "image", ref)
+	case strings.Contains(said, "no space left"):
+		return engine.Fail("disk_full", err)
+	}
+	return engine.Fail("pull_failed", err, "image", ref)
+}
+
+// tally counts the bytes of the layers of one or more images. A layer that is done
+// counts whole for good, so the total never goes back.
+type tally struct {
+	cur, tot map[string]int64
+}
+
+func (t *tally) set(id string, cur, tot int64) {
+	if t.cur == nil {
+		t.cur, t.tot = map[string]int64{}, map[string]int64{}
+	}
+	t.tot[id] = max(tot, t.tot[id])
+	t.cur[id] = min(max(cur, t.cur[id]), t.tot[id])
+}
+
+func (t *tally) complete(id string) {
+	if t.cur != nil {
+		t.cur[id] = t.tot[id]
+	}
+}
+
+func (t *tally) sum() (cur, tot int64) {
+	for id := range t.tot {
+		cur, tot = cur+t.cur[id], tot+t.tot[id]
+	}
+	return
+}
+
+// container is what docker says of the node; nil when there is none.
+type container struct {
+	ID    string
+	State struct{ Running bool }
+}
+
+func inspect(ctx context.Context, name string) (*container, error) {
+	out, err := docker(ctx, "inspect", "--type", "container", name)
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "no such container") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("docker inspect: %w", err)
+	}
+	var cs []container
+	if err := json.Unmarshal([]byte(out), &cs); err != nil || len(cs) == 0 {
+		return nil, fmt.Errorf("docker inspect: unexpected answer")
+	}
+	return &cs[0], nil
+}

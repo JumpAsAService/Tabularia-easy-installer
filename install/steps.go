@@ -1,0 +1,236 @@
+package install
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+)
+
+// The steps, by name: the graph both the CLI and the GUI draw.
+const (
+	StepChecks   = "checks"
+	StepKeys     = "keys"
+	StepCluster  = "cluster"
+	StepImages   = "images"
+	StepDatabase = "database"
+	StepQueue    = "queue"
+	StepStorage  = "storage"
+	StepDoor     = "door"
+	StepApp      = "app"
+	StepOpen     = "open"
+)
+
+// URL of the installation.
+func URL(port int) string { return fmt.Sprintf("http://localhost:%d", port) }
+
+// Steps is the installation as a graph. What does not depend on each other goes on
+// together: the images download while the database starts.
+func Steps(o Options, h Home) []engine.Step {
+	node := nodeName(o.Name)
+	var v vals // the chart's values, known once the keys are
+	return []engine.Step{
+		{ID: StepChecks, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			r.Note(engine.M("note.checking"))
+			warn := 0
+			for _, c := range Checks(ctx, o, h) {
+				switch c.Level {
+				case Blocked:
+					return engine.Msg{}, c.Problem
+				case Warning:
+					warn++
+				}
+			}
+			if ctx.Err() != nil {
+				return engine.Msg{}, ctx.Err()
+			}
+			if warn > 0 {
+				return engine.M("done.checks_warn", "n", warn), nil
+			}
+			return engine.M("done.checks"), nil
+		}},
+
+		{ID: StepKeys, Needs: []string{StepChecks}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			st, err := h.State()
+			if err != nil {
+				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+			}
+			// keys are made once per cluster: new ones would lock its data out
+			there := st != nil && st.NodeID != ""
+			var k *Keys
+			if there {
+				if k, err = h.Keys(); err != nil {
+					return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+				}
+			} else {
+				k = NewKeys(o.Password)
+				st = &State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Since: time.Now(), Making: st != nil && st.Making}
+				if err := errors.Join(h.write("keys.json", k), h.write("state.json", st)); err != nil {
+					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+				}
+			}
+			v = values(o, k, zone())
+			b, err := valuesFile(v)
+			if err == nil {
+				err = h.writeRaw("values.yaml", b)
+			}
+			if err != nil {
+				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+			}
+			if there {
+				return engine.M("done.keys_kept"), nil
+			}
+			return engine.M("done.keys"), nil
+		}},
+
+		{
+			ID: StepCluster, Needs: []string{StepKeys},
+			Ready: func(ctx context.Context) (engine.Msg, bool) {
+				return engine.M("done.cluster", "name", o.Name), clusterThere(ctx, o, h) && base(ctx, h) == nil
+			},
+			Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+				if err := makeCluster(ctx, o, h, r); err != nil {
+					return engine.Msg{}, err
+				}
+				if err := base(ctx, h); err != nil {
+					return engine.Msg{}, engine.Fail("cluster_failed", err)
+				}
+				return engine.M("done.cluster", "name", o.Name), nil
+			},
+		},
+
+		{ID: StepImages, Needs: []string{StepCluster}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			refs, err := chartImages(v)
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			miss, err := missingImages(ctx, node, refs)
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			if len(miss) > 0 {
+				info, p := askDocker(ctx)
+				if p != nil {
+					return engine.Msg{}, p
+				}
+				if err := pullInNode(ctx, node, info.arch(), miss, r); err != nil {
+					return engine.Msg{}, err
+				}
+			}
+			return engine.M("done.images", "n", len(refs)), nil
+		}},
+
+		service(h, StepDatabase, "postgres", "PostgreSQL 16", func(k *Keys) (string, string, string) { return "postgres", "password", k.Database }),
+		service(h, StepQueue, "valkey", "Valkey 8", nil),
+		service(h, StepStorage, "minio", "S3", func(k *Keys) (string, string, string) { return "minio", "root-password", k.Storage }),
+		service(h, StepDoor, "door", URL(o.Port), nil),
+
+		{ID: StepApp, Needs: []string{StepImages, StepDatabase, StepQueue, StepStorage},
+			Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+				k, err := connect(h)
+				if err != nil {
+					return engine.Msg{}, err
+				}
+				if has, ok := deployed(h); !ok || has != Version {
+					r.Note(engine.M("note.chart"))
+					if err := installChart(ctx, h, v); err != nil {
+						return engine.Msg{}, engine.Fail("chart_failed", err)
+					}
+				}
+				var before []string
+				err = k.waitFor(ctx, appNS, "app.kubernetes.io/instance="+release, 15*time.Minute, func(ready, total int, waiting []string) {
+					r.Progress(int64(ready), int64(total), "items")
+					slices.Sort(waiting)
+					if len(waiting) > 0 && !slices.Equal(waiting, before) {
+						r.Note(engine.M("note.starting", "what", waiting[0], "more", len(waiting)-1))
+						before = waiting
+					}
+				})
+				if err != nil {
+					return engine.Msg{}, err
+				}
+				return engine.M("done.app", "version", Version), nil
+			}},
+
+		{ID: StepOpen, Needs: []string{StepApp, StepDoor}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			r.Note(engine.M("note.answering"))
+			if err := answers(ctx, o.Port, 2*time.Minute); err != nil {
+				return engine.Msg{}, engine.Fail("no_answer", err, "url", URL(o.Port))
+			}
+			return engine.M("done.open", "url", URL(o.Port)), nil
+		}},
+	}
+}
+
+func base(ctx context.Context, h Home) error {
+	k, err := connect(h)
+	if err != nil {
+		return err
+	}
+	return k.apply(ctx, "base.yaml")
+}
+
+// service is a step that brings up one of the things Tabularia needs next to it.
+func service(h Home, id, app, what string, secret func(*Keys) (name, key, value string)) engine.Step {
+	return engine.Step{ID: id, Needs: []string{StepCluster}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+		k, err := connect(h)
+		if err != nil {
+			return engine.Msg{}, err
+		}
+		if secret != nil {
+			keys, err := h.Keys()
+			if err != nil {
+				return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+			}
+			name, key, value := secret(keys)
+			if err := k.secret(ctx, name, key, value); err != nil {
+				return engine.Msg{}, err
+			}
+		}
+		r.Note(engine.M("note.service"))
+		if err := k.apply(ctx, id+".yaml"); err != nil {
+			return engine.Msg{}, err
+		}
+		if err := k.waitFor(ctx, depsNS, "app="+app, 15*time.Minute, func(int, int, []string) {}); err != nil {
+			return engine.Msg{}, err
+		}
+		return engine.M("done.service", "what", what), nil
+	}}
+}
+
+// answers: the page and the API, both through the door.
+func answers(ctx context.Context, port int, limit time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for {
+		err := errors.Join(get(ctx, URL(port)+"/api/health"), get(ctx, URL(port)+"/"))
+		if err == nil {
+			return nil
+		}
+		if pause(ctx, time.Second) != nil {
+			return err
+		}
+	}
+}
+
+func get(ctx context.Context, url string) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return err
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode >= 400 {
+		return fmt.Errorf("%s: %s", url, res.Status)
+	}
+	return nil
+}

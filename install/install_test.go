@@ -1,0 +1,216 @@
+package install
+
+import (
+	"context"
+	"encoding/base64"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+)
+
+func TestWhatOthersSay(t *testing.T) {
+	for s, want := range map[string]int64{"512MiB": 512 << 20, "1.5GiB": 3 << 29, "0B": 0, "?": 0} {
+		if got := bytesOf(s); got != want {
+			t.Errorf("%s: %d, want %d", s, got, want)
+		}
+	}
+	if got := plain(" • Preparing nodes 📦   ..."); got != "• Preparing nodes ..." {
+		t.Errorf("%q", got)
+	}
+}
+
+func opts() Options { return Options{Name: "test", Port: 18080, Email: "ada@example.com"} }
+
+func TestTheGraphRuns(t *testing.T) {
+	if err := engine.Validate(Steps(opts(), Home(t.TempDir()))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTheReleasedChartTakesOurValues(t *testing.T) {
+	v := values(opts(), NewKeys(""), "Europe/Rome")
+	m, err := render(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m, "kind: Ingress\n") {
+		t.Error("the door does the Ingress's work: none must be made")
+	}
+	// the door sends to these two by name and port
+	for _, s := range []string{"name: tabularia-tabularia-gateway\n", "name: tabularia-tabularia-frontend\n"} {
+		if !strings.Contains(m, "kind: Service\nmetadata:\n  "+s) {
+			t.Errorf("no Service %s", s)
+		}
+	}
+	refs, err := chartImages(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"backend", "frontend", "gateway", "gateway-go"}
+	for i, w := range want {
+		want[i] = "jumpasaservice/tabularia-" + w + ":" + Version
+	}
+	slices.Sort(want)
+	if !slices.Equal(refs, want) {
+		t.Errorf("images %v, want %v", refs, want)
+	}
+}
+
+func TestNamesOfImages(t *testing.T) {
+	for in, want := range map[string]string{
+		"postgres:16-alpine":                "docker.io/library/postgres:16-alpine",
+		"jumpasaservice/tabularia-x:1.5.4":  "docker.io/jumpasaservice/tabularia-x:1.5.4",
+		"registry.example.com:5000/a/b:1.0": "registry.example.com:5000/a/b:1.0",
+	} {
+		if got := fullName(in); got != want {
+			t.Errorf("%s → %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestKeys(t *testing.T) {
+	k := NewKeys("")
+	if b, err := base64.URLEncoding.DecodeString(k.Fernet); err != nil || len(b) != 32 {
+		t.Errorf("encryption key: %d bytes, %v", len(b), err)
+	}
+	if len(k.JWT) < 32 || !k.AdminMade || len(k.AdminPassword) < MinPassword || k.AdminPassword == NewPassword() {
+		t.Errorf("weak keys: jwt %d, password %d", len(k.JWT), len(k.AdminPassword))
+	}
+	if k := NewKeys("a password of mine"); k.AdminMade || k.AdminPassword != "a password of mine" {
+		t.Error("a chosen password must stay")
+	}
+}
+
+func TestFilesAreForTheirOwnerOnly(t *testing.T) {
+	h := Home(filepath.Join(t.TempDir(), "x"))
+	if s, err := h.State(); s != nil || err != nil {
+		t.Fatalf("nothing there: %v %v", s, err)
+	}
+	if err := h.write("keys.json", NewKeys("")); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.write("keys.json", NewKeys("second time around")); err != nil {
+		t.Fatal(err)
+	}
+	k, err := h.Keys()
+	if err != nil || k.AdminPassword != "second time around" {
+		t.Fatalf("%+v %v", k, err)
+	}
+	if runtime.GOOS != "windows" {
+		for p, want := range map[string]os.FileMode{h.KeysFile(): 0o600, string(h): 0o700} {
+			if i, _ := os.Stat(p); i.Mode().Perm() != want {
+				t.Errorf("%s: %v", p, i.Mode().Perm())
+			}
+		}
+	}
+	if l, _ := os.ReadDir(string(h)); len(l) != 1 {
+		t.Errorf("temporary files left: %v", l)
+	}
+}
+
+func keysStep(t *testing.T, o Options, h Home) error {
+	t.Helper()
+	for _, s := range Steps(o, h) {
+		if s.ID == StepKeys {
+			_, err := s.Do(context.Background(), engine.NewReporter(s.ID, func(engine.Event) {}))
+			return err
+		}
+	}
+	t.Fatal("no step")
+	return nil
+}
+
+func TestKeysOfAClusterAreNeverMadeAgain(t *testing.T) {
+	h := Home(t.TempDir())
+	if err := keysStep(t, opts(), h); err != nil {
+		t.Fatal(err)
+	}
+	one, _ := h.Keys()
+
+	// before the cluster exists the answers may still change
+	o := opts()
+	o.Port, o.Password = 18081, "another password"
+	if err := keysStep(t, o, h); err != nil {
+		t.Fatal(err)
+	}
+	two, _ := h.Keys()
+	st, _ := h.State()
+	if two.Fernet == one.Fernet || two.AdminPassword != "another password" || st.Port != 18081 {
+		t.Fatalf("the new answers were not taken: %+v", st)
+	}
+
+	st.NodeID = "abc"
+	h.write("state.json", st)
+	if err := keysStep(t, opts(), h); err != nil {
+		t.Fatal(err)
+	}
+	if three, _ := h.Keys(); *three != *two {
+		t.Fatal("the keys of a cluster changed")
+	}
+	if s, ok := Settled(opts(), h); !ok || s.Port != 18081 {
+		t.Fatalf("settled: %+v %v", s, ok)
+	}
+
+	os.Remove(h.KeysFile())
+	if p := engine.AsProblem(keysStep(t, opts(), h)); p.Code != "keys_lost" {
+		t.Fatalf("lost keys must stop everything, got %v", p)
+	}
+}
+
+func TestAnswers(t *testing.T) {
+	if bad := opts().Validate(); len(bad) != 0 {
+		t.Errorf("good answers refused: %v", bad)
+	}
+	bad := Options{Name: "No", Port: 80, Email: "ada", Password: "short"}.Validate()
+	for _, f := range []string{"name", "port", "email", "password"} {
+		if bad[f] == nil {
+			t.Errorf("%s accepted", f)
+		}
+	}
+	for _, e := range []string{"Ada <ada@example.com>", "ada@localhost", "", "a b@example.com"} {
+		if EmailProblem(e) == nil {
+			t.Errorf("%q accepted", e)
+		}
+	}
+}
+
+func TestATakenPort(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if portFree(l.Addr().(*net.TCPAddr).Port) {
+		t.Error("a port in use looks free")
+	}
+}
+
+func TestBytesNeverGoBack(t *testing.T) {
+	var y tally
+	y.complete("unknown") // before anything is known: nothing to do
+	y.set("a", 0, 100)
+	y.set("b", 0, 50)
+	y.set("a", 60, 100)
+	y.set("a", 10, 100) // the store lost sight of it: unpacked and dropped
+	if c, n := y.sum(); c != 60 || n != 150 {
+		t.Errorf("%d of %d", c, n)
+	}
+	y.complete("a")
+	y.set("b", 80, 50)
+	if c, n := y.sum(); c != 150 || n != 150 {
+		t.Errorf("%d of %d", c, n)
+	}
+}
+
+func TestTheNodesStore(t *testing.T) {
+	got := parseStore("B aaa 12\nI k8s.io/1/layer-sha256:bbb 7\nI manifest-sha256:ccc x\nnoise\n")
+	if len(got) != 2 || got["sha256:aaa"] != 12 || got["sha256:bbb"] != 7 {
+		t.Errorf("%v", got)
+	}
+}

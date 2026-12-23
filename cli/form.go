@@ -1,0 +1,291 @@
+package cli
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/install"
+)
+
+type checkedMsg []install.Check
+
+const (
+	fEmail = iota
+	fPassword
+	fPort
+	fGo
+)
+
+// form looks at the computer and asks the three questions, on one screen.
+type form struct {
+	w       words
+	p       palette
+	ctx     context.Context
+	home    install.Home
+	opts    install.Options
+	title   string
+	fields  [3]textinput.Model
+	touched [3]bool
+	at      int
+	checks  []install.Check
+	looking bool
+	frame   int
+	width   int
+	yes     bool
+	over    bool
+}
+
+func newForm(ctx context.Context, w words, o install.Options, h install.Home) *form {
+	f := &form{w: w, p: colours(true), ctx: ctx, home: h, opts: o, looking: true, title: w.T("ui.setup_title")}
+	for i := range f.fields {
+		t := textinput.New()
+		t.Prompt = ""
+		t.SetWidth(36)
+		f.fields[i] = t
+	}
+	f.fields[fEmail].SetValue(o.Email)
+	f.fields[fEmail].Placeholder = "ada@example.com"
+	f.fields[fPassword].SetValue(o.Password)
+	f.fields[fPassword].EchoMode = textinput.EchoPassword
+	f.fields[fPassword].EchoCharacter = '•'
+	f.fields[fPassword].Placeholder = w.T("ui.password_made")
+	f.fields[fPort].SetValue(strconv.Itoa(o.Port))
+	f.fields[fPort].CharLimit = 5
+	f.dress()
+	return f
+}
+
+func (f *form) dress() {
+	for i := range f.fields {
+		dress(&f.fields[i], f.p)
+	}
+}
+
+// dress makes a field readable on this ground: the text has the terminal's own colour.
+func dress(t *textinput.Model, p palette) {
+	s := t.Styles()
+	s.Focused.Text, s.Focused.Placeholder = lipgloss.NewStyle(), lipgloss.NewStyle().Foreground(p.muted)
+	s.Blurred.Text, s.Blurred.Placeholder = s.Focused.Text, s.Focused.Placeholder
+	t.SetStyles(s)
+}
+
+func (f *form) look() tea.Cmd {
+	f.looking = true
+	o := f.options()
+	return func() tea.Msg { return checkedMsg(install.Checks(f.ctx, o, f.home)) }
+}
+
+func (f *form) Init() tea.Cmd {
+	return tea.Batch(f.look(), f.fields[fEmail].Focus(), frame(), tea.RequestBackgroundColor)
+}
+
+func (f *form) options() install.Options {
+	o := f.opts
+	o.Email = strings.TrimSpace(f.fields[fEmail].Value())
+	o.Password = f.fields[fPassword].Value()
+	o.Port, _ = strconv.Atoi(f.fields[fPort].Value())
+	return o
+}
+
+func (f *form) problem(i int) *engine.Problem {
+	return f.options().Validate()[[]string{"email", "password", "port"}[i]]
+}
+
+func (f *form) blocked() bool {
+	for _, c := range f.checks {
+		if c.Level == install.Blocked {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *form) move(to int) tea.Cmd {
+	var cmds []tea.Cmd
+	if f.at < fGo {
+		f.fields[f.at].Blur()
+		f.touched[f.at] = true
+		if f.at == fPort && f.problem(fPort) == nil {
+			cmds = append(cmds, f.look())
+		}
+	}
+	f.at = (to + fGo + 1) % (fGo + 1)
+	if f.at < fGo {
+		cmds = append(cmds, f.fields[f.at].Focus())
+	}
+	return tea.Batch(cmds...)
+}
+
+func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.BackgroundColorMsg:
+		f.p = colours(msg.IsDark())
+		f.dress()
+		return f, nil
+	case tea.WindowSizeMsg:
+		f.width = msg.Width
+		return f, nil
+	case frameMsg:
+		f.frame++
+		return f, frame()
+	case checkedMsg:
+		f.looking, f.checks = false, msg
+		return f, nil
+	case tea.KeyPressMsg:
+		switch msg.String() {
+		case "ctrl+c", "esc":
+			f.over = true
+			return f, tea.Quit
+		case "tab", "down":
+			return f, f.move(f.at + 1)
+		case "shift+tab", "up":
+			return f, f.move(f.at - 1)
+		case "ctrl+r":
+			return f, f.look()
+		case "enter":
+			if f.at < fGo {
+				if f.problem(f.at) != nil {
+					f.touched[f.at] = true
+					return f, nil
+				}
+				return f, f.move(f.at + 1)
+			}
+			for i := range f.fields {
+				if f.problem(i) != nil {
+					f.touched[i] = true
+					return f, f.move(i)
+				}
+			}
+			if f.looking {
+				return f, nil
+			}
+			if f.blocked() {
+				return f, f.look()
+			}
+			f.yes, f.over = true, true
+			return f, tea.Quit
+		}
+	}
+	if f.at == fGo {
+		return f, nil
+	}
+	var cmd tea.Cmd
+	f.fields[f.at], cmd = f.fields[f.at].Update(msg)
+	return f, cmd
+}
+
+func (f *form) View() tea.View {
+	width := f.width
+	if width == 0 {
+		width = 80
+	}
+	w, p := f.w, f.p
+	var b strings.Builder
+	b.WriteString("\n" + indent(header(p, f.title), 2) + "\n")
+	b.WriteString(indent(ink(p.muted, wrap(w.T("ui.tagline", "version", install.Version), width-7)), 7) + "\n\n")
+	b.WriteString(indent(checksText(w, p, f.checks, f.looking, f.frame, width-2), 2) + "\n\n")
+
+	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port")}
+	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port))}
+	col := 0
+	for _, l := range labels {
+		col = max(col, lipgloss.Width(l))
+	}
+	for i, l := range labels {
+		here := f.at == i && !f.over
+		mark, name := " ", ink(p.muted, pad(l, col))
+		if here {
+			mark, name = ink(p.accent, "▌"), bold(pad(l, col))
+		}
+		value := f.fields[i].View()
+		if f.over {
+			value = f.settled(i)
+		}
+		b.WriteString("  " + mark + " " + name + "  " + value + "\n")
+		pr := f.problem(i)
+		switch {
+		case f.over:
+		case f.touched[i] && pr != nil:
+			title, fix := w.Problem(pr)
+			b.WriteString(strings.Repeat(" ", col+6) + ink(p.bad, cut(title+". "+fix, width-col-8)) + "\n")
+		case here:
+			b.WriteString(strings.Repeat(" ", col+6) + ink(p.muted, cut(hints[i], width-col-8)) + "\n")
+		default:
+			b.WriteString("\n")
+		}
+	}
+	if f.over {
+		return tea.NewView(b.String())
+	}
+	label := w.T("ui.install")
+	if f.blocked() {
+		label = w.T("ui.recheck")
+	}
+	button := lipgloss.NewStyle().Padding(0, 3).Foreground(p.muted).Render(label)
+	mark := "   "
+	if f.at == fGo {
+		button = lipgloss.NewStyle().Padding(0, 3).Bold(true).Background(p.accent).Foreground(c("#ffffff")).Render(label)
+		mark = " " + ink(p.accent, "▌") + " "
+	}
+	b.WriteString("\n " + mark + strings.Repeat(" ", col+2) + button + "\n")
+	b.WriteString("\n  " + ink(p.muted, w.T("cli.keys_form")) + "\n")
+	return tea.NewView(b.String())
+}
+
+// settled is an answer as it stays written once the form is over.
+func (f *form) settled(i int) string {
+	v := f.fields[i].Value()
+	if i == fPassword {
+		if v == "" {
+			return ink(f.p.muted, f.w.T("ui.password_made"))
+		}
+		return strings.Repeat("•", 8) // not its length
+	}
+	return v
+}
+
+func checksText(w words, p palette, checks []install.Check, looking bool, frame, width int) string {
+	if looking && len(checks) == 0 {
+		return ink(p.accent, spinner[frame/2%len(spinner)]) + " " + ink(p.muted, w.T("ui.checking"))
+	}
+	var fine, rest []string
+	for _, c := range checks {
+		if c.Level == install.Fine {
+			fine = append(fine, strings.ReplaceAll(w.Msg(c.Found), " ", "\u00a0")) // a fact stays on one line
+			continue
+		}
+		mark, col := markWarn, p.warn
+		if c.Level == install.Blocked {
+			mark, col = markFailed, p.bad
+		}
+		title, fix := w.Problem(c.Problem)
+		found := ""
+		if c.ID != "cluster" && c.ID != "port" {
+			found = "  " + ink(p.muted, w.Msg(c.Found))
+		}
+		rest = append(rest, cut(ink(col, mark)+" "+strong(col, title)+found, width)+"\n"+indent(wrap(fix, width-2), 2))
+	}
+	var out []string
+	if len(fine) > 0 {
+		lead := ink(p.good, markDone)
+		if looking {
+			lead = ink(p.accent, spinner[frame/2%len(spinner)])
+		}
+		out = append(out, lead+" "+strings.TrimPrefix(indent(ink(p.muted, wrap(strings.Join(fine, "\u00a0· "), width-2)), 2), "  "))
+	}
+	return strings.Join(append(out, rest...), "\n")
+}
+
+func ask(ctx context.Context, w words, o install.Options, h install.Home) (install.Options, bool, error) {
+	f := newForm(ctx, w, o, h)
+	if _, err := tea.NewProgram(f).Run(); err != nil {
+		return o, false, err
+	}
+	return f.options(), f.yes, nil
+}

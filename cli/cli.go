@@ -1,0 +1,435 @@
+// Package cli is the installer in a terminal: the same engine as the GUI, drawn with
+// characters. Without a terminal it writes plain lines, or JSON for another program.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/term"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/gui"
+	"github.com/JumpAsAService/tabularia-installer/i18n"
+	"github.com/JumpAsAService/tabularia-installer/install"
+)
+
+// Build is the version of the installer itself, set when it is built.
+var Build = "dev"
+
+const program = "tabularia-installer"
+
+type app struct {
+	w     words
+	opts  install.Options
+	home  install.Home
+	yes   bool
+	plain bool
+	json  bool
+	quiet bool // does not open the browser
+	port  bool // --port was given
+	out   io.Writer
+}
+
+// Main runs the command and gives the exit code: 0 fine, 1 a problem, 2 a wrong command.
+func Main(args []string) int {
+	// one interruption stops in good order, the second at once
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	context.AfterFunc(ctx, cancel)
+
+	command := ""
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		command, args = args[0], args[1:]
+	}
+	a := &app{out: os.Stdout}
+	fs := flag.NewFlagSet(program, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	lang := fs.String("lang", i18n.Detect(), "")
+	fs.StringVar(&a.opts.Name, "name", install.DefaultName, "")
+	fs.StringVar(&a.opts.Email, "email", "", "")
+	fs.IntVar(&a.opts.Port, "port", 0, "")
+	fs.BoolVar(&a.yes, "yes", false, "")
+	fs.BoolVar(&a.plain, "plain", false, "")
+	fs.BoolVar(&a.json, "json", false, "")
+	fs.BoolVar(&a.quiet, "no-open", false, "")
+	version, help := fs.Bool("version", false, ""), false
+	fs.BoolVar(&help, "help", false, "") // named here, so that the options after it are read too
+	fs.BoolVar(&help, "h", false, "")
+	err := fs.Parse(args)
+	a.w = i18n.Load(*lang)
+	a.opts.Password = os.Getenv("TABULARIA_ADMIN_PASSWORD")
+	a.port = a.opts.Port != 0
+	if !a.port {
+		a.opts.Port = install.FreePort()
+	}
+	if !term.IsTerminal(os.Stdout.Fd()) || !term.IsTerminal(os.Stdin.Fd()) || os.Getenv("TERM") == "dumb" {
+		a.plain = true
+	}
+	switch {
+	case err != nil:
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	case *version:
+		command = "version"
+	case help:
+		command = "help"
+	}
+	if p := a.opts.Validate()["name"]; p != nil {
+		return a.fail(p)
+	}
+	if a.home, err = install.HomeOf(a.opts.Name); err != nil {
+		return a.fail(err)
+	}
+
+	switch command {
+	case "", "help":
+		a.help()
+	case "version":
+		fmt.Fprintf(a.out, "%s %s\nTabularia %s\n", program, Build, install.Version)
+	case "check":
+		return a.check(ctx)
+	case "install":
+		return a.install(ctx)
+	case "ui":
+		return a.ui(ctx)
+	case "status":
+		return a.status(ctx)
+	case "start":
+		return a.operate(ctx, a.w.T("ui.start"), install.StartSteps(a.opts.Name, a.home), a.back)
+	case "stop":
+		return a.operate(ctx, a.w.T("ui.stop"), install.StopSteps(a.opts.Name, a.home), func(p palette) {
+			a.say("\n  %s\n  %s\n", a.w.T("ui.stopped_ok"), ink(p.muted, a.w.T("cli.start_with", "command", a.command("start"))))
+		})
+	case "uninstall":
+		return a.uninstall(ctx)
+	default:
+		fmt.Fprintln(os.Stderr, a.w.T("cli.unknown_command", "name", command))
+		a.help()
+		return 2
+	}
+	return 0
+}
+
+// say prints with the colours this terminal can show: none on a file or a pipe.
+func (a *app) say(format string, args ...any) { lipgloss.Fprintf(a.out, format, args...) }
+
+func (a *app) command(c string) string {
+	s := program + " " + c
+	if a.opts.Name != install.DefaultName {
+		s += " --name " + a.opts.Name
+	}
+	return s
+}
+
+func (a *app) width() int {
+	w, _, err := term.GetSize(os.Stdout.Fd())
+	if err != nil || w <= 0 {
+		return 80
+	}
+	return w
+}
+
+func (a *app) palette() palette {
+	if a.plain {
+		return colours(true) // the colours are taken away when it is printed
+	}
+	return colours(lipgloss.HasDarkBackground(os.Stdin, os.Stdout))
+}
+
+func (a *app) fail(err error) int {
+	pr := engine.AsProblem(err)
+	a.failed(a.palette(), pr)
+	return 1
+}
+
+func (a *app) failed(p palette, pr *engine.Problem) {
+	lipgloss.Fprintf(os.Stderr, "\n%s\n", indent(p.problem(a.w, pr, a.width()-2), 2))
+	if pr.Detail != "" && pr.Code != "stopped" {
+		lipgloss.Fprintf(os.Stderr, "\n%s\n", indent(ink(p.muted, wrap(pr.Detail, a.width()-4)), 4))
+	}
+	fmt.Fprintln(os.Stderr)
+}
+
+func (a *app) help() {
+	p, w := a.palette(), a.w
+	a.say("\n%s\n%s\n", indent(header(p, program), 2), indent(ink(p.muted, wrap(w.T("ui.tagline", "version", install.Version), a.width()-7)), 7))
+	list := func(title string, rows [][2]string) {
+		a.say("\n  %s\n", bold(title))
+		for _, r := range rows {
+			a.say("    %s  %s\n", ink(p.accent, pad(r[0], 12)), r[1])
+		}
+	}
+	list(w.T("cli.commands"), [][2]string{
+		{"install", w.T("cli.help_install")}, {"ui", w.T("cli.help_ui")}, {"check", w.T("cli.help_check")},
+		{"status", w.T("cli.help_status")}, {"stop", w.T("cli.help_stop")}, {"start", w.T("cli.help_start")},
+		{"uninstall", w.T("cli.help_uninstall")}, {"version", w.T("cli.help_version")},
+	})
+	list(w.T("cli.options"), [][2]string{
+		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
+		{"--yes", w.T("cli.opt_yes")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
+		{"--json", w.T("cli.opt_json")}, {"--lang", w.T("cli.opt_lang")},
+	})
+	a.say("\n%s\n\n", indent(ink(p.muted, wrap(w.T("cli.password_env")+" "+w.T("ui.company"), a.width()-4)), 2))
+}
+
+func (a *app) check(ctx context.Context) int {
+	o, _ := install.Settled(a.opts, a.home)
+	checks := install.Checks(ctx, o, a.home)
+	code := 0
+	for _, c := range checks {
+		if c.Level == install.Blocked {
+			code = 1
+		}
+	}
+	if a.json {
+		json.NewEncoder(a.out).Encode(checks)
+		return code
+	}
+	p := a.palette()
+	a.say("\n%s\n\n%s\n\n", indent(header(p, a.w.T("ui.checks_title")), 2), indent(checksText(a.w, p, checks, false, 0, a.width()-2), 2))
+	return code
+}
+
+func (a *app) install(ctx context.Context) int {
+	o, goingOn := install.Settled(a.opts, a.home)
+	if !goingOn && !a.yes && !a.plain && !a.json {
+		var yes bool
+		var err error
+		if o, yes, err = ask(ctx, a.w, o, a.home); err != nil {
+			return a.fail(err)
+		} else if !yes {
+			a.say("\n  %s\n\n", ink(a.palette().muted, a.w.T("cli.left")))
+			return 1
+		}
+	}
+	if o.Email == "" {
+		fmt.Fprintln(os.Stderr, a.w.T("cli.need_email"))
+		return 2
+	}
+	for _, f := range []string{"email", "password", "port"} {
+		if p := o.Validate()[f]; p != nil {
+			return a.fail(p)
+		}
+	}
+	a.opts = o
+	return a.operate(ctx, a.w.T("ui.title"), install.Steps(o, a.home), a.ready)
+}
+
+// operate runs steps in the way that suits where the output goes, then tells the end.
+func (a *app) operate(ctx context.Context, title string, steps []engine.Step, after func(palette)) int {
+	if a.json {
+		out := json.NewEncoder(a.out)
+		if engine.Run(ctx, steps, func(e engine.Event) { out.Encode(e) }) != nil {
+			return 1
+		}
+		return 0
+	}
+	p, err := a.palette(), error(nil)
+	if a.plain {
+		err = engine.Run(ctx, steps, lines{a: a, last: map[string]int64{}}.write)
+	} else {
+		p, err = watch(ctx, a.w, title, steps)
+	}
+	if err != nil {
+		pr := engine.AsProblem(err)
+		a.failed(p, pr)
+		if st, _ := a.home.State(); st != nil && title == a.w.T("ui.title") {
+			a.say("  %s\n\n", ink(p.muted, a.w.T("cli.go_on", "command", a.command("install"))))
+		}
+		return 1
+	}
+	after(p)
+	return 0
+}
+
+// ready is what a person needs now: the address, how to sign in, where the keys are.
+func (a *app) ready(p palette) {
+	st, _ := a.home.State()
+	k, err := a.home.Keys()
+	if st == nil || err != nil {
+		return
+	}
+	w, url := a.w, install.URL(st.Port)
+	a.say("\n  %s %s\n\n", ink(p.good, markDone), bold(w.T("ui.installed_in")))
+	a.say("    %s\n", lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url))
+	a.say("    %s  %s\n", ink(p.muted, w.T("ui.sign_in")), st.Email)
+	if k.AdminMade {
+		a.say("    %s  %s\n", ink(p.muted, pad("", lipgloss.Width(w.T("ui.sign_in")))), bold(k.AdminPassword))
+	} else {
+		a.say("    %s  %s\n", ink(p.muted, pad("", lipgloss.Width(w.T("ui.sign_in")))), ink(p.muted, w.T("ui.your_password")))
+	}
+	a.say("\n%s\n    %s\n", indent(ink(p.muted, wrap(w.T("ui.keys_at"), a.width()-6)), 4), a.home.KeysFile())
+	for _, s := range []string{w.T("ui.facts"), w.T("ui.more"), w.T("ui.company")} {
+		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
+	}
+	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))
+	if !a.plain && !a.quiet && !a.yes {
+		OpenBrowser(url)
+	}
+}
+
+// back is the end of a start: who starts it again knows the rest already.
+func (a *app) back(p palette) {
+	st, _ := a.home.State()
+	if st == nil {
+		return
+	}
+	url := install.URL(st.Port)
+	a.say("\n  %s %s\n\n    %s\n    %s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")),
+		lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url), st.Email)
+	if !a.plain && !a.quiet && !a.yes {
+		OpenBrowser(url)
+	}
+}
+
+func (a *app) status(ctx context.Context) int {
+	s, err := install.StatusOf(ctx, a.opts.Name, a.home)
+	if a.json {
+		json.NewEncoder(a.out).Encode(s)
+		return 0
+	}
+	if err != nil {
+		return a.fail(err)
+	}
+	p, w := a.palette(), a.w
+	mark, key, next := ink(p.good, markDone), "ui.running_now", ""
+	switch s.Phase {
+	case install.Absent:
+		mark, key, next = ink(p.muted, markWaiting), "ui.absent", w.T("cli.install_with", "command", a.command("install"))
+	case install.Partial:
+		mark, key, next = ink(p.warn, markWarn), "ui.partial", w.T("cli.go_on", "command", a.command("install"))
+	case install.Asleep:
+		mark, key, next = ink(p.muted, markStopped), "ui.asleep", w.T("cli.start_with", "command", a.command("start"))+". "+w.T("cli.not_running_note")
+	case install.Waking:
+		mark, key = ink(p.accent, spinner[0]), "ui.waking"
+	}
+	a.say("\n  %s %s\n", mark, bold(w.T(key)))
+	if s.Phase == install.Running {
+		a.say("\n    %s\n    %s\n", ink(p.accent, s.URL), s.Email)
+	}
+	if s.Phase != install.Absent {
+		facts := []string{"Tabularia " + s.Version, w.T("ui.since", "date", s.Since.Local().Format(time.DateOnly))}
+		if s.Memory > 0 {
+			facts = append(facts, w.T("ui.memory_used", "memory", s.Memory))
+		}
+		a.say("    %s\n    %s\n", ink(p.muted, strings.Join(facts, " · ")), ink(p.muted, s.Files))
+	}
+	if next != "" {
+		a.say("\n    %s\n", next)
+	}
+	a.say("\n")
+	return 0
+}
+
+func (a *app) uninstall(ctx context.Context) int {
+	if st, err := a.home.State(); err != nil {
+		return a.fail(err)
+	} else if st == nil {
+		return a.fail(engine.Fail("not_installed", nil))
+	}
+	if !a.yes {
+		if a.plain || a.json {
+			fmt.Fprintln(os.Stderr, a.w.T("cli.need_yes"))
+			return 2
+		}
+		yes, err := sure(a.w, a.opts.Name)
+		if err != nil {
+			return a.fail(err)
+		}
+		if !yes {
+			a.say("\n  %s\n\n", ink(a.palette().muted, a.w.T("cli.left")))
+			return 1
+		}
+	}
+	return a.operate(ctx, a.w.T("ui.uninstall"), install.RemoveSteps(a.opts.Name, a.home), func(p palette) {
+		a.say("\n  %s %s\n\n", ink(p.good, markDone), a.w.T("ui.removed"))
+	})
+}
+
+func (a *app) ui(ctx context.Context) int {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s, err := gui.Listen(a.opts, a.home, a.w.Lang, Build)
+	if err != nil {
+		return a.fail(err)
+	}
+	p := a.palette()
+	a.say("\n%s\n\n    %s\n\n    %s\n    %s\n", indent(header(p, a.w.T("ui.title")), 2), a.w.T("cli.gui_at"),
+		ink(p.accent, s.Address()), ink(p.muted, a.w.T("cli.gui_close")))
+	if !a.quiet {
+		OpenBrowser(s.Address())
+	}
+	if err := s.Serve(ctx); err != nil {
+		return a.fail(err)
+	}
+	a.say("\n    %s\n\n", ink(p.muted, a.w.T("cli.gui_closed")))
+	return 0
+}
+
+// lines writes a run for a file or a log: one line per thing that changed.
+type lines struct {
+	a    *app
+	last map[string]int64
+}
+
+func (l lines) write(e engine.Event) {
+	w := l.a.w
+	name := pad(w.T("step."+e.Step), 11)
+	switch e.Kind {
+	case engine.Start:
+		l.a.say("… %s\n", strings.TrimSpace(name))
+	case engine.Note:
+		l.a.say("  %s %s\n", name, w.Msg(*e.Msg))
+	case engine.Progress: // every tenth is enough
+		tenth := int64(-1)
+		if e.Total > 0 {
+			tenth = e.Current * 10 / e.Total
+		}
+		if was, seen := l.last[e.Step]; seen && was == tenth {
+			return
+		}
+		l.last[e.Step] = tenth
+		if e.Unit == "bytes" {
+			l.a.say("  %s %s\n", name, w.T("ui.of", "current", int64(float64(e.Current)/1e6), "total", w.MB(e.Total)))
+		} else {
+			l.a.say("  %s %s\n", name, w.T("ui.of", "current", e.Current, "total", e.Total))
+		}
+	case engine.Done:
+		l.a.say("✓ %s %s  %s\n", name, w.Msg(*e.Msg), took(millis(e.Millis)))
+	case engine.Failed:
+		title, _ := w.Problem(e.Problem)
+		l.a.say("✕ %s %s\n", name, title)
+	}
+}
+
+// OpenBrowser asks the desktop to open an address; when it cannot, the address is on the
+// screen anyway.
+func OpenBrowser(url string) {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	default:
+		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+			return
+		}
+		cmd = exec.Command("xdg-open", url)
+	}
+	if cmd.Start() == nil {
+		go cmd.Wait()
+	}
+}

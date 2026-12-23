@@ -1,0 +1,5 @@
+/dist/
+/tabularia-installer
+*.log
+# working notes
+/SPEC.md

@@ -1,0 +1,234 @@
+package gui
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/install"
+)
+
+// serve starts a real server on a folder of its own, and gives a browser that has
+// already opened the address.
+func serve(t *testing.T) (*Server, *http.Client, string) {
+	t.Helper()
+	s, err := Listen(install.Options{Name: "gui-test", Port: 18099}, install.Home(t.TempDir()), "en", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	over := make(chan error, 1)
+	go func() { over <- s.Serve(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-over; err != nil {
+			t.Error(err)
+		}
+	})
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar, Timeout: 10 * time.Second}
+	res, err := c.Get(s.Address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || strings.Contains(res.Request.URL.String(), "key") {
+		t.Fatalf("the address opened with %s at %s: the key must not stay there", res.Status, res.Request.URL)
+	}
+	return s, c, "http://" + s.l.Addr().String()
+}
+
+func post(t *testing.T, c *http.Client, url, origin, body string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, url, strings.NewReader(body))
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
+
+func TestNobodyElseGetsIn(t *testing.T) {
+	s, mine, at := serve(t)
+	stranger := &http.Client{}
+	for name, x := range map[string]struct {
+		c    *http.Client
+		path string
+		host string
+		want int
+	}{
+		"no cookie":                      {stranger, "/", "", 403},
+		"no cookie, the keys":            {stranger, "/api/keys", "", 403},
+		"a wrong key":                    {stranger, "/?key=guess", "", 403},
+		"a name that points here":        {mine, "/", "evil.example", 403},
+		"a name that points here, keyed": {stranger, "/?key=" + s.key, "evil.example", 403},
+		"the page itself":                {mine, "/", "", 200},
+	} {
+		req, _ := http.NewRequest(http.MethodGet, at+x.path, nil)
+		if x.host != "" {
+			req.Host = x.host
+		}
+		res, err := x.c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != x.want {
+			t.Errorf("%s: %d, want %d", name, res.StatusCode, x.want)
+		}
+		if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || strings.Contains(csp, "unsafe") {
+			t.Errorf("%s: policy %q", name, csp)
+		}
+	}
+	for _, origin := range []string{"", "https://evil.example", "null"} {
+		if code, _ := post(t, mine, at+"/api/quit", origin, "{}"); code != 403 {
+			t.Errorf("origin %q was accepted: %d", origin, code)
+		}
+	}
+}
+
+func TestRefusedOrders(t *testing.T) {
+	s, c, at := serve(t)
+	for body, want := range map[string]int{
+		`{"action":"install","email":"ada","password":"short","port":80}`: 422,
+		`{"action":"uninstall","name":"another"}`:                         422,
+		`{"action":"dance"}`: 400,
+		`nonsense`:           400,
+	} {
+		if code, _ := post(t, c, at+"/api/run", at, body); code != want {
+			t.Errorf("%s: %d, want %d", body, code, want)
+		}
+	}
+	_, answer := post(t, c, at+"/api/run", at, `{"action":"install","email":"ada","password":"short","port":80}`)
+	var bad map[string]engine.Problem
+	json.Unmarshal([]byte(answer), &bad)
+	if len(bad) != 3 {
+		t.Errorf("each field has its own problem: %v", bad)
+	}
+	if strings.Contains(answer, "short\"") && bad["password"].Code == "" {
+		t.Error("the password came back")
+	}
+	if s.running {
+		t.Error("a refused order started something")
+	}
+}
+
+// A page opened in the middle of a run, and one opened after it, see the whole of it.
+func TestThePageSeesTheRunFromTheBeginning(t *testing.T) {
+	s, c, at := serve(t)
+	half, goOn := make(chan struct{}), make(chan struct{})
+	s.mu.Lock()
+	s.begin("install", []engine.Step{
+		{ID: "one", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			r.Log("a line\nof a tool")
+			return engine.M("done.keys"), nil
+		}},
+		{ID: "two", Needs: []string{"one"}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			close(half)
+			<-goOn
+			return engine.M("done.keys"), nil
+		}},
+	})
+	s.mu.Unlock()
+	<-half
+	if code, _ := post(t, c, at+"/api/run", at, `{"action":"start"}`); code != 409 {
+		t.Errorf("a second run began beside the first: %d", code)
+	}
+	read := func(then func()) []engine.Event {
+		res, err := c.Get(at + "/api/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var all []engine.Event
+		for lines := bufio.NewScanner(res.Body); lines.Scan(); {
+			if j, ok := strings.CutPrefix(lines.Text(), "data: "); ok {
+				var e engine.Event
+				if err := json.Unmarshal([]byte(j), &e); err != nil {
+					t.Fatal(err)
+				}
+				if all = append(all, e); len(all) == 1 && then != nil {
+					then()
+				}
+			}
+		}
+		return all
+	}
+	for _, then := range []func(){func() { close(goOn) }, nil} {
+		all := read(then)
+		if len(all) == 0 || all[0].Kind != engine.Plan || all[len(all)-1].Kind != engine.Finish {
+			t.Fatalf("not the whole run: %v", all)
+		}
+		for i, e := range all {
+			if e.Seq != i+1 {
+				t.Errorf("event %d has number %d", i+1, e.Seq)
+			}
+		}
+	}
+}
+
+func TestClosingStopsTheRunFirst(t *testing.T) {
+	s, err := Listen(install.Options{Name: "gui-test"}, install.Home(t.TempDir()), "en", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	tidy, began := false, make(chan struct{})
+	s.mu.Lock()
+	s.begin("install", []engine.Step{{ID: "one", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+		close(began)
+		<-ctx.Done()
+		time.Sleep(50 * time.Millisecond)
+		tidy = true
+		return engine.Msg{}, ctx.Err()
+	}}})
+	s.mu.Unlock()
+	<-began
+	cancel()
+	if err := s.Serve(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !tidy {
+		t.Error("it left while a step was still at work")
+	}
+}
+
+func TestState(t *testing.T) {
+	_, c, at := serve(t)
+	res, err := c.Get(at + "/api/state?lang=it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var got struct {
+		Lang   string
+		Text   map[string]string
+		Plan   []engine.StepInfo
+		Status install.Status
+	}
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Lang != "it" || got.Text["ui.install"] != "Installa" || got.Status.Phase != install.Absent {
+		t.Errorf("%s, %q, %s", got.Lang, got.Text["ui.install"], got.Status.Phase)
+	}
+	for _, p := range got.Plan { // the page has a name, a story and a brief for every step
+		for _, k := range []string{"step.", "about.", "brief."} {
+			if got.Text[k+p.ID] == "" {
+				t.Errorf("%s%s is not written", k, p.ID)
+			}
+		}
+	}
+}

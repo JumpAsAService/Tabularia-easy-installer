@@ -1,0 +1,586 @@
+// The page of the installer. It keeps no truth of its own: what it draws is the state the
+// server tells and the events of the run, from the first.
+import { icons } from '/icons.js'
+
+const $ = (id) => document.getElementById(id)
+
+/** h('button.primary', { onclick }, 'text', child…): an element. */
+function h(tag, props, ...kids) {
+  const [name, ...classes] = tag.split('.')
+  const el = document.createElement(name)
+  if (classes.length) el.className = classes.join(' ')
+  for (const [k, v] of Object.entries(props ?? {})) {
+    if (v == null || v === false) continue
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v)
+    else if (k in el && k !== 'list') el[k] = v
+    else el.setAttribute(k, v === true ? '' : v)
+  }
+  el.append(...kids.flat().filter((k) => k != null && k !== false))
+  return el
+}
+const svg = (html, cls, box = '0 0 24 24') => {
+  const t = document.createElement('template')
+  t.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="${cls}" viewBox="${box}" fill="none" aria-hidden="true">${html}</svg>`
+  return t.content.firstChild
+}
+const icon = (name) => svg(icons[name], 'i')
+let marks = 0
+// «order from noise», the reduced mark (brand/BRAND.md)
+const mark = () => {
+  const n = ++marks
+  return svg(`<clipPath id="a${n}"><path d="M24 0V24H0V20.5C8 20.5 11 5 24 4Z"/></clipPath>
+    <mask id="g${n}" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><path d="M2.5 19.5C9.5 19.5 12 5 21.5 4.5" stroke="#000" stroke-width="5.4"/></mask>
+    <g mask="url(#g${n})"><g clip-path="url(#a${n})" class="g" stroke-width="2.2" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M12 3v18M3 12h18"/></g></g>
+    <g class="n"><rect x="4" y="5" width="4.5" height="2.2" rx="1.1"/><rect x="3" y="10" width="3.4" height="2.2" rx="1.1"/></g>
+    <path class="f" d="M2.5 19.5C9.5 19.5 12 5 21.5 4.5" stroke-width="2.8" stroke-linecap="round"/>`, 'mark')
+}
+
+// ── words ──
+let S = null // what the server said last
+const gb = (n) => {
+  const g = n / 2 ** 30
+  return (g < 9.95 && g % 1 ? g.toFixed(1) : g.toFixed(0)).replace('.', S.lang === 'it' ? ',' : '.') + ' GB'
+}
+function t(key, args = {}) {
+  return (S.text[key] ?? key).replace(/\{(\w+)(\|gb)?\}/g, (all, k, f) => (k in args ? (f ? gb(args[k]) : args[k]) : all))
+}
+const say = (m) => (m ? t(m.key, m.args) : '')
+const title = (p) => t(`problem.${p.code}.title`, p.args)
+const fix = (p) => t(`problem.${p.code}.fix`, p.args)
+const took = (ms) => {
+  const s = Math.floor(ms / 1000)
+  return s < 1 ? '' : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
+}
+const about = (ms) => (ms < 50e3 ? `${Math.max(10, Math.round(ms / 1e4) * 10)}s` : `${Math.round(ms / 6e4)}m`)
+
+// ── the server ──
+let lost = false
+async function call(path, body) {
+  try {
+    const r = await fetch(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) })
+    const text = await r.text()
+    return { ok: r.ok, status: r.status, data: text ? JSON.parse(text) : null }
+  } catch {
+    lost = true
+    render()
+    return { ok: false, status: 0, data: null }
+  }
+}
+
+// ── the run ──
+let run = null // { action, steps: Map, log: [], end, at }
+let picked = null
+let checks = null
+let keys = null
+let source = null
+
+const fresh = (action) => ({ action, steps: new Map(), log: [], end: null, at: Date.now() })
+
+function take(e) {
+  const s = run.steps.get(e.step)
+  switch (e.kind) {
+    case 'plan':
+      run.at = Date.parse(e.at)
+      for (const p of e.steps) run.steps.set(p.id, { ...p, needs: p.needs ?? [], state: 'waiting' })
+      break
+    case 'start': s.state = 'running'; s.at = Date.parse(e.at); break
+    case 'note': s.note = e.msg; break
+    case 'progress':
+      if (s.total !== e.total) { s.from = e.current ?? 0; s.since = Date.parse(e.at) }
+      s.current = e.current ?? 0; s.total = e.total; s.unit = e.unit; s.seen = Date.parse(e.at)
+      break
+    case 'log': run.log.push([e.step, e.line]); if (run.log.length > 1500) run.log.splice(0, 500); break
+    case 'done': s.state = 'done'; s.note = e.msg; s.ms = e.millis; break
+    case 'failed': s.state = 'failed'; s.problem = e.problem; s.ms = e.millis; picked = null; break
+    case 'stopped': s.state = 'stopped'; s.ms = e.millis; break
+    case 'finish': run.end = e; break
+  }
+}
+
+function follow(action) {
+  run = fresh(action)
+  source?.close()
+  source = new EventSource('/api/events')
+  let last = 0
+  source.onmessage = async (m) => {
+    const e = JSON.parse(m.data)
+    if (e.seq <= last) return // told again after a reconnection
+    last = e.seq
+    take(e)
+    later()
+    if (e.kind !== 'finish') return
+    source.close()
+    if (!e.problem) keys = action === 'uninstall' ? null : (await call('/api/keys')).data
+    await refresh()
+  }
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED || run.end) return
+    fetch('/api/state').catch(() => { source.close(); lost = true; render() })
+  }
+  render()
+}
+
+let due = 0
+const later = () => { due ||= requestAnimationFrame(() => { due = 0; render() }) }
+
+async function refresh() {
+  const r = await call(`/api/state?lang=${localStorage.lang ?? ''}`)
+  if (!r.ok) return
+  S = r.data
+  document.documentElement.lang = S.lang
+  document.title = t('ui.title')
+  render()
+}
+async function look() {
+  checks = null
+  render()
+  checks = (await call('/api/checks')).data
+  render()
+}
+async function act(action, more = {}) {
+  const r = await call('/api/run', { action, ...more })
+  if (r.ok) follow(action)
+  return r
+}
+
+// ── the canvas ──
+const looks = {
+  checks: ['list-checks', '#38bdf8'], keys: ['key-round', '#a78bfa'], cluster: ['boxes', '#38bdf8'],
+  images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
+  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'],
+  stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
+}
+const nodes = new Map()
+
+/** The steps to draw: those of the run, or the plan with the state the installation is in. */
+function steps() {
+  if (run && run.action !== 'uninstall' && run.steps.size && !(run.end && !run.end.problem)) return [...run.steps.values()]
+  if (run?.action === 'uninstall' && !run.end) return [...run.steps.values()]
+  if (run?.action === 'install' && run.end) return [...run.steps.values()]
+  const there = ['running', 'starting'].includes(S.status.phase)
+  return S.plan.map((p) => ({ ...p, needs: p.needs ?? [], state: there ? 'done' : 'waiting', quiet: true }))
+}
+
+function depth(list) {
+  const at = new Map()
+  for (const s of list) at.set(s.id, Math.max(-1, ...s.needs.map((n) => at.get(n) ?? 0)) + 1)
+  return at
+}
+
+function place(list, width, height) {
+  const col = depth(list)
+  const cols = Math.max(...col.values()) + 1
+  const spots = new Map()
+  if (width >= 860 || (cols < 4 && width >= 560)) {
+    const gap = Math.min(64, Math.max(26, width * 0.028))
+    const w = Math.min(190, Math.floor((width - 40 - gap * (cols - 1)) / cols))
+    const left = (width - w * cols - gap * (cols - 1)) / 2
+    const H = 66, step = Math.min(98, Math.max(82, height / 6.4))
+    const tall = Math.max(...[...col.values()].map((c) => list.filter((s) => col.get(s.id) === c).length))
+    const full = Math.max(height, tall * step + 40)
+    for (let c = 0; c < cols; c++) {
+      const here = list.filter((s) => col.get(s.id) === c)
+      here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H }))
+    }
+    return { spots, height: full, across: true }
+  }
+  // downwards: a trunk on the left, and the steps that go on together as its branches
+  const wide = Math.min(560, width - 32), x = (width - wide) / 2
+  const H = 40, step = 50 // one line each: the whole flow is seen without scrolling
+  let y = 18
+  for (const s of list) {
+    const branch = list.some((o) => o !== s && o.needs.length && o.needs.join() === s.needs.join())
+    spots.set(s.id, { x: x + (branch ? 34 : 0), y, w: wide - (branch ? 34 : 0), h: H, branch })
+    y += step
+  }
+  return { spots, height: y, across: false }
+}
+
+function drawCanvas() {
+  const box = $('canvas'), list = steps()
+  const narrow = matchMedia('(max-width: 900px)').matches
+  const { spots, height, across } = place(list, box.clientWidth, narrow ? 0 : box.clientHeight)
+  box.style.minHeight = narrow ? `${height}px` : ''
+  for (const [id, el] of nodes) if (!spots.has(id)) { el.remove(); nodes.delete(id) }
+  const now = active(list)
+  for (const s of list) {
+    let el = nodes.get(s.id)
+    if (!el) {
+      const [name, kind] = looks[s.id]
+      el = h('button.node', { type: 'button', onclick: () => pick(s.id), onpointerenter: () => hover(s.id), onpointerleave: () => hover(null), onfocus: () => hover(s.id), onblur: () => hover(null) },
+        h('div.head', {}, name ? icon(name) : mark(), h('span'), h('b.state-box')), h('div.body'), h('div.line', {}, h('i')))
+      el.style.setProperty('--kind', kind)
+      nodes.set(s.id, el)
+      box.append(el)
+    }
+    const p = spots.get(s.id)
+    const at = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`
+    el.style.setProperty('--at', at)
+    el.style.transform = at
+    el.style.width = `${p.w}px`
+    el.className = `node ${s.state}${across ? '' : ' flat'}${run && !run.end && now?.id === s.id && picked ? ' picked' : ''}`
+    el.querySelector('.head span').textContent = t(`step.${s.id}`)
+    const slot = el.querySelector('.state-box')
+    if (slot.dataset.is !== s.state) {
+      slot.dataset.is = s.state
+      const i = { done: 'check', failed: 'triangle-alert' }[s.state] ?? 'check'
+      slot.replaceChildren(Object.assign(icon(i)))
+      slot.firstChild.classList.add('state')
+    }
+    el.querySelector('.body').textContent = says(s)
+    const line = el.querySelector('.line')
+    line.hidden = !(s.state === 'running' && s.total)
+    line.firstChild.style.transform = `scaleX(${s.total ? s.current / s.total : 0})`
+  }
+  drawEdges(list, spots, across, box.clientWidth, height)
+}
+
+function says(s) {
+  // a node is narrow: it names the thing, and the panel tells the story
+  const brief = S.text[`brief.${s.id}`] && t(`brief.${s.id}`, { version: S.version, url: `localhost:${answers.port || S.options.port}` })
+  if (s.state === 'failed') return t('ui.node_failed')
+  if (s.state === 'stopped') return t('ui.node_stopped')
+  if (s.state === 'waiting' && run && !run.end) return t('ui.waiting')
+  if (brief && s.state !== 'running') return brief
+  if (s.state === 'running' && s.unit === 'bytes') return `${mb(s.current)} / ${mb(s.total)} MB`
+  if (s.state === 'running' && s.total) return t('ui.of', { current: s.current, total: s.total })
+  return say(s.note) || '\u00a0'
+}
+const mb = (n) => Math.round(n / 1e6)
+
+function drawEdges(list, spots, across, width, height) {
+  const root = $('edges')
+  root.setAttribute('width', width)
+  root.setAttribute('height', height)
+  const by = new Map(list.map((s) => [s.id, s])), want = new Map()
+  for (const s of list) for (const n of s.needs) {
+    const a = spots.get(n), b = spots.get(s.id)
+    if (!a || !b) continue
+    let d
+    if (across) {
+      const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2
+      // an edge that skips a column stays on its own row until it is past the nodes there
+      const past = Math.max(x1, ...[...spots.values()].map((p) => p.x + p.w).filter((x) => x < x2 - 1))
+      const m = (x2 - past) / 2
+      d = `M${x1} ${y1}H${past}C${past + m} ${y1} ${x2 - m} ${y2} ${x2} ${y2}`
+    } else {
+      const x = (a.branch ? a.x - 34 : a.x) + 15, y1 = a.y + a.h, y2 = b.y
+      if (a.branch) { // back to the trunk: one line is enough for all of them
+        if (list.findLast((o) => spots.get(o.id).branch)?.id !== n) continue
+        const from = list.find((o) => !spots.get(o.id).branch && list.some((l) => spots.get(l.id).branch && l.needs.includes(o.id)))
+        const f = spots.get(from.id)
+        if (list.find((o) => o.needs.includes(n))?.id !== s.id) continue
+        d = `M${x} ${f.y + f.h}V${y2}`
+      } else if (b.branch) d = `M${x} ${y1}V${b.y + b.h / 2 - 12}q0 12 12 12H${b.x}`
+      else d = `M${x} ${y1}V${y2}`
+    }
+    const from = by.get(n)
+    const cls = s.state === 'running' ? 'work' : s.state === 'failed' ? 'fail' : from.state === 'done' && s.state === 'done' ? (s.quiet ? 'done quiet' : 'done') : ''
+    want.set(`${n}-${s.id}`, [d, cls])
+  }
+  for (const p of [...root.children]) if (!want.has(p.dataset.id)) p.remove()
+  for (const [id, [d, cls]] of want) {
+    let p = root.querySelector(`[data-id="${id}"]`)
+    if (!p) { p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.dataset.id = id; root.append(p) }
+    if (p.getAttribute('d') !== d) p.setAttribute('d', d)
+    if (p.getAttribute('class') !== cls) p.setAttribute('class', cls)
+  }
+}
+
+let over = null
+const hover = (id) => { over = id; caption() }
+const pick = (id) => { picked = picked === id ? null : id; render() }
+
+/** The step the panel talks about: the one picked, or the one that has most to say. */
+function active(list) {
+  const running = list.filter((s) => s.state === 'running')
+  return list.find((s) => s.id === picked) ?? list.find((s) => s.state === 'failed')
+    ?? running.find((s) => s.unit === 'bytes') ?? running[0] ?? null
+}
+function caption() {
+  const id = over ?? (run && !run.end ? active(steps())?.id : picked)
+  const known = id && S.text[`about.${id}`]
+  $('caption').textContent = known ? t(`about.${id}`, { version: S.version }) : view() === 'setup' ? t('ui.tagline', { version: S.version }) : ''
+}
+
+// ── the log ──
+let logOpen = false
+function drawLog() {
+  const box = $('log')
+  box.hidden = !run
+  if (!run) return
+  if (!box.firstChild) {
+    box.append(h('button', { type: 'button', onclick: () => { logOpen = !logOpen; drawLog() } }, icon('terminal'), h('b'), h('code'), icon('chevron-up')), h('pre', { tabIndex: 0 }))
+  }
+  const [button, pre] = box.children
+  box.className = `log${logOpen ? ' open' : ''}`
+  button.setAttribute('aria-expanded', logOpen)
+  button.querySelector('b').textContent = t('ui.log')
+  button.querySelector('code').textContent = logOpen ? '' : (run.log.at(-1)?.[1] ?? '')
+  pre.hidden = !logOpen
+  if (!logOpen) return
+  const end = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 24
+  if (pre.dataset.of !== String(run.at) || pre.childElementCount > run.log.length) { pre.replaceChildren(); pre.dataset.of = run.at }
+  for (const [step, line] of run.log.slice(pre.childElementCount)) pre.append(h('div', {}, h('em', {}, t(`step.${step}`)), `  ${line}`))
+  if (!run.log.length) pre.textContent = t('ui.log_empty')
+  if (end) pre.scrollTop = pre.scrollHeight
+}
+
+// ── the panel ──
+let shown = '' // the view on the screen: it is built again only when it changes
+let tick = null
+
+function view() {
+  if (lost) return 'lost'
+  if (run && !run.end) return 'working'
+  if (run?.end?.problem) return 'failed'
+  if (S.problem) return 'docker'
+  switch (S.status.phase) {
+    case 'absent': return 'setup'
+    case 'partial': return 'partial'
+    case 'stopped': return 'asleep'
+  }
+  return 'ready'
+}
+
+function drawPanel() {
+  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' ? '' : S.status.phase}/${keys?.password ?? ''}`
+  const box = $('panel')
+  if (id !== shown) {
+    const same = shown.split('/')[0] === v
+    shown = id
+    box.classList.toggle('still', same)
+    tick = null
+    box.replaceChildren(...views[v]().filter(Boolean))
+    if (!same) box.scrollTop = 0
+  }
+  tick?.()
+}
+
+const heading = (name, text, cls = '') => h(`h1`, {}, h(`span${cls && '.' + cls}`, { style: null }, icon(name)), text)
+const command = (c) => h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, h('code', {}, c), copy(() => c)))
+const details = (p) => p.detail && p.detail !== 'stopped' && h('details', {}, h('summary', {}, t('ui.details')), h('pre', { tabIndex: 0 }, p.detail))
+function copy(what) {
+  const b = h('button.quiet.icon', { type: 'button', title: t('ui.copy'), 'aria-label': t('ui.copy'), onclick: async () => {
+    await navigator.clipboard.writeText(what())
+    b.replaceChildren(icon('check'))
+    b.setAttribute('aria-label', t('ui.copied'))
+    setTimeout(() => { b.replaceChildren(icon('copy')); b.setAttribute('aria-label', t('ui.copy')) }, 1400)
+  } }, icon('copy'))
+  return b
+}
+const flags = () => (S.options.name === 'tabularia' ? '' : ` --name ${S.options.name}`)
+const button = (cls, name, text, onclick) => h(`button.${cls}`, { type: 'button', onclick }, name && icon(name), text)
+
+function checksList() {
+  if (!checks) return h('ul.checks', { 'aria-label': t('ui.checking') }, [70, 48, 60, 54].map((w) => { const b = h('div.bone'); b.style.width = `${w}%`; return h('li', {}, h('span'), b) }))
+  const how = { ok: ['check', 'ok'], warn: ['triangle-alert', 'warn'], fail: ['circle-x', 'bad'] }
+  return h('ul.checks', {}, checks.map((c) => h('li', {}, h(`span.${how[c.level][1]}`, {}, icon(how[c.level][0])),
+    c.problem ? h('div', {}, h('b', {}, title(c.problem)), h('p', {}, fix(c.problem))) : h('span', {}, say(c.found)))))
+}
+
+// the answers, kept while the page changes around them
+const answers = { email: '', password: '', port: '' }
+
+const views = {
+  setup() {
+    answers.email ||= S.options.email; answers.port ||= S.options.port
+    const list = h('div')
+    const field = (id, type, hint, more = {}) => {
+      const input = h('input', { id, name: id, type, value: answers[id], autocomplete: 'off', spellcheck: false, 'aria-describedby': `${id}-hint`, ...more })
+      const note = h('div.hint', { id: `${id}-hint` }, hint())
+      const wrong = (p) => { input.setAttribute('aria-invalid', !!p); note.className = `hint${p ? ' bad' : ''}`; note.textContent = p ? `${title(p)}. ${fix(p)}` : hint() }
+      input.addEventListener('input', () => { answers[id] = input.value; wrong(null); terminal() })
+      return { input, wrong, el: h('div.field', {}, h('label', { htmlFor: id }, t(`ui.${id}`)), input, note) }
+    }
+    const f = {
+      email: field('email', 'email', () => t('ui.email_hint'), { placeholder: 'ada@example.com', autocomplete: 'email', autofocus: true }),
+      password: field('password', 'password', () => t('ui.password_hint', { min: S.options.minPassword }), { placeholder: t('ui.password_made'), autocomplete: 'new-password' }),
+      port: field('port', 'text', () => t('ui.port_hint', { url: `http://localhost:${answers.port || S.options.port}` }), { inputMode: 'numeric', maxLength: 5 }),
+    }
+    const eye = h('button.quiet.icon', { type: 'button', 'aria-label': t('ui.show'), onclick: () => {
+      const hidden = f.password.input.type === 'password'
+      f.password.input.type = hidden ? 'text' : 'password'
+      eye.replaceChildren(icon(hidden ? 'eye-off' : 'eye')); eye.setAttribute('aria-label', t(hidden ? 'ui.hide' : 'ui.show'))
+    } }, icon('eye'))
+    const wrap = h('div.with'); f.password.input.replaceWith(wrap); wrap.append(f.password.input, eye)
+    const go = h('button.primary.wide', { type: 'submit' }, t('ui.install'))
+    const cmd = h('code')
+    const terminal = () => { cmd.textContent = `tabularia-installer install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${flags()}` }
+    terminal()
+    const stuck = () => checks?.some((c) => c.level === 'fail' && c.id !== 'port')
+    tick = () => {
+      const was = list.dataset.of, is = checks ? checks.map((c) => c.id + c.level).join() + S.lang : ''
+      if (was !== is) { list.dataset.of = is; list.replaceChildren(checksList()) }
+      go.textContent = stuck() ? t('ui.recheck') : t('ui.install')
+    }
+    const form = h('form', { noValidate: true, onsubmit: async (e) => {
+      e.preventDefault()
+      if (stuck()) return look()
+      go.disabled = true
+      const r = await act('install', { email: answers.email, password: answers.password, port: Number(answers.port) || 0 })
+      go.disabled = false
+      if (r.status === 422) {
+        for (const [id, x] of Object.entries(f)) x.wrong(r.data[id])
+        Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
+      }
+    } }, f.email.el, f.password.el, f.port.el, go)
+    const gone = run?.action === 'uninstall' && run.end
+    return [
+      gone ? heading('check', t('ui.removed'), 'ok') : h('h1', {}, t('ui.setup_title')),
+      list, form,
+      h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent))),
+      company(),
+    ]
+  },
+
+  working() {
+    const top = h('h1'), lead = h('p.lead'), body = h('div.now'), clock = h('time.clock'), field = h('div'), figures = h('div.figures', {}, h('span'), h('span.small'))
+    const stop = button('wide', 'square', t('ui.stop_run'), async () => { stop.disabled = true; stop.lastChild.textContent = `${t('ui.stopping')}…`; await call('/api/stop', {}) })
+    const bits = 32 * 7
+    let cells = null
+    tick = () => {
+      const list = steps(), s = active(list)
+      if (!s) return
+      if (top.dataset.of !== s.id) {
+        top.dataset.of = s.id
+        const [name] = looks[s.id]
+        top.replaceChildren(name ? icon(name) : mark(), t(`step.${s.id}`), clock)
+        top.querySelector('.mark')?.setAttribute('width', 20)
+        lead.textContent = t(`about.${s.id}`, { version: S.version })
+        if (lead.textContent.startsWith('about.')) lead.textContent = ''
+      }
+      const bytes = s.unit === 'bytes' && s.total > 0
+      field.hidden = figures.hidden = !bytes
+      if (bytes) {
+        if (!cells) {
+          cells = Array.from({ length: bits }, (_, i) => {
+            const c = h('i'), r = (n) => { const v = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return v - Math.floor(v) }
+            c.style.setProperty('--x', `${(r(1) - .5) * 11}px`); c.style.setProperty('--y', `${(r(2) - .5) * 13}px`)
+            c.style.setProperty('--r', `${(r(3) - .5) * 70}deg`); c.style.setProperty('--s', .35 + r(4) * .5)
+            return c
+          })
+          field.className = 'field-of'
+          field.setAttribute('role', 'progressbar')
+          field.append(...cells)
+        }
+        const n = Math.round((s.current / s.total) * bits)
+        // by columns, so that order advances from the left as the flow does
+        cells.forEach((c, i) => c.classList.toggle('in', Math.floor(i / 32) + (i % 32) * 7 < n))
+        field.setAttribute('aria-valuenow', Math.round((s.current / s.total) * 100))
+        figures.firstChild.textContent = t('ui.of', { current: mb(s.current), total: `${mb(s.total)} MB` })
+        const spent = s.seen - s.since, came = s.current - s.from
+        figures.lastChild.textContent = spent > 6e3 && came > 0 && s.current < s.total ? t('ui.left', { time: about(((s.total - s.current) / came) * spent) }) : ''
+      }
+      const rows = list.filter((x) => x.state === 'running').map((x) => h('li', {}, h('strong', {}, t(`step.${x.id}`)), h('time', {}, took(Date.now() - x.at)), h('span', {}, x.state === 'running' && x.unit === 'items' ? `${t('ui.of', { current: x.current, total: x.total })} · ${say(x.note)}` : say(x.note))))
+      body.replaceChildren(h('ul', {}, rows))
+      clock.textContent = took(Date.now() - run.at)
+    }
+    return [top, lead, field, figures, body,
+      run.action === 'install' && h('div.foot', {}, h('p.small', {}, t('ui.stop_note')), stop)]
+  },
+
+  failed() {
+    const p = run.end.problem, again = run.action
+    const go = button('primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
+    const other = again === 'install' && S.status.phase === 'absent' && button('quiet.wide', null, t('ui.setup_title'), () => { run = null; look() })
+    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, fix(p)), go, other, details(p),
+      command(`tabularia-installer ${again}${flags()}`)]
+  },
+
+  docker() {
+    return [heading('triangle-alert', title(S.problem), 'bad'), h('p', {}, fix(S.problem)), button('primary.wide', 'refresh-cw', t('ui.recheck'), refresh), details(S.problem)]
+  },
+
+  partial() {
+    return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, fix({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), removal()]
+  },
+
+  asleep() {
+    return [heading('power', t('ui.asleep'), 'dim'), h('p.lead', {}, t('cli.not_running_note')), button('primary.wide', 'play', t('ui.start'), () => act('start')), facts(), removal()]
+  },
+
+  ready() {
+    const s = S.status, waking = s.phase === 'starting'
+    const rows = [h('dt', {}, t('ui.sign_in')), h('dd', {}, s.email), h('div.tools', {}, copy(() => s.email))]
+    if (keys?.password) {
+      const code = h('code', {}, '•'.repeat(16))
+      let open = false
+      const eye = h('button.quiet.icon', { type: 'button', 'aria-label': t('ui.show'), onclick: () => { open = !open; code.textContent = open ? keys.password : '•'.repeat(16); eye.replaceChildren(icon(open ? 'eye-off' : 'eye')); eye.setAttribute('aria-label', t(open ? 'ui.hide' : 'ui.show')) } }, icon('eye'))
+      rows.push(h('dt', {}, t('ui.password')), h('dd', {}, code), h('div.tools', {}, eye, copy(() => keys.password)))
+    } else rows.push(h('dt', {}, t('ui.password')), h('dd.dim', {}, t('ui.your_password')), h('span'))
+    const now = run?.action === 'install' && run.end
+    if (waking) setTimeout(refresh, 3000)
+    return [
+      heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now ? 'ui.installed_in' : 'ui.running_now'), waking ? 'dim' : 'ok'),
+      h('a.url', { href: s.url, target: '_blank', rel: 'noopener' }, s.url),
+      h('dl.pass', {}, rows),
+      h('button.primary.wide', { type: 'button', disabled: waking, onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
+      h('div.small', {}, t('ui.keys_at'), h('code.path', {}, S.keysFile)), h('p.small', {}, t('ui.facts')), h('p.small', {}, t('ui.more')),
+      !now && facts(),
+      h('div.row', {}, button('plain', 'power', t('ui.stop'), () => act('stop'))),
+      company(), removal(),
+    ]
+  },
+
+  lost() {
+    return [heading('power', t('ui.lost'), 'dim'), h('p', {}, t('ui.lost_fix'))]
+  },
+}
+
+function facts() {
+  const s = S.status
+  return h('p.small.facts', {}, [`Tabularia ${s.version}`, t('ui.since', { date: new Date(s.since).toLocaleDateString(S.lang) }), s.memory && t('ui.memory_used', { memory: s.memory })].filter(Boolean).join(' · '))
+}
+const company = () => h('p.small.foot', {}, h('span', {}, t('ui.company'), ' ', h('a', { href: S.guides, target: '_blank', rel: 'noopener' }, t('ui.support'))))
+
+/** Uninstalling asks for the name, here and not in a window over everything. */
+function removal() {
+  const name = S.options.name
+  const box = h('div')
+  const closed = () => box.replaceChildren(button('quiet.danger', 'trash-2', t('ui.uninstall'), open))
+  const open = () => {
+    const go = h('button.danger', { type: 'button', disabled: true, onclick: () => act('uninstall', { name }) }, t('ui.remove_all'))
+    const input = h('input', { id: 'sure', autocomplete: 'off', spellcheck: false, oninput: () => { go.disabled = input.value !== name }, onkeydown: (e) => { if (e.key === 'Enter' && !go.disabled) go.click(); if (e.key === 'Escape') { closed(); box.firstChild.focus() } } })
+    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure', { name })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
+    input.focus()
+  }
+  closed()
+  return box
+}
+
+// ── the bar ──
+function drawBar() {
+  const id = `${S.lang}/${document.documentElement.dataset.theme}`
+  const bar = $('bar')
+  if (bar.dataset.of === id) return
+  bar.dataset.of = id
+  const light = document.documentElement.dataset.theme === 'light'
+  const next = S.languages[(S.languages.indexOf(S.lang) + 1) % S.languages.length]
+  bar.replaceChildren(mark(), h('b', {}, 'Tabularia'), h('span.ver', {}, S.version), h('span.gap'),
+    h('button.quiet', { type: 'button', title: t('ui.language'), 'aria-label': `${t('ui.language')}: ${next}`, onclick: () => { localStorage.lang = next; refresh() } }, next.toUpperCase()),
+    h('button.quiet.icon', { type: 'button', title: t('ui.theme'), 'aria-label': t('ui.theme'), onclick: () => { theme(light ? 'dark' : 'light'); drawBar() } }, icon(light ? 'moon' : 'sun')),
+    h('button.quiet.icon', { type: 'button', title: t('ui.quit'), 'aria-label': t('ui.quit'), onclick: async () => { await call('/api/quit', {}); source?.close(); lost = true; render() } }, icon('power')))
+}
+function theme(name) {
+  localStorage.theme = name
+  document.documentElement.dataset.theme = name
+}
+
+function render() {
+  if (!S) return
+  drawBar(); drawPanel(); drawLog(); drawCanvas(); caption()
+}
+
+theme(localStorage.theme ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'))
+new ResizeObserver(later).observe($('stage'))
+setInterval(() => { if (run && !run.end && !lost) later() }, 1000)
+await refresh()
+if (S) {
+  if (S.running) follow(S.action)
+  else {
+    if (S.status.phase !== 'absent') keys = (await call('/api/keys')).data
+    render()
+    if (S.status.phase === 'absent') look()
+  }
+}

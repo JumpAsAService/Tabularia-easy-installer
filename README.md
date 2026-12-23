@@ -1,0 +1,73 @@
+# tabularia-installer
+
+Installs [Tabularia](https://github.com/JumpAsAService/Tabularia) on your computer: one
+program, in a window of your browser or in the terminal.
+
+It creates a small Kubernetes of its own inside Docker (with [kind](https://kind.sigs.k8s.io)),
+installs PostgreSQL, Valkey, an S3 storage and Tabularia in it, and gives you the address
+and how to sign in. It never touches a cluster it did not create.
+
+## What you need
+
+- Docker, running: Docker Engine on Linux, Docker Desktop on macOS and Windows
+- 8 GB of memory. Tabularia uses about 2 GB at rest; the rest is for your flows
+- 15 GB of free disk
+- a connection to Docker Hub, for about 470 MB of images and the image of the node
+
+The installer looks at all this first, and says what is missing and what to do.
+
+## In the browser
+
+    tabularia-installer ui
+
+## In the terminal
+
+    tabularia-installer install
+
+It asks for your e-mail, a password (or makes one) and a port. To install from a script:
+
+    TABULARIA_ADMIN_PASSWORD=… tabularia-installer install --email ada@example.com --yes
+
+| Command | What it does |
+|---|---|
+| `install` | installs, or completes an installation that was interrupted |
+| `ui` | the same, in the browser |
+| `check` | looks at this computer, changes nothing |
+| `status` | says how the installation is |
+| `stop`, `start` | frees the memory and takes it back; the data stays |
+| `uninstall` | removes the cluster **and all its data**, after asking for its name |
+
+`--plain` writes simple lines, `--json` one event per line, `--lang en|it` chooses the
+language, `--name` keeps a second installation apart from the first.
+
+If something stops it, run `install` again: it recognises what is already there and goes on.
+
+## Good to know
+
+- Tabularia answers on this computer only (`127.0.0.1`), without TLS.
+- Your data is in the cluster and there is no other copy: export what matters.
+- The passwords and the encryption key are in a file only you can read; the installer says
+  where. Keep a copy: without that key the passwords of your connections cannot be read.
+- Python and R scripts, statistical models, notebooks and the data API are part of Tabularia
+  and start switched off. [The guides](https://github.com/JumpAsAService/Tabularia/tree/main/docs)
+  say how to turn them on, and how to install Tabularia on a cluster of your own.
+
+## Build it
+
+Go 1.27 or later.
+
+    scripts/chart.sh ../Tabularia 1.5.4      # only to change the version of Tabularia
+    go build -o dist/tabularia-installer ./cmd/tabularia-installer
+    go test ./...
+
+| Folder | What is in it |
+|---|---|
+| `engine` | runs steps that depend on each other, together when they can, and tells what happens |
+| `install` | the steps: checks, keys, cluster, images, services, Tabularia |
+| `cli`, `gui` | the two faces of the same engine |
+| `i18n` | every sentence, in English and Italian |
+
+## Licence
+
+[AGPL-3.0](LICENSE), as Tabularia. Contributions from outside need a written agreement first:
+open an issue before you write code.

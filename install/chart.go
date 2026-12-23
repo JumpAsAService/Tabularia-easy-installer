@@ -1,0 +1,197 @@
+package install
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"helm.sh/helm/v4/pkg/action"
+	"helm.sh/helm/v4/pkg/chart"
+	"helm.sh/helm/v4/pkg/chart/loader"
+	"helm.sh/helm/v4/pkg/cli"
+	"helm.sh/helm/v4/pkg/kube"
+	helmrelease "helm.sh/helm/v4/pkg/release"
+	"sigs.k8s.io/yaml"
+)
+
+func loadChart() (chart.Charter, error) {
+	b, err := assets.ReadFile("assets/chart.tgz")
+	if err != nil {
+		return nil, err
+	}
+	return loader.LoadArchive(bytes.NewReader(b))
+}
+
+type vals = map[string]any
+
+// values are the chart's settings for one computer: one copy of everything, and small
+// CPU requests, which here would only keep pods waiting for a core that is free.
+func values(o Options, k *Keys, zone string) vals {
+	one := func(cpu, mem string) vals {
+		return vals{"replicaCount": 1, "resources": vals{"requests": vals{"cpu": cpu, "memory": mem}}}
+	}
+	return vals{
+		"externalServices": vals{
+			"postgres": vals{"host": "postgres." + depsNS + ".svc.cluster.local"},
+			"redis":    vals{"host": "valkey." + depsNS + ".svc.cluster.local"},
+			"storage":  vals{"endpoint": "http://minio." + depsNS + ".svc.cluster.local:9000", "bucket": "tabularia", "region": "us-east-1"},
+		},
+		"secrets": vals{
+			"fernetKey": k.Fernet, "jwtSecret": k.JWT, "dbPassword": k.Database,
+			"storageAccessKey": "root", "storageSecretKey": k.Storage, "adminPassword": k.AdminPassword,
+		},
+		"auth": vals{"adminEmail": o.Email},
+		"app":  vals{"timezone": zone},
+		"gateway": vals{
+			"replicas":     1,
+			"resources":    vals{"requests": vals{"cpu": "50m"}},
+			"orchestrator": vals{"replicas": 1, "resources": vals{"requests": vals{"cpu": "50m"}}},
+		},
+		"engineApi":     one("50m", "384Mi"),
+		"worker":        one("100m", "512Mi"),
+		"previewWorker": one("50m", "384Mi"),
+		"frontend":      vals{"replicaCount": 1},
+		"ingress":       vals{"enabled": false}, // assets/door.yaml does its work
+		"networkPolicy": vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
+	}
+}
+
+// zone is this computer's time zone by name, for the schedules of the flows.
+func zone() string {
+	if z := os.Getenv("TZ"); z != "" && !strings.HasPrefix(z, ":") {
+		if _, err := time.LoadLocation(z); err == nil {
+			return z
+		}
+	}
+	if p, err := os.Readlink("/etc/localtime"); err == nil {
+		if _, z, ok := strings.Cut(p, "zoneinfo/"); ok {
+			if _, err := time.LoadLocation(z); err == nil {
+				return z
+			}
+		}
+	}
+	return "UTC"
+}
+
+func valuesFile(v vals) ([]byte, error) {
+	b, err := yaml.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	head := "# Tabularia on this computer, as tabularia-installer set it. An ordinary values file:\n" +
+		"# `helm upgrade` takes it. It holds passwords and keys: keep it to yourself.\n"
+	return append([]byte(head), b...), nil
+}
+
+// helmFor opens Helm on the installation's cluster (nil Home: no cluster, only rendering).
+func helmFor(h Home) (*action.Configuration, error) {
+	cfg := action.NewConfiguration()
+	cfg.SetLogger(slog.DiscardHandler)
+	if h == "" {
+		return cfg, nil
+	}
+	s := cli.New()
+	s.KubeConfig, s.KubeContext = h.Kubeconfig(), ""
+	s.SetNamespace(appNS)
+	return cfg, cfg.Init(s.RESTClientGetter(), appNS, "secret")
+}
+
+// render gives the manifests the chart would make, without a cluster.
+func render(v vals) (string, error) {
+	c, err := loadChart()
+	if err != nil {
+		return "", err
+	}
+	cfg, err := helmFor("")
+	if err != nil {
+		return "", err
+	}
+	in := action.NewInstall(cfg)
+	in.DryRunStrategy, in.ReleaseName, in.Namespace = action.DryRunClient, release, appNS
+	rel, err := in.Run(c, v)
+	if err != nil {
+		return "", err
+	}
+	a, err := helmrelease.NewAccessor(rel)
+	if err != nil {
+		return "", err
+	}
+	return a.Manifest(), nil
+}
+
+var imageLine = regexp.MustCompile(`(?m)^\s*(?:- )?image:\s*"?([^"\s]+)"?\s*$`)
+
+// chartImages are the images the chart will ask for, found where they are used.
+func chartImages(v vals) ([]string, error) {
+	m, err := render(v)
+	if err != nil {
+		return nil, err
+	}
+	var refs []string
+	for _, f := range imageLine.FindAllStringSubmatch(m, -1) {
+		if !slices.Contains(refs, f[1]) {
+			refs = append(refs, f[1])
+		}
+	}
+	slices.Sort(refs)
+	return refs, nil
+}
+
+// deployed says whether the release is there and whole, and with which version.
+func deployed(h Home) (string, bool) {
+	cfg, err := helmFor(h)
+	if err != nil {
+		return "", false
+	}
+	rel, err := action.NewGet(cfg).Run(release)
+	if err != nil {
+		return "", false
+	}
+	a, err := helmrelease.NewAccessor(rel)
+	if err != nil || a.Status() != "deployed" {
+		return "", false
+	}
+	ca, err := chart.NewAccessor(a.Chart())
+	if err != nil {
+		return "", false
+	}
+	v, _ := ca.MetadataAsMap()["AppVersion"].(string)
+	return v, true
+}
+
+// installChart installs the release, or completes one an interruption left half way.
+func installChart(ctx context.Context, h Home, v vals) error {
+	c, err := loadChart()
+	if err != nil {
+		return err
+	}
+	cfg, err := helmFor(h)
+	if err != nil {
+		return err
+	}
+	if rel, err := action.NewGet(cfg).Run(release); err == nil {
+		if a, err := helmrelease.NewAccessor(rel); err == nil && a.Status() != "deployed" && a.Version() == 1 {
+			// never got to the end once: nothing to keep in it, the data is elsewhere
+			un := action.NewUninstall(cfg)
+			un.WaitStrategy, un.Timeout = kube.LegacyStrategy, 2*time.Minute
+			if _, err := un.Run(release); err != nil {
+				return err
+			}
+		} else {
+			up := action.NewUpgrade(cfg)
+			up.Namespace, up.WaitStrategy, up.Timeout = appNS, kube.HookOnlyStrategy, 5*time.Minute
+			_, err := up.RunWithContext(ctx, release, c, v)
+			return err
+		}
+	}
+	in := action.NewInstall(cfg)
+	in.ReleaseName, in.Namespace = release, appNS
+	in.WaitStrategy, in.Timeout = kube.HookOnlyStrategy, 5*time.Minute
+	_, err = in.RunWithContext(ctx, c, v)
+	return err
+}

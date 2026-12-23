@@ -1,0 +1,45 @@
+# The object storage: every dataset, upload and result. The Secret "minio" is made by
+# the installer first. The pod is ready only when the bucket is there too.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: minio, namespace: tabularia-deps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 20Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: minio, namespace: tabularia-deps }
+spec:
+  selector: { app: minio }
+  ports: [{ port: 9000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: minio, namespace: tabularia-deps, labels: { app: minio } }
+spec:
+  selector: { matchLabels: { app: minio } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: minio } }
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        # a bucket is a folder of the volume: made here, before the server starts
+        - name: bucket
+          image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+          command: [mkdir, -p, /data/tabularia]
+          volumeMounts: [{ name: data, mountPath: /data }]
+      containers:
+        - name: minio
+          image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+          args: [server, /data]
+          env:
+            - { name: MINIO_ROOT_USER, value: root }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: minio, key: root-password } }
+          ports: [{ containerPort: 9000 }]
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 2Gi } }
+          readinessProbe: { httpGet: { path: /minio/health/ready, port: 9000 }, periodSeconds: 3 }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: minio } }]
