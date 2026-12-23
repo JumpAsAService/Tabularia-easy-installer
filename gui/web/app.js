@@ -145,7 +145,7 @@ async function look(quiet) {
   render()
 }
 async function act(action, more = {}) {
-  const r = await call('/api/run', { action, ...more })
+  const r = await call('/api/run', { action, lang: S.lang, ...more })
   if (r.ok) follow(action)
   return r
 }
@@ -396,6 +396,20 @@ function checksList() {
 const answers = { email: '', password: '', port: '', samples: '' }
 
 /** How much sample data: none, or one of the sizes, each with what it brings and takes. */
+function tongues() {
+  const row = h('div.choice', { role: 'radiogroup', 'aria-label': t('ui.language') }, h('i'), S.languages.map((l) => h('label', {},
+    h('input', { type: 'radio', name: 'lang', id: `lang-${l.id}`, value: l.id, checked: l.id === S.lang, onchange: () => speak(l.id) }),
+    h('span', { lang: l.id }, l.name))))
+  row.style.setProperty('--of', S.languages.length)
+  row.style.setProperty('--at', S.languages.findIndex((l) => l.id === S.lang))
+  return row
+}
+async function speak(lang) {
+  localStorage.lang = lang
+  await refresh()
+  $(`lang-${lang}`)?.focus() // the panel is drawn again
+}
+
 function sizes(changed) {
   const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' })
   const all = [{ id: 'none' }, ...S.sizes]
@@ -478,7 +492,7 @@ const views = {
     } }, f.email.el, f.password.el, f.port.el, size.el, go)
     const gone = run?.action === 'uninstall' && run.end
     return [
-      gone ? heading('check', t('ui.removed'), 'ok') : h('h1', {}, t('ui.setup_title')),
+      gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', {}, t('ui.setup_title')), tongues()),
       list, form,
       h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent))),
       company(),
@@ -601,14 +615,15 @@ function removal() {
 
 // ── the bar ──
 function drawBar() {
-  const id = `${S.lang}/${document.documentElement.dataset.theme}`
+  const asks = view() === 'setup' // it has the choice of its own
+  const id = `${S.lang}/${document.documentElement.dataset.theme}/${asks}`
   const bar = $('bar')
   if (bar.dataset.of === id) return
   bar.dataset.of = id
   const light = document.documentElement.dataset.theme === 'light'
-  const next = S.languages[(S.languages.indexOf(S.lang) + 1) % S.languages.length]
+  const next = S.languages[(S.languages.findIndex((l) => l.id === S.lang) + 1) % S.languages.length]
   bar.replaceChildren(mark(), h('b', {}, 'Tabularia'), h('span.ver', {}, S.version), h('span.gap'),
-    h('button.quiet', { type: 'button', title: t('ui.language'), 'aria-label': `${t('ui.language')}: ${next}`, onclick: () => { localStorage.lang = next; refresh() } }, next.toUpperCase()),
+    asks ? '' : h('button.quiet', { type: 'button', title: t('ui.language'), 'aria-label': `${t('ui.language')}: ${next.name}`, onclick: () => speak(next.id) }, next.id.toUpperCase()),
     h('button.quiet.icon', { type: 'button', title: t('ui.theme'), 'aria-label': t('ui.theme'), onclick: () => { theme(light ? 'dark' : 'light'); drawBar() } }, icon(light ? 'moon' : 'sun')),
     h('button.quiet.icon', { type: 'button', title: t('ui.quit'), 'aria-label': t('ui.quit'), onclick: async () => { await call('/api/quit', {}); source?.close(); lost = true; render() } }, icon('power')))
 }

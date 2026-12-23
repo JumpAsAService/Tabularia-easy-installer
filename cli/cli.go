@@ -57,7 +57,7 @@ func Main(args []string) int {
 	a := &app{out: os.Stdout}
 	fs := flag.NewFlagSet(program, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	lang := fs.String("lang", i18n.Detect(), "")
+	lang := fs.String("lang", "", "")
 	fs.StringVar(&a.opts.Name, "name", install.DefaultName, "")
 	fs.StringVar(&a.opts.Email, "email", "", "")
 	fs.IntVar(&a.opts.Port, "port", 0, "")
@@ -70,7 +70,7 @@ func Main(args []string) int {
 	fs.BoolVar(&help, "help", false, "") // named here, so that the options after it are read too
 	fs.BoolVar(&help, "h", false, "")
 	err := fs.Parse(args)
-	a.w = i18n.Load(*lang)
+	a.speak(cmp.Or(*lang, i18n.Detect()))
 	a.opts.Password = os.Getenv("TABULARIA_ADMIN_PASSWORD")
 	a.port = a.opts.Port != 0
 	if !a.port {
@@ -95,6 +95,9 @@ func Main(args []string) int {
 	}
 	if a.home, err = install.HomeOf(a.opts.Name); err != nil {
 		return a.fail(err)
+	}
+	if st, err := a.home.State(); *lang == "" && err == nil && st != nil && st.Lang != "" {
+		a.speak(st.Lang)
 	}
 
 	switch command {
@@ -207,6 +210,12 @@ func (a *app) check(ctx context.Context) int {
 	return code
 }
 
+// speak sets the language of what follows.
+func (a *app) speak(lang string) {
+	a.w = i18n.Load(lang)
+	a.opts.Lang = a.w.Lang
+}
+
 func (a *app) install(ctx context.Context) int {
 	o, goingOn := install.Settled(a.opts, a.home)
 	if !goingOn && !a.yes && !a.plain && !a.json {
@@ -214,7 +223,8 @@ func (a *app) install(ctx context.Context) int {
 		var err error
 		if o, yes, err = ask(ctx, a.w, o, a.home); err != nil {
 			return a.fail(err)
-		} else if !yes {
+		}
+		if a.speak(o.Lang); !yes {
 			a.say("\n  %s\n\n", ink(a.palette().muted, a.w.T("cli.left")))
 			return 1
 		}

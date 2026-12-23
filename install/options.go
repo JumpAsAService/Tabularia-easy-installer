@@ -41,6 +41,7 @@ type Options struct {
 	Email    string // of the administrator
 	Password string // empty: one is made
 	Samples  string // how much sample data, a Size; empty: not said, which means none
+	Lang     string // the person's; empty: not said
 }
 
 const (
@@ -115,6 +116,7 @@ type State struct {
 	Email   string    `json:"email"`
 	Version string    `json:"version"`
 	Samples string    `json:"samples,omitempty"`
+	Lang    string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
 	NodeID  string    `json:"nodeId,omitempty"` // of the container that is the cluster
 	Making  bool      `json:"making,omitempty"` // the cluster was being created
 	Since   time.Time `json:"since"`
@@ -128,7 +130,8 @@ func Settled(o Options, h Home) (Options, bool) {
 	if err != nil || st == nil || st.NodeID == "" {
 		return o, false
 	}
-	o.Port, o.Email, o.Samples = st.Port, st.Email, cmp.Or(o.Samples, st.Samples)
+	o.Port, o.Email = st.Port, st.Email
+	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
 	return o, true
 }
 

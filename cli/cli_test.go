@@ -105,7 +105,15 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 	f := newForm(t.Context(), i18n.Load("en"), install.Options{Name: "form-test", Port: 18080}, install.Home(t.TempDir()))
 	f.Init()
 	f.Update(checkedMsg{{ID: "docker", Level: install.Fine, Found: engine.M("found.docker", "version", "1")}})
-	press(f, "a", "d", "a", "enter")
+	if v := ansi.Strip(f.View().Content); f.at != fLang || !strings.Contains(v, "English   Italiano") {
+		t.Fatalf("the language is not the first question:\n%s", v)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if v := ansi.Strip(f.View().Content); f.options().Lang != "it" || !strings.Contains(v, "Dati di esempio") {
+		t.Fatalf("it does not speak Italian:\n%s", v)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	press(f, "enter", "a", "d", "a", "enter")
 	if f.at != fEmail || !strings.Contains(ansi.Strip(f.View().Content), f.w.T("problem.bad_email.title")) {
 		t.Fatal("a wrong address was let through")
 	}

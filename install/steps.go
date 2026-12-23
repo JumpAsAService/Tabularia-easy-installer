@@ -67,15 +67,15 @@ func Steps(o Options, h Home) []engine.Step {
 				if k, err = h.Keys(); err != nil {
 					return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
 				}
-				if st.Samples != o.Samples {
-					st.Samples = o.Samples
+				if st.Samples != o.Samples || st.Lang != o.Lang {
+					st.Samples, st.Lang = o.Samples, o.Lang
 					if err := h.write("state.json", st); err != nil {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
 				}
 			} else {
 				k = NewKeys(o.Password)
-				st = &State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Since: time.Now(), Making: st != nil && st.Making}
+				st = &State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Since: time.Now(), Making: st != nil && st.Making}
 				if err := errors.Join(h.write("keys.json", k), h.write("state.json", st)); err != nil {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}

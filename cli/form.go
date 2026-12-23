@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/i18n"
 	"github.com/JumpAsAService/tabularia-installer/install"
 )
 
@@ -22,6 +23,7 @@ const (
 	fPort
 	fSamples
 	fGo
+	fLang // the first on the screen: after the last question the round starts again from here
 )
 
 // form looks at the computer and asks the questions, on one screen.
@@ -31,7 +33,6 @@ type form struct {
 	ctx     context.Context
 	home    install.Home
 	opts    install.Options
-	title   string
 	fields  [fSamples]textinput.Model // the answers that are typed
 	touched [fSamples]bool
 	size    int // of the sample data, in sizes
@@ -45,7 +46,7 @@ type form struct {
 }
 
 func newForm(ctx context.Context, w words, o install.Options, h install.Home) *form {
-	f := &form{w: w, p: colours(true), ctx: ctx, home: h, opts: o, looking: true, title: w.T("ui.setup_title")}
+	f := &form{w: w, p: colours(true), ctx: ctx, home: h, opts: o, looking: true, at: fLang}
 	for i := range f.fields {
 		t := textinput.New()
 		t.Prompt = ""
@@ -57,12 +58,19 @@ func newForm(ctx context.Context, w words, o install.Options, h install.Home) *f
 	f.fields[fPassword].SetValue(o.Password)
 	f.fields[fPassword].EchoMode = textinput.EchoPassword
 	f.fields[fPassword].EchoCharacter = '•'
-	f.fields[fPassword].Placeholder = w.T("ui.password_made")
+	f.speak(w.Lang)
 	f.fields[fPort].SetValue(strconv.Itoa(o.Port))
 	f.fields[fPort].CharLimit = 5
 	f.size = max(0, slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == o.Samples }))
 	f.dress()
 	return f
+}
+
+// speak changes the language of the form, and of what comes after it.
+func (f *form) speak(lang string) {
+	f.w = i18n.Load(lang)
+	f.opts.Lang = f.w.Lang
+	f.fields[fPassword].Placeholder = f.w.T("ui.password_made")
 }
 
 // sizes of the sample data, with none first.
@@ -89,7 +97,7 @@ func (f *form) look() tea.Cmd {
 }
 
 func (f *form) Init() tea.Cmd {
-	return tea.Batch(f.look(), f.fields[fEmail].Focus(), frame(), tea.RequestBackgroundColor)
+	return tea.Batch(f.look(), frame(), tea.RequestBackgroundColor)
 }
 
 func (f *form) options() install.Options {
@@ -123,7 +131,7 @@ func (f *form) move(to int) tea.Cmd {
 			cmds = append(cmds, f.look())
 		}
 	}
-	f.at = (to + fGo + 1) % (fGo + 1)
+	f.at = (to + fLang + 1) % (fLang + 1)
 	if f.at < fSamples {
 		cmds = append(cmds, f.fields[f.at].Focus())
 	}
@@ -157,11 +165,17 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "ctrl+r":
 			return f, f.look()
 		case "left", "right", "space":
-			if f.at == fSamples {
-				step := 1
-				if msg.String() == "left" {
-					step = -1
+			step := 1
+			if msg.String() == "left" {
+				step = -1
+			}
+			if f.at == fLang {
+				if to := slices.Index(i18n.Languages, f.w.Lang) + step; to >= 0 && to < len(i18n.Languages) {
+					f.speak(i18n.Languages[to])
 				}
+				return f, nil
+			}
+			if f.at == fSamples {
 				if to := f.size + step; to >= 0 && to < len(sizes) {
 					f.size = to
 					return f, f.look() // each size wants its own disk and memory
@@ -169,7 +183,7 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return f, nil
 			}
 		case "enter":
-			if f.at < fGo {
+			if f.at != fGo {
 				if f.at < fSamples && f.problem(f.at) != nil {
 					f.touched[f.at] = true
 					return f, nil
@@ -207,32 +221,44 @@ func (f *form) View() tea.View {
 	}
 	w, p := f.w, f.p
 	var b strings.Builder
-	b.WriteString("\n" + indent(header(p, f.title), 2) + "\n")
+	b.WriteString("\n" + indent(header(p, w.T("ui.setup_title")), 2) + "\n")
 	b.WriteString(indent(ink(p.muted, wrap(w.T("ui.tagline", "version", install.Version), width-7)), 7) + "\n\n")
 	b.WriteString(indent(checksText(w, p, f.checks, f.looking, f.frame, width-2), 2) + "\n\n")
 
 	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port"), w.T("ui.samples")}
 	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port)), ""}
 	col := 0
-	for _, l := range labels {
+	for _, l := range append(labels, w.T("ui.language")) {
 		col = max(col, lipgloss.Width(l))
+	}
+	row := func(i int, label, value string) {
+		mark, name := " ", ink(p.muted, pad(label, col))
+		if f.at == i && !f.over {
+			mark, name = ink(p.accent, "▌"), bold(pad(label, col))
+		}
+		b.WriteString("  " + mark + " " + name + "  " + value + "\n")
+	}
+	if f.over {
+		row(fLang, w.T("ui.language"), w.T("ui.language_name"))
+	} else {
+		var names []string
+		for _, l := range i18n.Languages {
+			names = append(names, i18n.Load(l).T("ui.language_name"))
+		}
+		row(fLang, w.T("ui.language"), f.choice(names, slices.Index(i18n.Languages, w.Lang), f.at == fLang, width-col-8)+"\n")
 	}
 	for i, l := range labels {
 		here := f.at == i && !f.over
-		mark, name := " ", ink(p.muted, pad(l, col))
-		if here {
-			mark, name = ink(p.accent, "▌"), bold(pad(l, col))
-		}
 		value := ""
 		switch {
 		case f.over:
 			value = f.settled(i)
 		case i == fSamples:
-			value = f.choice(here, width-col-8)
+			value = f.sizeRow(here, width-col-8)
 		default:
 			value = f.fields[i].View()
 		}
-		b.WriteString("  " + mark + " " + name + "  " + value + "\n")
+		row(i, l, value)
 		switch {
 		case f.over:
 		case i < fSamples && f.touched[i] && f.problem(i) != nil:
@@ -261,20 +287,27 @@ func (f *form) View() tea.View {
 	}
 	b.WriteString("\n " + mark + strings.Repeat(" ", col+2) + button + "\n")
 	keys := w.T("cli.keys_form")
-	if f.at == fSamples {
+	if f.at == fSamples || f.at == fLang {
 		keys = w.T("cli.keys_choice")
 	}
 	b.WriteString("\n" + indent(ink(p.muted, wrap(keys, width-4)), 2) + "\n")
 	return tea.NewView(b.String())
 }
 
-// choice draws the sizes in a row; where there is no room for all, only the chosen one.
-func (f *form) choice(here bool, width int) string {
+func (f *form) sizeRow(here bool, width int) string {
+	var names []string
+	for _, s := range sizes {
+		names = append(names, f.w.T("size."+s.ID))
+	}
+	return f.choice(names, f.size, here, width)
+}
+
+// choice draws the answers in a row; where there is no room for all, only the chosen one.
+func (f *form) choice(names []string, chosen int, here bool, width int) string {
 	var all []string
-	for i, s := range sizes {
-		name := f.w.T("size." + s.ID)
+	for i, name := range names {
 		switch {
-		case i != f.size:
+		case i != chosen:
 			name = ink(f.p.muted, name)
 		case here:
 			name = lipgloss.NewStyle().Bold(true).Underline(true).Foreground(f.p.accent).Render(name)
@@ -286,7 +319,7 @@ func (f *form) choice(here bool, width int) string {
 	if row := strings.Join(all, "   "); lipgloss.Width(row) <= width {
 		return row
 	}
-	return ink(f.p.muted, "‹ ") + all[f.size] + ink(f.p.muted, " ›")
+	return ink(f.p.muted, "‹ ") + all[chosen] + ink(f.p.muted, " ›")
 }
 
 // sizeAbout says what the chosen size brings, on as many lines as the longest of them takes: the button

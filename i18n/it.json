@@ -245,6 +245,7 @@
   "ui.quit": "Chiudi l'installer",
   "ui.theme": "Chiaro o scuro",
   "ui.language": "Lingua",
+  "ui.language_name": "Italiano",
 
   "cli.commands": "Comandi",
   "cli.options": "Opzioni",

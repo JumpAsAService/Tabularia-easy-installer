@@ -173,6 +173,10 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		problem = engine.AsProblem(err)
 	}
+	var languages []map[string]string
+	for _, l := range i18n.Languages {
+		languages = append(languages, map[string]string{"id": l, "name": i18n.Load(l).T("ui.language_name")})
+	}
 	var plan []engine.StepInfo
 	whole := o
 	if whole.Samples == "" || whole.Samples == install.NoSamples {
@@ -185,7 +189,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	running, action := s.running, s.action
 	s.mu.Unlock()
 	reply(w, http.StatusOK, map[string]any{
-		"lang": cat.Lang, "languages": i18n.Languages, "text": cat.Text,
+		"lang": cat.Lang, "languages": languages, "text": cat.Text,
 		"sizes": install.Sizes, "version": install.Version, "build": s.build, "guides": install.GuidesURL,
 		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "minPassword": install.MinPassword},
 		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "keysFile": s.home.KeysFile(),
@@ -220,6 +224,7 @@ type order struct {
 	Password string `json:"password"`
 	Port     int    `json:"port"`
 	Samples  string `json:"samples"`
+	Lang     string `json:"lang"`
 	Name     string `json:"name"` // typed again, to uninstall
 }
 
@@ -241,6 +246,9 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		o := s.opts
 		if ask.Samples != "" {
 			o.Samples = ask.Samples
+		}
+		if ask.Lang != "" {
+			o.Lang = i18n.Load(ask.Lang).Lang
 		}
 		o, goingOn := install.Settled(o, s.home)
 		if !goingOn {

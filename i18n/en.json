@@ -245,6 +245,7 @@
   "ui.quit": "Close the installer",
   "ui.theme": "Light or dark",
   "ui.language": "Language",
+  "ui.language_name": "English",
 
   "cli.commands": "Commands",
   "cli.options": "Options",
