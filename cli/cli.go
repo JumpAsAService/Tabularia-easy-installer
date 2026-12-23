@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -60,6 +61,7 @@ func Main(args []string) int {
 	fs.StringVar(&a.opts.Name, "name", install.DefaultName, "")
 	fs.StringVar(&a.opts.Email, "email", "", "")
 	fs.IntVar(&a.opts.Port, "port", 0, "")
+	fs.StringVar(&a.opts.Samples, "samples", "", "")
 	fs.BoolVar(&a.yes, "yes", false, "")
 	fs.BoolVar(&a.plain, "plain", false, "")
 	fs.BoolVar(&a.json, "json", false, "")
@@ -86,8 +88,10 @@ func Main(args []string) int {
 	case help:
 		command = "help"
 	}
-	if p := a.opts.Validate()["name"]; p != nil {
-		return a.fail(p)
+	for _, f := range []string{"name", "samples"} {
+		if p := a.opts.Validate()[f]; p != nil {
+			return a.fail(p)
+		}
 	}
 	if a.home, err = install.HomeOf(a.opts.Name); err != nil {
 		return a.fail(err)
@@ -178,6 +182,7 @@ func (a *app) help() {
 	})
 	list(w.T("cli.options"), [][2]string{
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
+		{"--samples", w.T("cli.opt_samples")},
 		{"--yes", w.T("cli.opt_yes")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
 		{"--json", w.T("cli.opt_json")}, {"--lang", w.T("cli.opt_lang")},
 	})
@@ -240,7 +245,7 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 	if a.plain {
 		err = engine.Run(ctx, steps, lines{a: a, last: map[string]int64{}}.write)
 	} else {
-		p, err = watch(ctx, a.w, title, steps)
+		p, err = watch(ctx, a.w, a.home, title, steps)
 	}
 	if err != nil {
 		pr := engine.AsProblem(err)
@@ -261,23 +266,37 @@ func (a *app) ready(p palette) {
 	if st == nil || err != nil {
 		return
 	}
-	w, url := a.w, install.URL(st.Port)
-	a.say("\n  %s %s\n\n", ink(p.good, markDone), bold(w.T("ui.installed_in")))
-	a.say("    %s\n", lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url))
-	a.say("    %s  %s\n", ink(p.muted, w.T("ui.sign_in")), st.Email)
-	if k.AdminMade {
-		a.say("    %s  %s\n", ink(p.muted, pad("", lipgloss.Width(w.T("ui.sign_in")))), bold(k.AdminPassword))
-	} else {
-		a.say("    %s  %s\n", ink(p.muted, pad("", lipgloss.Width(w.T("ui.sign_in")))), ink(p.muted, w.T("ui.your_password")))
-	}
+	w := a.w
+	a.say("\n  %s %s\n\n%s\n", ink(p.good, markDone), bold(w.T("ui.installed_in")), indent(access(w, p, st, k), 4))
 	a.say("\n%s\n    %s\n", indent(ink(p.muted, wrap(w.T("ui.keys_at"), a.width()-6)), 4), a.home.KeysFile())
+	if st.Samples != "" && st.Samples != install.NoSamples {
+		a.say("\n%s\n", indent(wrap(w.T("samples."+cmp.Or(a.samples(), install.SamplesLoading)), a.width()-6), 4))
+	}
 	for _, s := range []string{w.T("ui.facts"), w.T("ui.more"), w.T("ui.company")} {
 		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
 	}
 	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))
 	if !a.plain && !a.quiet && !a.yes {
-		OpenBrowser(url)
+		OpenBrowser(install.URL(st.Port))
 	}
+}
+
+// access is the address and how to sign in.
+func access(w words, p palette, st *install.State, k *install.Keys) string {
+	url, password := install.URL(st.Port), ink(p.muted, w.T("ui.your_password"))
+	if k.AdminMade {
+		password = bold(k.AdminPassword)
+	}
+	lead := w.T("ui.sign_in")
+	return lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url) + "\n" +
+		ink(p.muted, lead) + "  " + st.Email + "\n" + pad("", lipgloss.Width(lead)) + "  " + password
+}
+
+// samples says how the sample data is now, which the end of the run may not know: who did
+// not wait for it left it on its way.
+func (a *app) samples() string {
+	s, _ := install.StatusOf(context.Background(), a.opts.Name, a.home)
+	return s.Samples
 }
 
 // back is the end of a start: who starts it again knows the rest already.
@@ -325,6 +344,12 @@ func (a *app) status(ctx context.Context) int {
 			facts = append(facts, w.T("ui.memory_used", "memory", s.Memory))
 		}
 		a.say("    %s\n    %s\n", ink(p.muted, strings.Join(facts, " · ")), ink(p.muted, s.Files))
+	}
+	if s.Samples != "" {
+		a.say("\n    %s\n", w.T("samples."+s.Samples))
+	}
+	if s.Samples == install.SamplesFailed {
+		next = w.T("cli.samples_with", "command", a.command("install"))
 	}
 	if next != "" {
 		a.say("\n    %s\n", next)
@@ -393,6 +418,10 @@ func (l lines) write(e engine.Event) {
 	case engine.Note:
 		l.a.say("  %s %s\n", name, w.Msg(*e.Msg))
 	case engine.Progress: // every tenth is enough
+		if e.Total == 0 { // a new count is about to begin
+			delete(l.last, e.Step)
+			return
+		}
 		tenth := int64(-1)
 		if e.Total > 0 {
 			tenth = e.Current * 10 / e.Total
@@ -404,7 +433,7 @@ func (l lines) write(e engine.Event) {
 		if e.Unit == "bytes" {
 			l.a.say("  %s %s\n", name, w.T("ui.of", "current", int64(float64(e.Current)/1e6), "total", w.MB(e.Total)))
 		} else {
-			l.a.say("  %s %s\n", name, w.T("ui.of", "current", e.Current, "total", e.Total))
+			l.a.say("  %s %s\n", name, w.T("ui.of", "current", w.Count(e.Current), "total", w.Count(e.Total)))
 		}
 	case engine.Done:
 		l.a.say("✓ %s %s  %s\n", name, w.Msg(*e.Msg), took(millis(e.Millis)))

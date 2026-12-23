@@ -1,0 +1,90 @@
+# The sample data's own databases: a pasta and bakery company's order system (PostgreSQL)
+# and CRM (ClickHouse). Invented data with invented passwords, reachable from Tabularia
+# and from the Job that fills them (samples-job.yaml), and from nowhere else.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: sampledb-postgres, namespace: tabularia-deps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 5Gi } }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: sampledb-clickhouse, namespace: tabularia-deps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 5Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: sampledb-postgres, namespace: tabularia-deps }
+spec:
+  selector: { app: sampledb-postgres }
+  ports: [{ port: 5432 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: sampledb-clickhouse, namespace: tabularia-deps }
+spec:
+  selector: { app: sampledb-clickhouse }
+  ports: [{ port: 8123 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: sampledb, namespace: tabularia-deps }
+spec:
+  podSelector:
+    matchExpressions: [{ key: app, operator: In, values: [sampledb-postgres, sampledb-clickhouse] }]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: tabularia } }
+        - podSelector: { matchLabels: { app: sampledb-init } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: sampledb-postgres, namespace: tabularia-deps, labels: { app: sampledb-postgres } }
+spec:
+  selector: { matchLabels: { app: sampledb-postgres } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: sampledb-postgres } }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_DB, value: shop }
+            - { name: POSTGRES_USER, value: shop }
+            - { name: POSTGRES_PASSWORD, value: shop }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports: [{ containerPort: 5432 }]
+          resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 1Gi } }
+          readinessProbe: { exec: { command: [pg_isready, -h, 127.0.0.1, -U, shop, -d, shop] }, periodSeconds: 3 }
+          volumeMounts: [{ name: data, mountPath: /var/lib/postgresql/data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: sampledb-postgres } }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: sampledb-clickhouse, namespace: tabularia-deps, labels: { app: sampledb-clickhouse } }
+spec:
+  selector: { matchLabels: { app: sampledb-clickhouse } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: sampledb-clickhouse } }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:24.8
+          env:
+            - { name: CLICKHOUSE_DB, value: analytics }
+            - { name: CLICKHOUSE_USER, value: analytics }
+            - { name: CLICKHOUSE_PASSWORD, value: analytics }
+            - { name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1" }
+          ports: [{ containerPort: 8123 }]
+          resources: { requests: { cpu: 50m, memory: 512Mi }, limits: { memory: 2Gi } }
+          readinessProbe: { httpGet: { path: /ping, port: 8123 }, periodSeconds: 3 }
+          volumeMounts: [{ name: data, mountPath: /var/lib/clickhouse }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: sampledb-clickhouse } }]

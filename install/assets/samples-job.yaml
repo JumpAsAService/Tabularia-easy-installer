@@ -1,0 +1,35 @@
+# Fills the sample databases when they are empty, then builds the folder «Sample» through
+# Tabularia's API, signed in as the administrator (the Secret "sampledb-admin", made for
+# this and removed after it). Running it again adds only what is missing.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: sampledb-init, namespace: tabularia-deps, labels: { app: sampledb-init } }
+spec:
+  backoffLimit: 1
+  template:
+    metadata: { labels: { app: sampledb-init } }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: seed
+          image: jumpasaservice/tabularia-sampledb:VERSION
+          command: [python, seed_tabularia.py]
+          env:
+            - { name: SAMPLES_SCALE, value: SCALE }
+            - { name: GATEWAY_URL, value: "http://tabularia-tabularia-gateway.tabularia.svc.cluster.local:8000" }
+            - name: AUTH__ADMIN_EMAIL
+              valueFrom: { secretKeyRef: { name: sampledb-admin, key: email } }
+            - name: AUTH__ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: sampledb-admin, key: password } }
+            - { name: PG_HOST, value: sampledb-postgres.tabularia-deps.svc.cluster.local }
+            - { name: PG_PORT, value: "5432" }
+            - { name: CH_HOST, value: sampledb-clickhouse.tabularia-deps.svc.cluster.local }
+            - { name: CH_PORT, value: "8123" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          # the generator writes the orders a million at a time: about 2.1 GB at the peak
+          resources: { requests: { cpu: 100m, memory: 256Mi }, limits: { memory: 3Gi } }

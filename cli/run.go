@@ -7,8 +7,10 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/install"
 )
 
 type (
@@ -26,6 +28,7 @@ func frame() tea.Cmd {
 // runner draws a run in the terminal, in place, and leaves it written there at the end.
 type runner struct {
 	w      words
+	home   install.Home
 	p      palette
 	title  string
 	track  track
@@ -34,8 +37,9 @@ type runner struct {
 	height int
 	frame  int
 	log    bool
-	asking bool // «stop here?»
-	going  bool // stopping
+	access string // the address and how to sign in, once there is where
+	asking bool   // «stop here?»
+	going  bool   // stopping
 	over   bool
 	began  time.Time
 	err    error
@@ -77,6 +81,9 @@ func (m *runner) key(k string) tea.Cmd {
 		m.stop()
 	case m.asking:
 		m.asking = false
+	case (k == "q" || k == "ctrl+c" || k == "esc") && m.track.onlySamples():
+		m.going = true // nothing is lost: there is nothing to ask
+		m.stop()
 	case k == "q" || k == "ctrl+c" || k == "esc":
 		m.asking = true
 	case k == "l":
@@ -94,10 +101,19 @@ func (m *runner) View() tea.View {
 	b.WriteString("\n" + indent(header(m.p, m.title), 2) + "\n\n")
 	now := time.Now()
 	b.WriteString(indent(strings.TrimRight(m.track.draw(m.p, m.w, width-2, m.frame, now), "\n"), 2) + "\n")
+	if m.track.onlySamples() && !m.over { // Tabularia can be used already
+		if m.access == "" {
+			st, _ := m.home.State()
+			if k, err := m.home.Keys(); err == nil && st != nil {
+				m.access = access(m.w, m.p, st, k)
+			}
+		}
+		b.WriteString("\n" + indent(ink(m.p.muted, wrap(m.w.T("ui.samples_wait"), width-4)), 2) + "\n\n" + indent(m.access, 2) + "\n")
+	}
 	if m.log && !m.over {
 		b.WriteString("\n")
 		lines := m.track.log
-		room := max(4, min(12, m.height-len(m.track.lanes)-9))
+		room := max(4, min(12, m.height-lipgloss.Height(b.String())-3))
 		if len(lines) > room {
 			lines = lines[len(lines)-room:]
 		}
@@ -115,6 +131,8 @@ func (m *runner) View() tea.View {
 			foot = m.w.T("ui.stopping") + "…"
 		case m.asking:
 			foot = m.w.T("cli.keys_stop_sure")
+		case m.track.onlySamples():
+			foot = m.w.T("cli.keys_run_samples")
 		case m.log:
 			foot = m.w.T("cli.keys_run_log")
 		}
@@ -139,10 +157,10 @@ func header(p palette, title string) string {
 
 // watch runs the steps on the screen. It returns the run's error, and the ground of the
 // terminal it found, for what is printed next.
-func watch(ctx context.Context, w words, title string, steps []engine.Step) (palette, error) {
+func watch(ctx context.Context, w words, h install.Home, title string, steps []engine.Step) (palette, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	m := &runner{w: w, p: colours(true), title: title, stop: cancel, began: time.Now()}
+	m := &runner{w: w, home: h, p: colours(true), title: title, stop: cancel, began: time.Now()}
 	prog := tea.NewProgram(m, tea.WithoutSignalHandler())
 	done := make(chan struct{})
 	go func() {

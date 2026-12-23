@@ -4,6 +4,7 @@
 package install
 
 import (
+	"cmp"
 	"crypto/rand"
 	"embed"
 	"encoding/base64"
@@ -39,6 +40,7 @@ type Options struct {
 	Port     int    // on this computer
 	Email    string // of the administrator
 	Password string // empty: one is made
+	Samples  string // how much sample data, a Size; empty: not said, which means none
 }
 
 const (
@@ -63,6 +65,9 @@ func (o Options) Validate() map[string]*engine.Problem {
 	}
 	if p := PasswordProblem(o.Password); p != nil {
 		bad["password"] = p
+	}
+	if o.Samples != "" && o.Samples != NoSamples && o.size().ID == "" {
+		bad["samples"] = engine.Fail("bad_samples", nil)
 	}
 	return bad
 }
@@ -109,19 +114,21 @@ type State struct {
 	Port    int       `json:"port"`
 	Email   string    `json:"email"`
 	Version string    `json:"version"`
+	Samples string    `json:"samples,omitempty"`
 	NodeID  string    `json:"nodeId,omitempty"` // of the container that is the cluster
 	Making  bool      `json:"making,omitempty"` // the cluster was being created
 	Since   time.Time `json:"since"`
 }
 
 // Settled returns the options of an installation already begun: its cluster has its port
-// and its administrator, and going on means going on with those.
+// and its administrator, and going on means going on with those. The sample data can still
+// be asked for, or given up.
 func Settled(o Options, h Home) (Options, bool) {
 	st, err := h.State()
 	if err != nil || st == nil || st.NodeID == "" {
 		return o, false
 	}
-	o.Port, o.Email, o.Password = st.Port, st.Email, ""
+	o.Port, o.Email, o.Samples = st.Port, st.Email, cmp.Or(o.Samples, st.Samples)
 	return o, true
 }
 

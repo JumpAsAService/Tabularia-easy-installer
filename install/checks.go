@@ -43,6 +43,7 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	if p != nil {
 		return []Check{{ID: "docker", Level: Blocked, Found: engine.M("found.docker_none"), Problem: p}}
 	}
+	size := o.size()
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}
 	add := func(id string, l Level, found engine.Msg, p *engine.Problem) {
 		if l == Fine {
@@ -63,17 +64,21 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 			code = "little_memory_desktop"
 		}
 		add("memory", mem, engine.M("found.memory", "bytes", info.MemTotal), engine.Fail(code, nil, "want", int64(wantMem)))
-	case known && !info.desktop() && free < freeMem:
+	case known && !info.desktop() && free < freeMem+size.Memory:
 		add("memory", Warning, engine.M("found.memory_free", "bytes", info.MemTotal, "free", free),
-			engine.Fail("busy_memory", nil, "want", int64(freeMem)))
+			engine.Fail("busy_memory", nil, "want", freeMem+size.Memory))
 	default:
 		add("memory", Fine, engine.M("found.memory", "bytes", info.MemTotal), nil)
 	}
 
 	if !info.desktop() {
 		if disk, ok := freeDisk(info.DockerRootDir); ok {
-			add("disk", level(disk, needDisk, wantDisk), engine.M("found.disk", "bytes", disk),
-				engine.Fail("little_disk", nil, "want", int64(wantDisk)))
+			code := "little_disk"
+			if size.ID != "" && disk >= needDisk {
+				code = "little_disk_samples" // it is their size that does not fit
+			}
+			add("disk", level(disk, needDisk+size.Disk, wantDisk+size.Disk), engine.M("found.disk", "bytes", disk),
+				engine.Fail(code, nil, "want", wantDisk+size.Disk))
 		}
 	}
 

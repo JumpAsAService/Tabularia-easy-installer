@@ -1,0 +1,287 @@
+package install
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+)
+
+// NoSamples is the answer of who wants none.
+const NoSamples = "none"
+
+// Size is how much sample data to load. The names are those of Tabularia's guides.
+type Size struct {
+	ID         string `json:"id"`
+	Orders     int64  `json:"orders"`
+	Activities int64  `json:"activities"` // of the CRM
+	Disk       int64  `json:"disk"`       // free disk it wants, on top of the rest
+	Memory     int64  `json:"memory"`     // free memory, while it loads
+}
+
+// Sizes from the smallest. Numbers of infrastructure/sampledb in Tabularia.
+var Sizes = []Size{
+	{"small", 30_000, 60_000, 1 * gb, 1 * gb},
+	{"medium", 1_000_000, 2_000_000, 4 * gb, 3 * gb},
+	{"robust", 12_000_000, 60_000_000, 20 * gb, 3 * gb},
+	{"massive", 12_000_000, 1_000_000_000, 50 * gb, 3 * gb},
+}
+
+// size of the sample data asked for; the zero one when there is none.
+func (o Options) size() Size {
+	for _, s := range Sizes {
+		if s.ID == o.Samples {
+			return s
+		}
+	}
+	return Size{}
+}
+
+const samplesJob = "sampledb-init"
+
+func samplesImages() []string {
+	return []string{"clickhouse/clickhouse-server:24.8", "jumpasaservice/tabularia-sampledb:" + Version}
+}
+
+// samplesStep loads the sample data. A Job in the cluster does the work, and this step
+// watches it: who stops watching does not stop the Job.
+func samplesStep(o Options, h Home) engine.Step {
+	return engine.Step{ID: StepSamples, Needs: []string{StepApp, StepDoor}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+		k, err := connect(h)
+		if err != nil {
+			return engine.Msg{}, err
+		}
+		job, err := k.samplesJob(ctx)
+		if err != nil {
+			return engine.Msg{}, err
+		}
+		if job == nil || ended(job) == batchv1.JobFailed {
+			r.Note(engine.M("note.service"))
+			if err := k.apply(ctx, "samples.yaml"); err != nil {
+				return engine.Msg{}, err
+			}
+			if err := k.waitFor(ctx, depsNS, "app in (sampledb-postgres, sampledb-clickhouse)", 10*time.Minute, func(int, int, []string) {}); err != nil {
+				return engine.Msg{}, err
+			}
+			if err := k.beginSamples(ctx, o, h); err != nil {
+				return engine.Msg{}, err
+			}
+		}
+		if err := k.watchSamples(ctx, r); err != nil {
+			if ctx.Err() != nil {
+				return engine.M("done.samples_later"), nil
+			}
+			return engine.Msg{}, err
+		}
+		k.CoreV1().Secrets(depsNS).Delete(ctx, "sampledb-admin", metav1.DeleteOptions{})
+		return engine.M("done.samples"), nil
+	}}
+}
+
+// samplesJob is nil when there is none.
+func (k *clients) samplesJob(ctx context.Context) (*batchv1.Job, error) {
+	job, err := k.BatchV1().Jobs(depsNS).Get(ctx, samplesJob, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil, nil
+	}
+	return job, err
+}
+
+// ended is Complete, Failed, or "" for a Job still at work.
+func ended(job *batchv1.Job) batchv1.JobConditionType {
+	for _, c := range job.Status.Conditions {
+		if c.Status == corev1.ConditionTrue && (c.Type == batchv1.JobComplete || c.Type == batchv1.JobFailed) {
+			return c.Type
+		}
+	}
+	return ""
+}
+
+// beginSamples starts the Job, in the place of one that failed.
+func (k *clients) beginSamples(ctx context.Context, o Options, h Home) error {
+	keys, err := h.Keys()
+	if err != nil {
+		return engine.Fail("keys_lost", err, "file", h.KeysFile())
+	}
+	inBackground := metav1.DeletePropagationBackground
+	for {
+		err := k.BatchV1().Jobs(depsNS).Delete(ctx, samplesJob, metav1.DeleteOptions{PropagationPolicy: &inBackground})
+		if apierrors.IsNotFound(err) {
+			break
+		} else if err != nil {
+			return err
+		}
+		if err := pause(ctx, time.Second); err != nil {
+			return err
+		}
+	}
+	// the password given now, for who changed it in Tabularia after the installation
+	password := cmp.Or(o.Password, keys.AdminPassword)
+	if err := k.CoreV1().Secrets(depsNS).Delete(ctx, "sampledb-admin", metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	if err := k.secret(ctx, "sampledb-admin", map[string]string{"email": o.Email, "password": password}); err != nil {
+		return err
+	}
+	return k.apply(ctx, "samples-job.yaml", "VERSION", Version, "SCALE", o.Samples)
+}
+
+// watchSamples follows the Job to its end, telling what its log says.
+func (k *clients) watchSamples(ctx context.Context, r *engine.Reporter) error {
+	var pod string
+	var told int
+	var tale *story
+	heard := time.Now()
+	for {
+		job, err := k.samplesJob(ctx)
+		switch {
+		case err == nil && job == nil:
+			return engine.Fail("samples_failed", errors.New("the Job is gone"))
+		case err == nil:
+			heard = time.Now()
+		case time.Since(heard) > 2*time.Minute:
+			return engine.Fail("cluster_failed", err)
+		}
+		end := batchv1.JobConditionType("")
+		if job != nil {
+			end = ended(job)
+		}
+		if name, text := k.samplesLog(ctx); name != "" {
+			if name != pod { // a second attempt starts its log again
+				pod, told, tale = name, 0, &story{r: r}
+			}
+			lines := strings.Split(text, "\n") // the last one may be half written
+			for ; told < len(lines)-1; told++ {
+				r.Log(lines[told])
+				tale.hear(lines[told])
+			}
+			if end == batchv1.JobFailed {
+				code := "samples_failed"
+				if strings.Contains(text, "sign-in failed") {
+					code = "samples_sign_in"
+				}
+				return engine.Fail(code, errors.New(strings.Join(lines[max(0, len(lines)-12):], "\n")))
+			}
+		}
+		switch end {
+		case batchv1.JobComplete:
+			return nil
+		case batchv1.JobFailed:
+			return engine.Fail("samples_failed", nil)
+		}
+		if p := k.stuck(ctx, depsNS, "app="+samplesJob); p != nil {
+			return p
+		}
+		if err := pause(ctx, time.Second); err != nil {
+			return err
+		}
+	}
+}
+
+// samplesLog reads what the newest attempt has written so far.
+func (k *clients) samplesLog(ctx context.Context) (pod, text string) {
+	pods, err := k.CoreV1().Pods(depsNS).List(ctx, metav1.ListOptions{LabelSelector: "app=" + samplesJob})
+	if err != nil || len(pods.Items) == 0 {
+		return "", ""
+	}
+	last := slices.MaxFunc(pods.Items, func(a, b corev1.Pod) int { return a.CreationTimestamp.Compare(b.CreationTimestamp.Time) })
+	b, err := k.CoreV1().Pods(depsNS).GetLogs(last.Name, &corev1.PodLogOptions{}).DoRaw(ctx)
+	if err != nil {
+		return "", ""
+	}
+	return last.Name, string(b)
+}
+
+// story turns the log of the sample data into notes and counts. The image it comes from
+// has the version of this installer, so the lines are known; one that is not is only a
+// line of the log.
+type story struct {
+	r          *engine.Reporter
+	flows, ran int64
+}
+
+var (
+	rowsLine  = regexp.MustCompile(`(orders|CRM activities) ([\d,]+)/([\d,]+)`)
+	thingLine = regexp.MustCompile(`\] (table imported|flow created|ran|FAILED): (.+?)(?: ← .*| — .*)?$`)
+	tellings  = []struct{ in, key string }{
+		{"generating the data", "note.samples_customers"},
+		{"Generating orders", "note.samples_orders"},
+		{"Generating the CRM", "note.samples_activities"},
+		{"Generating the web shop", "note.samples_shop"},
+		{"waiting for the tables", "note.samples_import"},
+		{"view saved", "note.samples_pages"},
+	}
+)
+
+func (s *story) hear(line string) {
+	if f := rowsLine.FindStringSubmatch(line); f != nil {
+		s.r.Progress(count(f[2]), count(f[3]), "rows")
+		return
+	}
+	if f := thingLine.FindStringSubmatch(line); f != nil {
+		switch f[1] {
+		case "table imported":
+			s.r.Note(engine.M("note.samples_table", "name", f[2]))
+		case "flow created":
+			s.flows++
+		default:
+			s.ran++
+			s.r.Note(engine.M("note.samples_flow", "name", f[2]))
+			if s.ran <= s.flows {
+				s.r.Progress(s.ran, s.flows, "items")
+			}
+		}
+		return
+	}
+	for _, t := range tellings {
+		if strings.Contains(line, t.in) {
+			s.r.Progress(0, 0, "") // the count before was of something else
+			s.r.Note(engine.M(t.key))
+			return
+		}
+	}
+	if strings.Contains(line, "running the flows") && s.flows > 0 {
+		s.r.Note(engine.M("note.samples_flows"))
+		s.r.Progress(0, s.flows, "items")
+	}
+}
+
+func count(s string) int64 {
+	n, _ := strconv.ParseInt(strings.ReplaceAll(s, ",", ""), 10, 64)
+	return n
+}
+
+// What the sample data of an installation is doing.
+const (
+	SamplesLoading = "loading"
+	SamplesReady   = "ready"
+	SamplesFailed  = "failed"
+)
+
+func samplesState(ctx context.Context, h Home) string {
+	k, err := connect(h)
+	if err != nil {
+		return ""
+	}
+	job, err := k.samplesJob(ctx)
+	switch {
+	case err != nil || job == nil:
+		return ""
+	case ended(job) == batchv1.JobComplete:
+		return SamplesReady
+	case ended(job) == batchv1.JobFailed:
+		return SamplesFailed
+	}
+	return SamplesLoading
+}

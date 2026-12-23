@@ -63,8 +63,8 @@ func TestKeysAndCodeMatch(t *testing.T) {
 		}
 	}
 	for k := range en.Text {
-		if used[k] || strings.HasPrefix(k, "step.") || strings.HasPrefix(k, "about.") || strings.HasPrefix(k, "brief.") {
-			continue // the steps are named by their ID
+		if used[k] || strings.HasPrefix(k, "step.") || strings.HasPrefix(k, "about.") || strings.HasPrefix(k, "brief.") || strings.HasPrefix(k, "size.") || strings.HasPrefix(k, "samples.") {
+			continue // named by the ID of a step or a size, or by a state
 		}
 		t.Errorf("%s is written and never used", k)
 	}
@@ -78,6 +78,11 @@ func TestSentences(t *testing.T) {
 		{Key: "found.port", Args: map[string]any{"port": 8080}}:                  "La porta 8080 è libera",
 	} {
 		if got := it.Msg(*m); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+	for n, want := range map[int64]string{7: "7", 1000: "1.000", 60_000: "60.000", 1_000_000_000: "1.000.000.000"} {
+		if got := it.Count(n); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
 	}

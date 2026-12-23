@@ -102,6 +102,18 @@ func (c *Catalog) GB(n int64) string {
 // MB writes bytes as a download counts them.
 func (c *Catalog) MB(n int64) string { return fmt.Sprintf("%.0f MB", float64(n)/1e6) }
 
+// Count writes a number with its thousands apart.
+func (c *Catalog) Count(n int64) string {
+	s, sep := fmt.Sprint(n), ","
+	if c.Lang == "it" {
+		sep = "."
+	}
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + sep + s[i:]
+	}
+	return s
+}
+
 func number(v any) int64 {
 	switch n := v.(type) {
 	case int:

@@ -108,6 +108,10 @@ function follow(action) {
     last = e.seq
     take(e)
     later()
+    if (e.kind === 'done' && e.step === 'open' && action === 'install') { // it can be used already
+      keys = (await call('/api/keys')).data
+      refresh()
+    }
     if (e.kind !== 'finish') return
     source.close()
     if (!e.problem) keys = action === 'uninstall' ? null : (await call('/api/keys')).data
@@ -131,10 +135,13 @@ async function refresh() {
   document.title = t('ui.title')
   render()
 }
-async function look() {
-  checks = null
-  render()
-  checks = (await call('/api/checks')).data
+let looked = 0
+async function look(quiet) {
+  const mine = ++looked
+  if (!quiet) { checks = null; render() }
+  const { data } = await call(`/api/checks?samples=${answers.samples}`)
+  if (mine !== looked) return // the answer to an earlier question
+  checks = data
   render()
 }
 async function act(action, more = {}) {
@@ -147,7 +154,7 @@ async function act(action, more = {}) {
 const looks = {
   checks: ['list-checks', '#38bdf8'], keys: ['key-round', '#a78bfa'], cluster: ['boxes', '#38bdf8'],
   images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
-  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'],
+  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'],
   stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
 const nodes = new Map()
@@ -158,7 +165,8 @@ function steps() {
   if (run?.action === 'uninstall' && !run.end) return [...run.steps.values()]
   if (run?.action === 'install' && run.end) return [...run.steps.values()]
   const there = ['running', 'starting'].includes(S.status.phase)
-  return S.plan.map((p) => ({ ...p, needs: p.needs ?? [], state: there ? 'done' : 'waiting', quiet: true }))
+  const wants = view() === 'setup' ? answers.samples : S.options.samples
+  return S.plan.filter((p) => p.id !== 'samples' || (wants && wants !== 'none')).map((p) => ({ ...p, needs: p.needs ?? [], state: there ? 'done' : 'waiting', quiet: true }))
 }
 
 function depth(list) {
@@ -243,9 +251,10 @@ function says(s) {
   if (s.state === 'waiting' && run && !run.end) return t('ui.waiting')
   if (brief && s.state !== 'running') return brief
   if (s.state === 'running' && s.unit === 'bytes') return `${mb(s.current)} / ${mb(s.total)} MB`
-  if (s.state === 'running' && s.total) return t('ui.of', { current: s.current, total: s.total })
+  if (s.state === 'running' && s.total) return s.unit === 'rows' ? count(s.current) : t('ui.of', { current: s.current, total: s.total })
   return say(s.note) || '\u00a0'
 }
+const count = (n) => n.toLocaleString(S.lang, { useGrouping: 'always' })
 const mb = (n) => Math.round(n / 1e6)
 
 function drawEdges(list, spots, across, width, height) {
@@ -254,6 +263,7 @@ function drawEdges(list, spots, across, width, height) {
   root.setAttribute('height', height)
   const by = new Map(list.map((s) => [s.id, s])), want = new Map()
   for (const s of list) for (const n of s.needs) {
+    if (s.id === 'samples' && n === 'door') continue // the edge from Tabularia is enough
     const a = spots.get(n), b = spots.get(s.id)
     if (!a || !b) continue
     let d
@@ -330,6 +340,9 @@ function drawLog() {
 let shown = '' // the view on the screen: it is built again only when it changes
 let tick = null
 
+/** Tabularia answers, and what is left goes on without us. */
+const onlySamples = () => run && !run.end && run.steps.get('open')?.state === 'done' && run.steps.get('samples')?.state === 'running'
+
 function view() {
   if (lost) return 'lost'
   if (run && !run.end) return 'working'
@@ -344,7 +357,7 @@ function view() {
 }
 
 function drawPanel() {
-  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' ? '' : S.status.phase}/${keys?.password ?? ''}`
+  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' ? '' : S.status.phase + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}`
   const box = $('panel')
   if (id !== shown) {
     const same = shown.split('/')[0] === v
@@ -380,11 +393,48 @@ function checksList() {
 }
 
 // the answers, kept while the page changes around them
-const answers = { email: '', password: '', port: '' }
+const answers = { email: '', password: '', port: '', samples: '' }
+
+/** How much sample data: none, or one of the sizes, each with what it brings and takes. */
+function sizes(changed) {
+  const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' })
+  const all = [{ id: 'none' }, ...S.sizes]
+  const tell = () => {
+    const s = all.find((x) => x.id === answers.samples)
+    // said here too: the checks may be out of sight
+    const wrong = checks?.find((c) => c.level === 'fail' && c.problem.code === 'little_disk_samples')?.problem
+    hint.className = `hint${wrong ? ' bad' : ''}`
+    hint.textContent = wrong ? `${title(wrong)}. ${fix(wrong)}` : s.id === 'none' ? t('size.none_about') : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
+    row.style.setProperty('--at', all.indexOf(s))
+  }
+  const row = h('div.choice', {}, h('i'), all.map((s) => h('label', {},
+    h('input', { type: 'radio', name: 'samples', value: s.id, checked: s.id === answers.samples, 'aria-describedby': 'samples-hint', onchange: () => { answers.samples = s.id; tell(); changed(); render() } }),
+    h('span', {}, t(`size.${s.id}`)))))
+  row.style.setProperty('--of', all.length)
+  tell()
+  return { el: h('fieldset.field', {}, h('legend', {}, t('ui.samples')), row, hint), tell }
+}
+
+/** The address and how to sign in. */
+function access() {
+  const s = S.status
+  const rows = [h('dt', {}, t('ui.sign_in')), h('dd', {}, s.email), h('div.tools', {}, copy(() => s.email))]
+  if (keys?.password) {
+    const code = h('code', {}, '•'.repeat(16))
+    let open = false
+    const eye = h('button.quiet.icon', { type: 'button', 'aria-label': t('ui.show'), onclick: () => { open = !open; code.textContent = open ? keys.password : '•'.repeat(16); eye.replaceChildren(icon(open ? 'eye-off' : 'eye')); eye.setAttribute('aria-label', t(open ? 'ui.hide' : 'ui.show')) } }, icon('eye'))
+    rows.push(h('dt', {}, t('ui.password')), h('dd', {}, code), h('div.tools', {}, eye, copy(() => keys.password)))
+  } else rows.push(h('dt', {}, t('ui.password')), h('dd.dim', {}, t('ui.your_password')), h('span'))
+  return [
+    h('a.url', { href: s.url, target: '_blank', rel: 'noopener' }, s.url),
+    h('dl.pass', {}, rows),
+    h('button.primary.wide', { type: 'button', disabled: s.phase === 'starting', onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
+  ]
+}
 
 const views = {
   setup() {
-    answers.email ||= S.options.email; answers.port ||= S.options.port
+    answers.email ||= S.options.email; answers.port ||= S.options.port; answers.samples ||= S.options.samples || 'none'
     const list = h('div')
     const field = (id, type, hint, more = {}) => {
       const input = h('input', { id, name: id, type, value: answers[id], autocomplete: 'off', spellcheck: false, 'aria-describedby': `${id}-hint`, ...more })
@@ -406,25 +456,26 @@ const views = {
     const wrap = h('div.with'); f.password.input.replaceWith(wrap); wrap.append(f.password.input, eye)
     const go = h('button.primary.wide', { type: 'submit' }, t('ui.install'))
     const cmd = h('code')
-    const terminal = () => { cmd.textContent = `tabularia-installer install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${flags()}` }
+    const terminal = () => { cmd.textContent = `tabularia-installer install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${answers.samples === 'none' ? '' : ` --samples ${answers.samples}`}${flags()}` }
     terminal()
+    const size = sizes(() => { terminal(); look(true) })
     const stuck = () => checks?.some((c) => c.level === 'fail' && c.id !== 'port')
     tick = () => {
       const was = list.dataset.of, is = checks ? checks.map((c) => c.id + c.level).join() + S.lang : ''
-      if (was !== is) { list.dataset.of = is; list.replaceChildren(checksList()) }
+      if (was !== is) { list.dataset.of = is; list.replaceChildren(checksList()); size.tell() }
       go.textContent = stuck() ? t('ui.recheck') : t('ui.install')
     }
     const form = h('form', { noValidate: true, onsubmit: async (e) => {
       e.preventDefault()
       if (stuck()) return look()
       go.disabled = true
-      const r = await act('install', { email: answers.email, password: answers.password, port: Number(answers.port) || 0 })
+      const r = await act('install', { email: answers.email, password: answers.password, port: Number(answers.port) || 0, samples: answers.samples })
       go.disabled = false
       if (r.status === 422) {
         for (const [id, x] of Object.entries(f)) x.wrong(r.data[id])
         Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
       }
-    } }, f.email.el, f.password.el, f.port.el, go)
+    } }, f.email.el, f.password.el, f.port.el, size.el, go)
     const gone = run?.action === 'uninstall' && run.end
     return [
       gone ? heading('check', t('ui.removed'), 'ok') : h('h1', {}, t('ui.setup_title')),
@@ -450,9 +501,9 @@ const views = {
         lead.textContent = t(`about.${s.id}`, { version: S.version })
         if (lead.textContent.startsWith('about.')) lead.textContent = ''
       }
-      const bytes = s.unit === 'bytes' && s.total > 0
-      field.hidden = figures.hidden = !bytes
-      if (bytes) {
+      const bytes = s.unit === 'bytes', counts = s.total > 0 && (bytes || s.id === 'samples')
+      field.hidden = figures.hidden = !counts
+      if (counts) {
         if (!cells) {
           cells = Array.from({ length: bits }, (_, i) => {
             const c = h('i'), r = (n) => { const v = Math.sin(i * 127.1 + n * 311.7) * 43758.5453; return v - Math.floor(v) }
@@ -468,13 +519,17 @@ const views = {
         // by columns, so that order advances from the left as the flow does
         cells.forEach((c, i) => c.classList.toggle('in', Math.floor(i / 32) + (i % 32) * 7 < n))
         field.setAttribute('aria-valuenow', Math.round((s.current / s.total) * 100))
-        figures.firstChild.textContent = t('ui.of', { current: mb(s.current), total: `${mb(s.total)} MB` })
+        figures.firstChild.textContent = t('ui.of', bytes ? { current: mb(s.current), total: `${mb(s.total)} MB` } : { current: count(s.current), total: count(s.total) })
         const spent = s.seen - s.since, came = s.current - s.from
-        figures.lastChild.textContent = spent > 6e3 && came > 0 && s.current < s.total ? t('ui.left', { time: about(((s.total - s.current) / came) * spent) }) : ''
+        figures.lastChild.textContent = s.unit !== 'items' && spent > 6e3 && came > 0 && s.current < s.total ? t('ui.left', { time: about(((s.total - s.current) / came) * spent) }) : ''
       }
-      const rows = list.filter((x) => x.state === 'running').map((x) => h('li', {}, h('strong', {}, t(`step.${x.id}`)), h('time', {}, took(Date.now() - x.at)), h('span', {}, x.state === 'running' && x.unit === 'items' ? `${t('ui.of', { current: x.current, total: x.total })} · ${say(x.note)}` : say(x.note))))
+      const rows = list.filter((x) => x.state === 'running').map((x) => h('li', {}, h('strong', {}, t(`step.${x.id}`)), h('time', {}, took(Date.now() - x.at)), h('span', {}, x.state === 'running' && x.total && x.unit !== 'bytes' && !(x === s && counts) ? `${t('ui.of', { current: count(x.current), total: count(x.total) })} · ${say(x.note)}` : say(x.note))))
       body.replaceChildren(h('ul', {}, rows))
       clock.textContent = took(Date.now() - run.at)
+    }
+    if (onlySamples()) {
+      stop.replaceChildren(t('ui.samples_leave'))
+      return [top, lead, field, figures, body, h('p', {}, t('ui.samples_wait')), ...access(), h('div.foot', {}, stop)]
     }
     return [top, lead, field, figures, body,
       run.action === 'install' && h('div.foot', {}, h('p.small', {}, t('ui.stop_note')), stop)]
@@ -482,9 +537,10 @@ const views = {
 
   failed() {
     const p = run.end.problem, again = run.action
-    const go = button('primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
+    const usable = again === 'install' && S.status.phase === 'running' // only the sample data is missing
+    const go = button(usable ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
     const other = again === 'install' && S.status.phase === 'absent' && button('quiet.wide', null, t('ui.setup_title'), () => { run = null; look() })
-    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, fix(p)), go, other, details(p),
+    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, fix(p)), go, other, ...(usable ? access() : []), details(p),
       command(`tabularia-installer ${again}${flags()}`)]
   },
 
@@ -502,20 +558,14 @@ const views = {
 
   ready() {
     const s = S.status, waking = s.phase === 'starting'
-    const rows = [h('dt', {}, t('ui.sign_in')), h('dd', {}, s.email), h('div.tools', {}, copy(() => s.email))]
-    if (keys?.password) {
-      const code = h('code', {}, '•'.repeat(16))
-      let open = false
-      const eye = h('button.quiet.icon', { type: 'button', 'aria-label': t('ui.show'), onclick: () => { open = !open; code.textContent = open ? keys.password : '•'.repeat(16); eye.replaceChildren(icon(open ? 'eye-off' : 'eye')); eye.setAttribute('aria-label', t(open ? 'ui.hide' : 'ui.show')) } }, icon('eye'))
-      rows.push(h('dt', {}, t('ui.password')), h('dd', {}, code), h('div.tools', {}, eye, copy(() => keys.password)))
-    } else rows.push(h('dt', {}, t('ui.password')), h('dd.dim', {}, t('ui.your_password')), h('span'))
     const now = run?.action === 'install' && run.end
     if (waking) setTimeout(refresh, 3000)
+    else if (s.samples === 'loading') setTimeout(refresh, 10000)
     return [
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now ? 'ui.installed_in' : 'ui.running_now'), waking ? 'dim' : 'ok'),
-      h('a.url', { href: s.url, target: '_blank', rel: 'noopener' }, s.url),
-      h('dl.pass', {}, rows),
-      h('button.primary.wide', { type: 'button', disabled: waking, onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
+      ...access(),
+      s.samples && h('p', {}, t(`samples.${s.samples}`)),
+      s.samples === 'failed' && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
       h('div.small', {}, t('ui.keys_at'), h('code.path', {}, S.keysFile)), h('p.small', {}, t('ui.facts')), h('p.small', {}, t('ui.more')),
       !now && facts(),
       h('div.row', {}, button('plain', 'power', t('ui.stop'), () => act('stop'))),

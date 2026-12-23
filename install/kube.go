@@ -90,18 +90,18 @@ func (k *clients) waitNode(ctx context.Context, limit time.Duration) error {
 }
 
 // apply sends a file of manifests, server-side: again and again, with the same result.
-func (k *clients) apply(ctx context.Context, asset string) error {
-	f, err := assets.Open("assets/" + asset)
+// The words given in pairs are replaced in it first.
+func (k *clients) apply(ctx context.Context, asset string, words ...string) error {
+	b, err := assets.ReadFile("assets/" + asset)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 	groups, err := restmapper.GetAPIGroupResources(k.Discovery())
 	if err != nil && !discovery.IsGroupDiscoveryFailedError(err) {
 		return err
 	}
 	kinds := restmapper.NewDiscoveryRESTMapper(groups)
-	docs := yaml.NewYAMLOrJSONDecoder(f, 4096)
+	docs := yaml.NewYAMLOrJSONDecoder(strings.NewReader(strings.NewReplacer(words...).Replace(string(b))), 4096)
 	for {
 		var o unstructured.Unstructured
 		if err := docs.Decode(&o); errors.Is(err, io.EOF) {
@@ -129,10 +129,10 @@ func (k *clients) apply(ctx context.Context, asset string) error {
 
 // secret makes a Secret once. The value of an existing one stays: the volume next to it
 // was made with that password.
-func (k *clients) secret(ctx context.Context, name, key, value string) error {
+func (k *clients) secret(ctx context.Context, name string, values map[string]string) error {
 	_, err := k.CoreV1().Secrets(depsNS).Create(ctx, &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		StringData: map[string]string{key: value},
+		StringData: values,
 	}, metav1.CreateOptions{FieldManager: manager})
 	if err != nil && !strings.Contains(err.Error(), "already exists") {
 		return err

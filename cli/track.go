@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/install"
 )
 
 // lane is a step as the screen follows it.
@@ -31,6 +32,11 @@ type track struct {
 	lanes []*lane
 	log   []string
 	end   *engine.Event
+}
+
+// onlySamples: Tabularia answers, and what is left goes on without us.
+func (t *track) onlySamples() bool {
+	return t.at(install.StepOpen).kind == engine.Done && t.at(install.StepSamples).kind == engine.Start
 }
 
 func (t *track) at(id string) *lane {
@@ -193,7 +199,7 @@ func (p palette) says(l *lane, w words, width int, now time.Time) string {
 			}
 			return ink(p.muted, cut(note, width))
 		}
-		count := w.T("ui.of", "current", l.cur, "total", l.tot)
+		count := w.T("ui.of", "current", w.Count(l.cur), "total", w.Count(l.tot))
 		if l.unit == "bytes" {
 			count = w.T("ui.of", "current", int64(float64(l.cur)/1e6), "total", w.MB(l.tot))
 		}

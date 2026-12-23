@@ -23,6 +23,7 @@ const (
 	StepDoor     = "door"
 	StepApp      = "app"
 	StepOpen     = "open"
+	StepSamples  = "samples"
 )
 
 // URL of the installation.
@@ -33,7 +34,7 @@ func URL(port int) string { return fmt.Sprintf("http://localhost:%d", port) }
 func Steps(o Options, h Home) []engine.Step {
 	node := nodeName(o.Name)
 	var v vals // the chart's values, known once the keys are
-	return []engine.Step{
+	steps := []engine.Step{
 		{ID: StepChecks, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 			r.Note(engine.M("note.checking"))
 			warn := 0
@@ -66,9 +67,15 @@ func Steps(o Options, h Home) []engine.Step {
 				if k, err = h.Keys(); err != nil {
 					return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
 				}
+				if st.Samples != o.Samples {
+					st.Samples = o.Samples
+					if err := h.write("state.json", st); err != nil {
+						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+					}
+				}
 			} else {
 				k = NewKeys(o.Password)
-				st = &State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Since: time.Now(), Making: st != nil && st.Making}
+				st = &State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Since: time.Now(), Making: st != nil && st.Making}
 				if err := errors.Join(h.write("keys.json", k), h.write("state.json", st)); err != nil {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}
@@ -107,6 +114,9 @@ func Steps(o Options, h Home) []engine.Step {
 			refs, err := chartImages(v)
 			if err != nil {
 				return engine.Msg{}, err
+			}
+			if o.size().ID != "" {
+				refs = append(refs, samplesImages()...)
 			}
 			miss, err := missingImages(ctx, node, refs)
 			if err != nil {
@@ -164,6 +174,10 @@ func Steps(o Options, h Home) []engine.Step {
 			return engine.M("done.open", "url", URL(o.Port)), nil
 		}},
 	}
+	if o.size().ID != "" {
+		steps = append(steps, samplesStep(o, h))
+	}
+	return steps
 }
 
 func base(ctx context.Context, h Home) error {
@@ -187,7 +201,7 @@ func service(h Home, id, app, what string, secret func(*Keys) (name, key, value 
 				return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
 			}
 			name, key, value := secret(keys)
-			if err := k.secret(ctx, name, key, value); err != nil {
+			if err := k.secret(ctx, name, map[string]string{key: value}); err != nil {
 				return engine.Msg{}, err
 			}
 		}

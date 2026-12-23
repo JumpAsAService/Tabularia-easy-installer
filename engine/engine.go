@@ -101,7 +101,7 @@ type Event struct {
 	Line    string     `json:"line,omitempty"`
 	Current int64      `json:"current,omitempty"`
 	Total   int64      `json:"total,omitempty"`
-	Unit    string     `json:"unit,omitempty"` // "bytes" or "items"
+	Unit    string     `json:"unit,omitempty"` // "bytes", "rows" or "items"
 	Already bool       `json:"already,omitempty"`
 	Millis  int64      `json:"millis,omitempty"` // how long the step (or the run) took
 	Steps   []StepInfo `json:"steps,omitempty"`

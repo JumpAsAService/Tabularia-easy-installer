@@ -33,6 +33,7 @@ type Status struct {
 	Since   time.Time `json:"since,omitzero"`
 	Memory  int64     `json:"memory,omitempty"` // bytes in use now
 	Files   string    `json:"files,omitempty"`
+	Samples string    `json:"samples,omitempty"` // loading, ready or failed; empty: none here
 }
 
 func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
@@ -60,6 +61,9 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 	}
 	if answers(ctx, st.Port, 2*time.Second) == nil {
 		s.Phase = Running
+		if st.Samples != "" && st.Samples != NoSamples {
+			s.Samples = samplesState(ctx, h)
+		}
 	} else if _, whole := deployed(h); whole {
 		s.Phase = Waking
 	} else {

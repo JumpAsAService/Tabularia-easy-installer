@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,10 +20,11 @@ const (
 	fEmail = iota
 	fPassword
 	fPort
+	fSamples
 	fGo
 )
 
-// form looks at the computer and asks the three questions, on one screen.
+// form looks at the computer and asks the questions, on one screen.
 type form struct {
 	w       words
 	p       palette
@@ -30,8 +32,9 @@ type form struct {
 	home    install.Home
 	opts    install.Options
 	title   string
-	fields  [3]textinput.Model
-	touched [3]bool
+	fields  [fSamples]textinput.Model // the answers that are typed
+	touched [fSamples]bool
+	size    int // of the sample data, in sizes
 	at      int
 	checks  []install.Check
 	looking bool
@@ -57,9 +60,13 @@ func newForm(ctx context.Context, w words, o install.Options, h install.Home) *f
 	f.fields[fPassword].Placeholder = w.T("ui.password_made")
 	f.fields[fPort].SetValue(strconv.Itoa(o.Port))
 	f.fields[fPort].CharLimit = 5
+	f.size = max(0, slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == o.Samples }))
 	f.dress()
 	return f
 }
+
+// sizes of the sample data, with none first.
+var sizes = append([]install.Size{{ID: install.NoSamples}}, install.Sizes...)
 
 func (f *form) dress() {
 	for i := range f.fields {
@@ -90,6 +97,7 @@ func (f *form) options() install.Options {
 	o.Email = strings.TrimSpace(f.fields[fEmail].Value())
 	o.Password = f.fields[fPassword].Value()
 	o.Port, _ = strconv.Atoi(f.fields[fPort].Value())
+	o.Samples = sizes[f.size].ID
 	return o
 }
 
@@ -108,7 +116,7 @@ func (f *form) blocked() bool {
 
 func (f *form) move(to int) tea.Cmd {
 	var cmds []tea.Cmd
-	if f.at < fGo {
+	if f.at < fSamples {
 		f.fields[f.at].Blur()
 		f.touched[f.at] = true
 		if f.at == fPort && f.problem(fPort) == nil {
@@ -116,7 +124,7 @@ func (f *form) move(to int) tea.Cmd {
 		}
 	}
 	f.at = (to + fGo + 1) % (fGo + 1)
-	if f.at < fGo {
+	if f.at < fSamples {
 		cmds = append(cmds, f.fields[f.at].Focus())
 	}
 	return tea.Batch(cmds...)
@@ -148,9 +156,21 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return f, f.move(f.at - 1)
 		case "ctrl+r":
 			return f, f.look()
+		case "left", "right", "space":
+			if f.at == fSamples {
+				step := 1
+				if msg.String() == "left" {
+					step = -1
+				}
+				if to := f.size + step; to >= 0 && to < len(sizes) {
+					f.size = to
+					return f, f.look() // each size wants its own disk and memory
+				}
+				return f, nil
+			}
 		case "enter":
 			if f.at < fGo {
-				if f.problem(f.at) != nil {
+				if f.at < fSamples && f.problem(f.at) != nil {
 					f.touched[f.at] = true
 					return f, nil
 				}
@@ -172,7 +192,7 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return f, tea.Quit
 		}
 	}
-	if f.at == fGo {
+	if f.at >= fSamples {
 		return f, nil
 	}
 	var cmd tea.Cmd
@@ -191,8 +211,8 @@ func (f *form) View() tea.View {
 	b.WriteString(indent(ink(p.muted, wrap(w.T("ui.tagline", "version", install.Version), width-7)), 7) + "\n\n")
 	b.WriteString(indent(checksText(w, p, f.checks, f.looking, f.frame, width-2), 2) + "\n\n")
 
-	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port")}
-	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port))}
+	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port"), w.T("ui.samples")}
+	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port)), ""}
 	col := 0
 	for _, l := range labels {
 		col = max(col, lipgloss.Width(l))
@@ -203,17 +223,23 @@ func (f *form) View() tea.View {
 		if here {
 			mark, name = ink(p.accent, "▌"), bold(pad(l, col))
 		}
-		value := f.fields[i].View()
-		if f.over {
-			value = f.settled(i)
-		}
-		b.WriteString("  " + mark + " " + name + "  " + value + "\n")
-		pr := f.problem(i)
+		value := ""
 		switch {
 		case f.over:
-		case f.touched[i] && pr != nil:
-			title, fix := w.Problem(pr)
+			value = f.settled(i)
+		case i == fSamples:
+			value = f.choice(here, width-col-8)
+		default:
+			value = f.fields[i].View()
+		}
+		b.WriteString("  " + mark + " " + name + "  " + value + "\n")
+		switch {
+		case f.over:
+		case i < fSamples && f.touched[i] && f.problem(i) != nil:
+			title, fix := w.Problem(f.problem(i))
 			b.WriteString(strings.Repeat(" ", col+6) + ink(p.bad, cut(title+". "+fix, width-col-8)) + "\n")
+		case here && i == fSamples:
+			b.WriteString(ink(p.muted, indent(f.sizeAbout(width-col-8), col+6)) + "\n")
 		case here:
 			b.WriteString(strings.Repeat(" ", col+6) + ink(p.muted, cut(hints[i], width-col-8)) + "\n")
 		default:
@@ -234,12 +260,58 @@ func (f *form) View() tea.View {
 		mark = " " + ink(p.accent, "▌") + " "
 	}
 	b.WriteString("\n " + mark + strings.Repeat(" ", col+2) + button + "\n")
-	b.WriteString("\n  " + ink(p.muted, w.T("cli.keys_form")) + "\n")
+	keys := w.T("cli.keys_form")
+	if f.at == fSamples {
+		keys = w.T("cli.keys_choice")
+	}
+	b.WriteString("\n" + indent(ink(p.muted, wrap(keys, width-4)), 2) + "\n")
 	return tea.NewView(b.String())
+}
+
+// choice draws the sizes in a row; where there is no room for all, only the chosen one.
+func (f *form) choice(here bool, width int) string {
+	var all []string
+	for i, s := range sizes {
+		name := f.w.T("size." + s.ID)
+		switch {
+		case i != f.size:
+			name = ink(f.p.muted, name)
+		case here:
+			name = lipgloss.NewStyle().Bold(true).Underline(true).Foreground(f.p.accent).Render(name)
+		default:
+			name = bold(name)
+		}
+		all = append(all, name)
+	}
+	if row := strings.Join(all, "   "); lipgloss.Width(row) <= width {
+		return row
+	}
+	return ink(f.p.muted, "‹ ") + all[f.size] + ink(f.p.muted, " ›")
+}
+
+// sizeAbout says what the chosen size brings, on as many lines as the longest of them takes: the button
+// below stays where it is while the choice changes.
+func (f *form) sizeAbout(width int) string {
+	lines, chosen := 0, ""
+	for i, s := range sizes {
+		text := f.w.T("size.none_about")
+		if s.ID != install.NoSamples {
+			text = f.w.T("ui.samples_size", "orders", f.w.Count(s.Orders), "activities", f.w.Count(s.Activities), "time", f.w.T("size."+s.ID+"_time"), "disk", s.Disk)
+		}
+		text = wrap(text, width)
+		lines = max(lines, lipgloss.Height(text))
+		if i == f.size {
+			chosen = text
+		}
+	}
+	return chosen + strings.Repeat("\n", lines-lipgloss.Height(chosen))
 }
 
 // settled is an answer as it stays written once the form is over.
 func (f *form) settled(i int) string {
+	if i == fSamples {
+		return f.w.T("size." + sizes[f.size].ID)
+	}
 	v := f.fields[i].Value()
 	if i == fPassword {
 		if v == "" {

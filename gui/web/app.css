@@ -140,6 +140,19 @@ form { display: grid; gap: 14px; }
 .field input[aria-invalid="true"] { border-color: var(--danger); }
 .field .hint { font-size: 12.5px; color: var(--muted); min-height: 19px; }
 .field .hint.bad { color: var(--danger); }
+#samples-hint { min-height: 38px; }
+fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+legend { padding: 0; margin-bottom: 5px; font-weight: 500; font-size: 12.5px; color: var(--muted); }
+/* the sizes of the sample data: one track, and the choice slides along it */
+.choice { position: relative; display: grid; grid-template-columns: repeat(var(--of), minmax(0, 1fr)); padding: 3px; background: var(--bg-soft); border: 1px solid var(--control-border); border-radius: 8px; }
+.choice i { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--of)); border-radius: 6px; background: var(--grad-accent); transform: translateX(calc(100% * var(--at))); transition: transform var(--dur-3) var(--ease-out); }
+.choice label { position: relative; display: grid; cursor: pointer; }
+.choice input { position: absolute; inset: 0; margin: 0; width: auto; min-height: 0; opacity: 0; cursor: pointer; }
+.choice span { display: grid; place-items: center; min-height: 30px; font-size: 12.5px; color: var(--muted); border-radius: 6px; transition: color var(--dur-2); }
+.choice :checked + span { color: var(--on-accent); font-weight: 500; }
+.choice :focus-visible + span { outline: 2px solid var(--accent); outline-offset: 4px; }
+@media (hover: hover) { .choice label:hover :not(:checked) + span { color: var(--text); } }
+
 .with { position: relative; } .with input { padding-right: 42px; } .with button { position: absolute; right: 4px; top: 3px; }
 
 details { border-top: 1px solid var(--border-soft); padding-top: 12px; }
@@ -186,7 +199,7 @@ details pre, .cmd { margin: 10px 0 0; padding: 10px 12px; background: var(--bg-s
   .canvas { overflow: visible; }
   .caption { padding: 8px 16px 14px; }
 }
-@media (pointer: coarse) { button { min-height: 40px; } button.icon { width: 40px; min-height: 40px; } .with input { min-height: 44px; } .field input { min-height: 44px; font-size: 16px; } }
+@media (pointer: coarse) { button { min-height: 40px; } button.icon { width: 40px; min-height: 40px; } .with input { min-height: 44px; } .choice span { min-height: 40px; } .field input { min-height: 44px; font-size: 16px; } }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after { animation: none !important; transition-duration: .01ms !important; }
   .edges path.work { stroke-dasharray: none; }

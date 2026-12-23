@@ -174,7 +174,11 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		problem = engine.AsProblem(err)
 	}
 	var plan []engine.StepInfo
-	for _, x := range install.Steps(o, s.home) {
+	whole := o
+	if whole.Samples == "" || whole.Samples == install.NoSamples {
+		whole.Samples = install.Sizes[0].ID // the page hides that step until it is asked for
+	}
+	for _, x := range install.Steps(whole, s.home) {
 		plan = append(plan, engine.StepInfo{ID: x.ID, Needs: x.Needs})
 	}
 	s.mu.Lock()
@@ -182,14 +186,16 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	reply(w, http.StatusOK, map[string]any{
 		"lang": cat.Lang, "languages": i18n.Languages, "text": cat.Text,
-		"version": install.Version, "build": s.build, "guides": install.GuidesURL,
-		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "minPassword": install.MinPassword},
+		"sizes": install.Sizes, "version": install.Version, "build": s.build, "guides": install.GuidesURL,
+		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "minPassword": install.MinPassword},
 		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "keysFile": s.home.KeysFile(),
 	})
 }
 
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
-	o, _ := install.Settled(s.opts, s.home)
+	o := s.opts
+	o.Samples = r.URL.Query().Get("samples") // chosen on the page and not yet ordered
+	o, _ = install.Settled(o, s.home)
 	reply(w, http.StatusOK, install.Checks(r.Context(), o, s.home))
 }
 
@@ -213,6 +219,7 @@ type order struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
 	Port     int    `json:"port"`
+	Samples  string `json:"samples"`
 	Name     string `json:"name"` // typed again, to uninstall
 }
 
@@ -231,15 +238,19 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	var steps []engine.Step
 	switch ask.Action {
 	case "install":
-		o, goingOn := install.Settled(s.opts, s.home)
+		o := s.opts
+		if ask.Samples != "" {
+			o.Samples = ask.Samples
+		}
+		o, goingOn := install.Settled(o, s.home)
 		if !goingOn {
 			o.Email, o.Password, o.Port = strings.TrimSpace(ask.Email), ask.Password, ask.Port
-			if bad := o.Validate(); len(bad) > 0 {
-				reply(w, http.StatusUnprocessableEntity, bad)
-				return
-			}
-			s.opts = o
 		}
+		if bad := o.Validate(); len(bad) > 0 {
+			reply(w, http.StatusUnprocessableEntity, bad)
+			return
+		}
+		s.opts = o
 		steps = install.Steps(o, s.home)
 	case "start":
 		steps = install.StartSteps(s.opts.Name, s.home)

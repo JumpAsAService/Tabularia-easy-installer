@@ -110,6 +110,27 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 		t.Fatal("a wrong address was let through")
 	}
 	press(f, "@", "x", ".", "i", "o", "enter", "enter", "enter")
+	if f.at != fSamples || f.options().Samples != install.NoSamples {
+		t.Fatalf("field %d, samples %q: none is what one gets without choosing", f.at, f.options().Samples)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft}) // nothing before the first
+	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if v := ansi.Strip(f.View().Content); f.options().Samples != "small" || !strings.Contains(v, "30,000 orders and 60,000 contacts") {
+		t.Fatalf("chose %q:\n%s", f.options().Samples, v)
+	}
+	for _, width := range []int{48, 80, 100} { // it says the disk in full, and the button does not move
+		f.width = width
+		height := lipgloss.Height(f.View().Content)
+		for range sizes {
+			f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+			v := strings.Join(strings.Fields(ansi.Strip(f.View().Content)), " ")
+			if s := sizes[f.size]; !strings.HasSuffix(strings.Split(v, " Install ← →")[0], " GB more disk") || lipgloss.Height(f.View().Content) != height {
+				t.Errorf("%q at %d columns:\n%s", s.ID, width, f.View().Content)
+			}
+		}
+	}
+	f.width = 80
+	press(f, "enter")
 	if f.at != fGo {
 		t.Fatalf("stopped at field %d", f.at)
 	}

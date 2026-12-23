@@ -24,7 +24,8 @@ The installer looks at all this first, and says what is missing and what to do.
 
     tabularia-installer install
 
-It asks for your e-mail, a password (or makes one) and a port. To install from a script:
+It asks for your e-mail, a password (or makes one), a port and whether you want sample
+data. To install from a script:
 
     TABULARIA_ADMIN_PASSWORD=… tabularia-installer install --email ada@example.com --yes
 
@@ -39,6 +40,22 @@ It asks for your e-mail, a password (or makes one) and a port. To install from a
 
 `--plain` writes simple lines, `--json` one event per line, `--lang en|it` chooses the
 language, `--name` keeps a second installation apart from the first.
+
+## Sample data
+
+An invented pasta and bakery company, with its order system on PostgreSQL and its CRM on
+ClickHouse, and a folder `Sample` in Tabularia with tables, flows, reports and a dashboard.
+There is none unless you ask, in the form or with `--samples`:
+
+| Size | Orders | CRM contacts | Time | Free disk, on top |
+|---|---|---|---|---|
+| `small` | 30,000 | 60,000 | about 3 minutes | 1 GB |
+| `medium` | 1 million | 2 million | about ten minutes | 4 GB |
+| `robust` | 12 million | 60 million | about an hour | 20 GB |
+| `massive` | 12 million | 1 billion | a couple of hours | 50 GB |
+
+Tabularia can be used while they arrive, and they keep arriving if you close the installer.
+To add them to an installation that has none: `tabularia-installer install --samples small`.
 
 If something stops it, run `install` again: it recognises what is already there and goes on.
 
