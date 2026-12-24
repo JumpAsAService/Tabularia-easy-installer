@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,7 +33,9 @@ type dockerInfo struct {
 }
 
 // desktop: Docker runs in a virtual machine, whose disk cannot be measured from here.
-func (d dockerInfo) desktop() bool { return strings.Contains(d.OperatingSystem, "Docker Desktop") }
+func (d dockerInfo) desktop() bool {
+	return runtime.GOOS != "linux" || strings.Contains(d.OperatingSystem, "Docker Desktop")
+}
 
 func (d dockerInfo) arch() string {
 	switch d.Architecture {
@@ -63,13 +67,21 @@ func askDocker(ctx context.Context) (dockerInfo, *engine.Problem) {
 	if _, err := exec.LookPath("docker"); err != nil {
 		return d, engine.Fail("docker_missing", nil)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	if host := dockerHost(ctx); !here(host) {
+		return d, engine.Fail("docker_elsewhere", nil, "host", host)
+	}
+	asked, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	out, err := docker(ctx, "info", "--format", "{{json .}}")
+	out, err := docker(asked, "info", "--format", "{{json .}}")
+	if asked.Err() != nil && ctx.Err() == nil {
+		err = errors.New("docker info: no answer in 20 seconds")
+	}
 	if json.Unmarshal([]byte(out), &d); err == nil && len(d.ServerErrors) > 0 {
 		err = errors.New(strings.Join(d.ServerErrors, "\n"))
 	}
 	switch {
+	case err == nil && d.ServerVersion == "" && strings.Contains(out, `"host"`): // its own shape
+		return d, engine.Fail("docker_podman", nil)
 	case err != nil && strings.Contains(err.Error(), "permission denied"):
 		return d, engine.Fail("docker_permission", err)
 	case err != nil || d.ServerVersion == "":
@@ -137,19 +149,37 @@ func pullOnHost(ctx context.Context, ref string, r *engine.Reporter) error {
 }
 
 func dockerSocket(ctx context.Context) string {
-	host := os.Getenv("DOCKER_HOST")
-	if host == "" {
-		out, err := docker(ctx, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
-		if err != nil {
-			return ""
-		}
-		host = strings.TrimSpace(out)
-	}
-	path, unix := strings.CutPrefix(host, "unix://")
+	path, unix := strings.CutPrefix(dockerHost(ctx), "unix://")
 	if !unix {
 		return ""
 	}
 	return path
+}
+
+// dockerHost is where the docker command finds Docker; empty when it cannot say.
+func dockerHost(ctx context.Context) string {
+	if host := os.Getenv("DOCKER_HOST"); host != "" {
+		return host
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := docker(ctx, "context", "inspect", "--format", "{{.Endpoints.docker.Host}}")
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
+// here: Docker is on this computer. On another one the cluster would be made there, and
+// its address would answer there.
+func here(host string) bool {
+	u, err := url.Parse(host)
+	if err != nil || (u.Scheme != "tcp" && u.Scheme != "ssh" && u.Scheme != "http" && u.Scheme != "https") {
+		return true // a socket, a pipe, or something Docker itself will complain about
+	}
+	name := u.Hostname()
+	ip := net.ParseIP(name)
+	return name == "localhost" || ip != nil && ip.IsLoopback()
 }
 
 func pullProblem(ref string, err error) error {
@@ -200,9 +230,33 @@ type container struct {
 		Running   bool
 		StartedAt time.Time
 	}
+	HostConfig struct {
+		PortBindings map[string][]struct{ HostIp, HostPort string }
+	}
+}
+
+// door is the port of this computer the node was made to answer on; 0 is a node that was
+// not made here.
+func (c *container) door() int {
+	for _, b := range c.HostConfig.PortBindings[strconv.Itoa(doorPort)+"/tcp"] {
+		if p, err := strconv.Atoi(b.HostPort); err == nil && b.HostIp == "127.0.0.1" {
+			return p
+		}
+	}
+	return 0
+}
+
+// trouble says why Docker did not answer a question: off is only one of the ways.
+func trouble(ctx context.Context, err error) *engine.Problem {
+	if _, p := askDocker(ctx); p != nil && ctx.Err() == nil {
+		return p
+	}
+	return engine.Fail("docker_stopped", err)
 }
 
 func inspect(ctx context.Context, name string) (*container, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second) // a Docker that hangs
+	defer cancel()
 	out, err := docker(ctx, "inspect", "--type", "container", name)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "no such container") {

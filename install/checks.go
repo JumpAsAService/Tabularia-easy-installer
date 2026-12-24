@@ -41,14 +41,29 @@ const (
 func Checks(ctx context.Context, o Options, h Home) []Check {
 	info, p := askDocker(ctx)
 	if p != nil {
-		return []Check{{ID: "docker", Level: Blocked, Found: engine.M("found.docker_none"), Problem: p}}
+		return []Check{{ID: "docker", Level: Blocked, Found: foundDocker(p), Problem: p}}
 	}
+	st, stErr := h.State()
+	node, nodeErr := inspect(ctx, nodeName(o.Name))
+	mine := nodeErr == nil && st.owns(node)
+	// what an installation needed to be made it may not need to go on: the images and the
+	// room they take are there, most likely, and what is really missing will say so
+	there := mine && st.Making == 0 && !o.Upgrade
 	size, needDisk, wantDisk, freeMem := o.size(), int64(needDisk), int64(wantDisk), int64(freeMem)
 	if o.Upgrade { // the new programs only: the rest is there, and running
 		size, needDisk, wantDisk, freeMem = Size{}, 4*gb, 6*gb, gb
 	}
+	if there { // so only what is new counts
+		needDisk, wantDisk = gb, 4*gb
+		if o.Samples == st.Samples {
+			size = Size{}
+		}
+	}
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}
 	add := func(id string, l Level, found engine.Msg, p *engine.Problem) {
+		if l == Blocked && there && (id == "cpu" || id == "memory" || id == "network" || id == "disk" && o.Samples == st.Samples) {
+			l = Warning
+		}
 		if l == Fine {
 			p = nil
 		}
@@ -86,18 +101,22 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	}
 
 	// the cluster and the port: ours are not in the way
-	st, _ := h.State()
+	if stErr != nil {
+		add("version", Blocked, engine.M("found.state_broken"), engine.AsProblem(stErr))
+	}
 	switch age := st.against(); {
+	case nodeErr == nil && st.gone(node): // the version of nothing is in nobody's way
+		if o.Upgrade {
+			add("version", Blocked, engine.M("found.cluster_gone", "name", o.Name), engine.Fail("cluster_gone", nil, "name", o.Name))
+		}
 	case age > 0:
 		add("version", Blocked, engine.M("found.version", "version", st.Version), engine.Fail("newer_here", nil, "here", st.Version, "version", Version))
 	case age < 0 && !o.Upgrade:
 		add("version", Blocked, engine.M("found.version", "version", st.Version), engine.Fail("older_here", nil, "here", st.Version, "version", Version))
 	}
-	node, err := inspect(ctx, nodeName(o.Name))
-	mine := node != nil && st != nil && (st.NodeID == node.ID || st.Making)
 	switch {
-	case err != nil:
-		add("cluster", Blocked, engine.M("found.cluster_unknown"), engine.Fail("docker_stopped", err))
+	case nodeErr != nil:
+		add("cluster", Blocked, engine.M("found.cluster_unknown"), trouble(ctx, nodeErr))
 	case node != nil && !mine:
 		add("cluster", Blocked, engine.M("found.cluster_taken", "name", o.Name), engine.Fail("cluster_not_ours", nil, "name", o.Name))
 	case mine:
@@ -105,7 +124,7 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	default:
 		add("cluster", Fine, engine.M("found.cluster_free", "name", o.Name), nil)
 	}
-	if (mine && st.Port == o.Port && !st.Making) || portFree(o.Port) {
+	if (mine && node.door() == o.Port && node.State.Running) || portFree(o.Port) {
 		add("port", Fine, engine.M("found.port", "port", o.Port), nil)
 	} else {
 		add("port", Blocked, engine.M("found.port_taken", "port", o.Port), engine.Fail("port_taken", nil, "port", o.Port))
@@ -117,6 +136,18 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 		add("network", Fine, engine.M("found.network"), nil)
 	}
 	return out
+}
+
+func foundDocker(p *engine.Problem) engine.Msg {
+	switch p.Code {
+	case "docker_missing":
+		return engine.M("found.docker_missing")
+	case "docker_elsewhere":
+		return engine.M("found.docker_elsewhere")
+	case "docker_podman":
+		return engine.M("found.docker_podman")
+	}
+	return engine.M("found.docker_none")
 }
 
 func level(have, need, want int64) Level {

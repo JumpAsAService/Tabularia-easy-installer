@@ -18,9 +18,11 @@ type Phase string
 const (
 	Absent  Phase = "absent"  // nothing here
 	Partial Phase = "partial" // begun and not finished: installing again completes it
+	Gone    Phase = "gone"    // it was finished, and somebody took its cluster away
 	Asleep  Phase = "stopped"
 	Waking  Phase = "starting" // running, not answering yet
 	Running Phase = "running"
+	Unknown Phase = "unknown" // Docker does not say
 )
 
 // Status of an installation, as it really is now.
@@ -35,6 +37,7 @@ type Status struct {
 	Files   string    `json:"files,omitempty"`
 	Upgrade string    `json:"upgrade,omitempty"` // the newer version this installer carries
 	Backup  string    `json:"backup,omitempty"`  // the last copy of the database
+	Begun   bool      `json:"begun,omitempty"`   // stopped before there was a cluster: the answers may still change
 	Samples string    `json:"samples,omitempty"` // loading, ready or failed; empty: none here
 }
 
@@ -45,16 +48,20 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 		return s, err
 	}
 	s.URL, s.Email, s.Version, s.Since, s.Files = URL(st.Port), st.Email, st.Version, st.Since, string(h)
-	s.Backup = st.Backup
+	s.Backup, s.Begun = st.Backup, st.NodeID == ""
 	if st.against() < 0 {
 		s.Upgrade = Version
 	}
 	node, err := inspect(ctx, nodeName(name))
 	if err != nil {
-		return s, engine.Fail("docker_stopped", err)
+		s.Phase, s.Upgrade = Unknown, ""
+		return s, trouble(ctx, err)
 	}
 	switch {
-	case node == nil || st.Making || node.ID != st.NodeID:
+	case st.gone(node):
+		s.Phase, s.Upgrade = Gone, ""
+		return s, nil
+	case st.Making != 0 || !st.owns(node):
 		s.Phase = Partial
 		return s, nil
 	case !node.State.Running:
@@ -100,9 +107,9 @@ func ours(ctx context.Context, name string, h Home) (*State, *container, error) 
 	}
 	node, err := inspect(ctx, nodeName(name))
 	if err != nil {
-		return nil, nil, engine.Fail("docker_stopped", err)
+		return nil, nil, trouble(ctx, err)
 	}
-	if node != nil && node.ID != st.NodeID && !st.Making {
+	if node != nil && !st.owns(node) {
 		return nil, nil, engine.Fail("cluster_not_ours", nil, "name", name)
 	}
 	return st, node, nil
@@ -122,6 +129,10 @@ func StopSteps(name string, h Home) []engine.Step {
 		// a node that is only stopped leaves them running until its own patience ends.
 		docker(ctx, "exec", node.ID, "sh", "-c", "systemctl stop kubelet; crictl ps -q | xargs -r crictl stop --timeout 25")
 		if _, err := docker(ctx, "stop", "--time", "60", node.ID); err != nil {
+			if ctx.Err() != nil { // changed their mind: what was put to rest is woken up
+				docker(context.WithoutCancel(ctx), "exec", node.ID, "systemctl", "start", "kubelet")
+				return engine.Msg{}, ctx.Err()
+			}
 			return engine.Msg{}, engine.Fail("unexpected", err)
 		}
 		return engine.M("done.stop"), nil
@@ -135,13 +146,13 @@ func StartSteps(name string, h Home) []engine.Step {
 			if err != nil {
 				return engine.Msg{}, err
 			}
-			if node == nil || st.Making {
+			if node == nil || st.Making != 0 {
 				return engine.Msg{}, engine.Fail("not_finished", nil)
 			}
 			if !node.State.Running && !portFree(st.Port) {
 				return engine.Msg{}, engine.Fail("port_taken", nil, "port", st.Port)
 			}
-			if _, err := docker(ctx, "start", node.ID); err != nil {
+			if err := wake(ctx, name, node, h); err != nil {
 				return engine.Msg{}, engine.Fail("unexpected", err)
 			}
 			k, err := connect(h)
@@ -172,11 +183,14 @@ func StartSteps(name string, h Home) []engine.Step {
 func RemoveSteps(name string, h Home) []engine.Step {
 	return []engine.Step{
 		{ID: "remove", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
-			_, node, err := ours(ctx, name, h)
+			st, node, err := ours(ctx, name, h)
+			if st, _ := h.State(); err != nil && st != nil && st.NodeID == "" && engine.AsProblem(err).Code == "cluster_not_ours" {
+				err = nil // ours never came to be: only its files are left, and that cluster stays
+			}
 			if err != nil {
 				return engine.Msg{}, err
 			}
-			if node != nil {
+			if st != nil && node != nil {
 				kind := cluster.NewProvider(cluster.ProviderWithDocker(), cluster.ProviderWithLogger(kindLog{r}))
 				if err := kind.Delete(name, h.Kubeconfig()); err != nil {
 					return engine.Msg{}, engine.Fail("unexpected", err)
@@ -193,6 +207,7 @@ func RemoveSteps(name string, h Home) []engine.Step {
 			if err := os.RemoveAll(h.backups()); err != nil { // of no use without the keys
 				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 			}
+			h.tidy()
 			os.Remove(string(h)) // only if nothing else was put there
 			return engine.M("done.files"), nil
 		}},

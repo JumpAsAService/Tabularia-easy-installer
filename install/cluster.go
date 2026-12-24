@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
 	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/apis/config/v1alpha4"
 	"sigs.k8s.io/kind/pkg/cluster"
+	"sigs.k8s.io/kind/pkg/exec"
 	"sigs.k8s.io/kind/pkg/log"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
@@ -29,10 +31,10 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	if node, err := inspect(ctx, nodeName(o.Name)); err != nil {
 		return err
 	} else if node != nil {
-		if !st.Making && st.NodeID != node.ID {
+		if !st.owns(node) {
 			return engine.Fail("cluster_not_ours", nil, "name", o.Name)
 		}
-		if !st.Making { // it was finished once, so there may be data in it
+		if st.Making == 0 { // it was finished once, so there may be data in it
 			return engine.Fail("cluster_failed", errors.New("the cluster is there and does not answer"))
 		}
 		// left half made by an interruption, or never got ready: there is nothing in it
@@ -45,7 +47,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	if err := pullOnHost(ctx, defaults.Image, r); err != nil {
 		return err
 	}
-	st.Making, st.NodeID = true, ""
+	st.Making, st.NodeID = o.Port, ""
 	if err := h.write("state.json", st); err != nil {
 		return err
 	}
@@ -88,14 +90,17 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		cluster.CreateWithDisplayUsage(false), cluster.CreateWithDisplaySalutation(false))
 	close(made)
 	<-gone
+	if ctx.Err() != nil || err != nil {
+		if node, no := inspect(context.WithoutCancel(ctx), nodeName(o.Name)); no == nil && node == nil {
+			st.Making = 0 // from here on a cluster with this name is somebody else's
+			h.write("state.json", st)
+		}
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if err != nil {
-		if strings.Contains(err.Error(), "port is already allocated") || strings.Contains(err.Error(), "address already in use") {
-			return engine.Fail("port_taken", err, "port", o.Port)
-		}
-		return engine.Fail("cluster_failed", err)
+		return kindProblem(err, o.Port)
 	}
 	node, err := inspect(ctx, nodeName(o.Name))
 	if err != nil || node == nil {
@@ -109,27 +114,40 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	if err := k.waitNode(ctx, 3*time.Minute); err != nil {
 		return engine.Fail("cluster_failed", err)
 	}
-	st.Making, st.NodeID = false, node.ID // from here on it is never made again
+	st.Making, st.NodeID = 0, node.ID // from here on it is never made again
 	if err := h.write("state.json", st); err != nil {
 		return err
 	}
 	return nil
 }
 
+// kindProblem reads what kind stopped on. Its error only names the command that failed:
+// what the command said is kept aside.
+func kindProblem(err error, port int) *engine.Problem {
+	if run := exec.RunErrorForError(err); run != nil && len(run.Output) > 0 {
+		err = fmt.Errorf("%w\n%s", err, strings.TrimSpace(string(run.Output)))
+	}
+	said := strings.ToLower(err.Error())
+	has := func(s string) bool { return strings.Contains(said, s) }
+	switch {
+	case has("port is already allocated"), has("address already in use"), has("ports are not available"),
+		has("only one usage of each socket address"), has("forbidden by its access permissions"):
+		return engine.Fail("port_taken", err, "port", port)
+	case has("no space left"):
+		return engine.Fail("disk_full", err)
+	}
+	return engine.Fail("cluster_failed", err)
+}
+
 // clusterThere: ours, whole, and answering.
 func clusterThere(ctx context.Context, o Options, h Home) bool {
 	st, err := h.State()
-	if err != nil || st == nil || st.Making || st.NodeID == "" {
+	if err != nil || st == nil || st.Making != 0 {
 		return false
 	}
 	node, err := inspect(ctx, nodeName(o.Name))
-	if err != nil || node == nil || node.ID != st.NodeID {
+	if err != nil || !st.owns(node) || wake(ctx, o.Name, node, h) != nil {
 		return false
-	}
-	if !node.State.Running {
-		if _, err := docker(ctx, "start", node.ID); err != nil {
-			return false
-		}
 	}
 	k, err := connect(h)
 	if err != nil {
@@ -142,6 +160,23 @@ func clusterThere(ctx context.Context, o Options, h Home) bool {
 		k.waitFresh(ctx, node.State.StartedAt, 90*time.Second)
 	}
 	return true
+}
+
+// wake starts the node, and what a stop interrupted half way left off in it. The way into
+// the cluster is written again when its file was lost.
+func wake(ctx context.Context, name string, node *container, h Home) error {
+	if !node.State.Running {
+		if _, err := docker(ctx, "start", node.ID); err != nil {
+			return err
+		}
+	} else {
+		docker(ctx, "exec", node.ID, "systemctl", "start", "kubelet") // when it did not help, the wait after this tells
+	}
+	if _, err := connect(h); err == nil {
+		return nil
+	}
+	os.Remove(h.Kubeconfig()) // broken: kind would try to add to it
+	return cluster.NewProvider(cluster.ProviderWithDocker()).ExportKubeConfig(name, h.Kubeconfig(), false)
 }
 
 // kindLog turns kind's own story into notes and log lines.

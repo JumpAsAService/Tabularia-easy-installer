@@ -11,3 +11,5 @@ func diskFree(dir string) (int64, error) {
 	}
 	return int64(s.Bavail) * int64(s.Bsize), nil
 }
+
+func systemZone() string { return "" } // /etc/localtime said it already

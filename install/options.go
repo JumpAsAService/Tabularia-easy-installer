@@ -18,9 +18,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"sigs.k8s.io/yaml"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 )
@@ -84,11 +87,24 @@ func EmailProblem(s string) *engine.Problem {
 
 // PasswordProblem accepts the empty password: it means «make one for me».
 func PasswordProblem(s string) *engine.Problem {
-	if s != "" && len([]rune(s)) < MinPassword {
+	switch {
+	case s == "":
+		return nil
+	case len([]rune(s)) < MinPassword:
 		return engine.Fail("short_password", nil, "min", MinPassword)
+	case len(s) > maxPassword:
+		return engine.Fail("long_password", nil, "max", maxPassword)
+	case slices.Contains(knownPasswords, strings.ToLower(strings.TrimSpace(s))):
+		return engine.Fail("known_password", nil)
 	}
 	return nil
 }
+
+// Tabularia refuses these too (gateway/app/core/passwords.py), but only when it starts: by
+// then the cluster is there, with its keys.
+const maxPassword = 72 // bytes, as many as bcrypt reads
+
+var knownPasswords = []string{"administrator", "change-me-in-production", "change-me-2026", "123456789012"}
 
 // FreePort is the first port from 8080 nobody is using on this computer.
 func FreePort() int {
@@ -101,6 +117,14 @@ func FreePort() int {
 }
 
 func portFree(p int) bool {
+	// Somebody may be listening only on the other localhost, ::1, which browsers try first;
+	// and macOS lets two programs listen on one port. Whoever answers has it.
+	for _, ip := range []string{"::1", "127.0.0.1"} {
+		if c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, strconv.Itoa(p)), 300*time.Millisecond); err == nil {
+			c.Close()
+			return false
+		}
+	}
 	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p)))
 	if err != nil {
 		return false
@@ -120,8 +144,26 @@ type State struct {
 	Lang    string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
 	Backup  string    `json:"backup,omitempty"` // the last copy of the database
 	NodeID  string    `json:"nodeId,omitempty"` // of the container that is the cluster
-	Making  bool      `json:"making,omitempty"` // the cluster was being created
+	Making  int       `json:"making,omitempty"` // the port of the cluster being created; 0: none is
 	Since   time.Time `json:"since"`
+}
+
+// gone: the cluster was finished once and is not there any more, and its data with it.
+func (st *State) gone(node *container) bool {
+	return st != nil && st.NodeID != "" && st.Making == 0 && node == nil
+}
+
+// owns: the node is this installation's. One whose creation was interrupted has no ID
+// written yet, and is known by the port it was being made for: a cluster somebody else
+// gave the same name to must never be taken for it, because that one is deleted.
+func (st *State) owns(node *container) bool {
+	switch {
+	case st == nil || node == nil:
+		return false
+	case st.Making != 0:
+		return node.door() == st.Making
+	}
+	return st.NodeID != "" && node.ID == st.NodeID
 }
 
 // Settled returns the options of an installation already begun: its cluster has its port
@@ -135,6 +177,21 @@ func Settled(o Options, h Home) (Options, bool) {
 	o.Port, o.Email = st.Port, st.Email
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
 	return o, true
+}
+
+// Remembered fills what is not said now with what was said the last time, when that ended
+// before there was a cluster: whoever goes on does not answer twice.
+func Remembered(o Options, h Home) Options {
+	st, err := h.State()
+	if err != nil || st == nil || st.NodeID != "" {
+		return o
+	}
+	o.Email, o.Port = cmp.Or(o.Email, st.Email), cmp.Or(o.Port, st.Port)
+	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
+	if k, err := h.Keys(); err == nil && !k.AdminMade {
+		o.Password = cmp.Or(o.Password, k.AdminPassword)
+	}
+	return o
 }
 
 // Keys are the secrets of an installation, in a file only its owner can read.
@@ -175,17 +232,28 @@ func (h Home) State() (*State, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, err
+		return nil, engine.Fail("state_broken", err, "file", h.file("state.json"), "dir", string(h), "node", nodeName(filepath.Base(string(h))))
 	}
 	return &s, nil
 }
 
+// Keys reads the keys, from the settings of the chart when their own file was lost: they
+// are written there too.
 func (h Home) Keys() (*Keys, error) {
 	var k Keys
-	if err := h.read("keys.json", &k); err != nil {
-		return nil, err
+	err := h.read("keys.json", &k)
+	if err == nil && k.Fernet != "" {
+		return &k, nil
 	}
-	return &k, nil
+	b, no := os.ReadFile(h.ValuesFile())
+	var v struct {
+		Secrets struct{ FernetKey, JWTSecret, DBPassword, StorageSecretKey, AdminPassword string }
+	}
+	if no == nil && yaml.Unmarshal(b, &v) == nil && v.Secrets.FernetKey != "" {
+		s := v.Secrets
+		return &Keys{Fernet: s.FernetKey, JWT: s.JWTSecret, Database: s.DBPassword, Storage: s.StorageSecretKey, AdminPassword: s.AdminPassword, AdminMade: madeHere.MatchString(s.AdminPassword)}, nil
+	}
+	return nil, cmp.Or(err, errors.New("keys.json: no keys in it"))
 }
 
 func (h Home) read(n string, into any) error {
@@ -229,6 +297,18 @@ func random(n int) []byte {
 	return b
 }
 
+// again gives the keys of a cluster that never came to be, or is not there any more, to
+// the next one. They locked nothing yet, or a copy of the database that is still here.
+func (k *Keys) again(adminPassword string) *Keys {
+	n := *k
+	if adminPassword != "" {
+		n.AdminPassword, n.AdminMade = adminPassword, false
+	} else if !k.AdminMade { // there was one of the person's, and now they want none
+		n.AdminPassword, n.AdminMade = NewPassword(), true
+	}
+	return &n
+}
+
 // NewKeys makes every secret, and the administrator's password when none was chosen.
 func NewKeys(adminPassword string) *Keys {
 	k := &Keys{
@@ -243,6 +323,8 @@ func NewKeys(adminPassword string) *Keys {
 	}
 	return k
 }
+
+var madeHere = regexp.MustCompile(`^([a-z2-9]{5}-){3}[a-z2-9]{5}$`)
 
 // NewPassword is made to be read and typed: four groups, no letters that look alike.
 func NewPassword() string {

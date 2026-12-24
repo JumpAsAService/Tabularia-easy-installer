@@ -47,6 +47,8 @@ function t(key, args = {}) {
 const say = (m) => (m ? t(m.key, m.args) : '')
 const title = (p) => t(`problem.${p.code}.title`, p.args)
 const fix = (p) => t(`problem.${p.code}.fix`, p.args)
+/** The remedy, with the address it may name made to be followed. */
+const remedy = (p) => fix(p).split(/(docs\.docker\.com[\w/-]*\w)/).map((x, i) => (i % 2 ? h('a', { href: `https://${x}`, target: '_blank', rel: 'noopener' }, x) : x))
 const took = (ms) => {
   const s = Math.floor(ms / 1000)
   return s < 1 ? '' : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
@@ -55,12 +57,17 @@ const about = (ms) => (ms < 50e3 ? `${Math.max(10, Math.round(ms / 1e4) * 10)}s`
 
 // ── the server ──
 let lost = false
-async function call(path, body) {
+let closed = false // by who is at this page: nobody is waited for
+const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+async function call(path, body, tries = 3) {
   try {
     const r = await fetch(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) })
     const text = await r.text()
     return { ok: r.ok, status: r.status, data: text ? JSON.parse(text) : null }
   } catch {
+    // making the cluster changes this computer's networks, and the browser may drop a
+    // question for it: what only asks is asked again
+    if (body === undefined && tries > 1) { await wait(600); return call(path, body, tries - 1) }
     lost = true
     render()
     return { ok: false, status: 0, data: null }
@@ -74,7 +81,7 @@ let checks = null
 let keys = null
 let source = null
 
-const fresh = (action) => ({ action, steps: new Map(), log: [], end: null, at: Date.now() })
+const fresh = (action) => ({ action, steps: new Map(), log: [], end: null, at: Date.now(), last: 0 })
 
 function take(e) {
   const s = run.steps.get(e.step)
@@ -84,7 +91,7 @@ function take(e) {
       for (const p of e.steps) run.steps.set(p.id, { ...p, needs: p.needs ?? [], state: 'waiting' })
       break
     case 'start': s.state = 'running'; s.at = Date.parse(e.at); break
-    case 'note': s.note = e.msg; break
+    case 'note': s.note = e.msg; run.alone ||= e.msg.key === 'note.samples_alone'; break
     case 'progress':
       if (s.total !== e.total) { s.from = e.current ?? 0; s.since = Date.parse(e.at) }
       s.current = e.current ?? 0; s.total = e.total; s.unit = e.unit; s.seen = Date.parse(e.at)
@@ -99,13 +106,17 @@ function take(e) {
 
 function follow(action) {
   run = fresh(action)
+  listen(run)
+  render()
+}
+function listen(mine) {
   source?.close()
-  source = new EventSource('/api/events')
-  let last = 0
-  source.onmessage = async (m) => {
+  const here = source = new EventSource('/api/events')
+  here.onmessage = async (m) => {
     const e = JSON.parse(m.data)
-    if (e.seq <= last) return // told again after a reconnection
-    last = e.seq
+    if (mine !== run || e.seq <= mine.last) return // told again after a reconnection
+    mine.last = e.seq
+    const { action } = mine
     take(e)
     later()
     if (e.kind === 'done' && e.step === 'open' && action === 'install') { // it can be used already
@@ -113,16 +124,31 @@ function follow(action) {
       refresh()
     }
     if (e.kind !== 'finish') return
-    source.close()
+    here.close()
     if (!e.problem) keys = action === 'uninstall' ? null : (await call('/api/keys')).data
     await refresh()
+    if (S.status.phase === 'absent') look() // the form is back, and it shows the checks
   }
-  source.onerror = () => {
-    if (source.readyState === EventSource.CLOSED || run.end) return
-    fetch('/api/state').catch(() => { source.close(); lost = true; render() })
+  here.onerror = async () => {
+    if (here !== source || mine !== run || mine.end || lost) return
+    here.close() // some browsers open it again by themselves, some give up for good
+    const r = await call('/api/state')
+    if (r.ok && here === source) setTimeout(() => here === source && listen(mine), 500)
   }
-  render()
 }
+
+/** The installer may only have been out of reach for a while. */
+let asking = false
+setInterval(async () => {
+  if (!lost || closed || asking) return
+  asking = true
+  const back = await fetch('/api/state').then((r) => r.ok, () => false)
+  asking = false
+  if (!back) return
+  lost = false
+  await refresh()
+  if (S.running) { if (run && !run.end) listen(run); else follow(S.action) }
+}, 3000)
 
 let due = 0
 const later = () => { due ||= requestAnimationFrame(() => { due = 0; render() }) }
@@ -131,10 +157,16 @@ async function refresh() {
   const r = await call(`/api/state?lang=${localStorage.lang ?? ''}`)
   if (!r.ok) return
   S = r.data
+  if (run?.end) run.seen = true
   document.documentElement.lang = S.lang
   document.title = t('ui.title')
   render()
+  // what is on its way is looked at until it is there
+  clearTimeout(next)
+  const every = view() !== 'ready' ? 0 : S.status.phase === 'starting' ? 3000 : S.status.samples === 'loading' ? 10000 : 0
+  if (every) next = setTimeout(refresh, every)
 }
+let next
 let looked = 0
 async function look(quiet) {
   const mine = ++looked
@@ -146,7 +178,9 @@ async function look(quiet) {
 }
 async function act(action, more = {}) {
   const r = await call('/api/run', { action, lang: S.lang, ...more })
-  if (r.ok) follow(action)
+  if (r.ok) { redo = false; follow(action) }
+  else if (r.status === 409) { await refresh(); if (S.running) follow(S.action) } // begun from another tab
+  else if (r.status === 422 && view() !== 'setup') { run = null; redo = true; await refresh(); look() }
   return r
 }
 
@@ -341,16 +375,18 @@ let shown = '' // the view on the screen: it is built again only when it changes
 let tick = null
 
 /** Tabularia answers, and what is left goes on without us. */
-const onlySamples = () => run && !run.end && run.steps.get('open')?.state === 'done' && run.steps.get('samples')?.state === 'running'
+const onlySamples = () => run && !run.end && run.alone && run.steps.get('open')?.state === 'done' && run.steps.get('samples')?.state === 'running'
+
+let redo = false // the answers are being changed
 
 function view() {
   if (lost) return 'lost'
-  if (run && !run.end) return 'working'
+  if (run && !run.seen) return 'working' // until what it left is known: the state from before would tell of a half installation
   if (run?.end?.problem) return 'failed'
   if (S.problem) return 'docker'
   switch (S.status.phase) {
     case 'absent': return 'setup'
-    case 'partial': return 'partial'
+    case 'partial': case 'gone': return redo && S.status.begun ? 'setup' : 'partial'
     case 'stopped': return 'asleep'
   }
   return 'ready'
@@ -389,7 +425,7 @@ function checksList() {
   if (!checks) return h('ul.checks', { 'aria-label': t('ui.checking') }, [70, 48, 60, 54].map((w) => { const b = h('div.bone'); b.style.width = `${w}%`; return h('li', {}, h('span'), b) }))
   const how = { ok: ['check', 'ok'], warn: ['triangle-alert', 'warn'], fail: ['circle-x', 'bad'] }
   return h('ul.checks', {}, checks.map((c) => h('li', {}, h(`span.${how[c.level][1]}`, {}, icon(how[c.level][0])),
-    c.problem ? h('div', {}, h('b', {}, title(c.problem)), h('p', {}, fix(c.problem))) : h('span', {}, say(c.found)))))
+    c.problem ? h('div', {}, h('b', {}, title(c.problem)), h('p', {}, remedy(c.problem))) : h('span', {}, say(c.found)))))
 }
 
 // the answers, kept while the page changes around them
@@ -553,18 +589,19 @@ const views = {
     const p = run.end.problem, again = run.action
     const usable = again === 'install' && S.status.phase === 'running' // only the sample data is missing
     const go = button(usable ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
-    const other = again === 'install' && S.status.phase === 'absent' && button('quiet.wide', null, t('ui.setup_title'), () => { run = null; look() })
-    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, fix(p)), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
+    const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun) && change()
+    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
       command(`tabularia-installer ${again}${flags()}`)]
   },
 
   docker() {
-    return [heading('triangle-alert', title(S.problem), 'bad'), h('p', {}, fix(S.problem)), button('primary.wide', 'refresh-cw', t('ui.recheck'), refresh), details(S.problem)]
+    return [heading('triangle-alert', title(S.problem), 'bad'), h('p', {}, remedy(S.problem)), button('primary.wide', 'refresh-cw', t('ui.recheck'), refresh), details(S.problem)]
   },
 
   partial() {
+    if (S.status.phase === 'gone') return [heading('triangle-alert', t('ui.gone'), 'warn'), h('p', {}, t('ui.gone_fix')), button('primary.wide', 'play', t('ui.install'), () => act('install')), saved(), removal()]
     if (S.status.upgrade) return [heading('triangle-alert', t('ui.upgrade_partial'), 'warn'), h('p', {}, t('ui.upgrade_partial_fix')), button('primary.wide', 'play', t('ui.resume'), () => act('upgrade')), saved(), removal()]
-    return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, fix({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), removal()]
+    return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, remedy({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), S.status.begun && change(), removal()]
   },
 
   asleep() {
@@ -574,8 +611,6 @@ const views = {
   ready() {
     const s = S.status, waking = s.phase === 'starting'
     const now = run?.action === 'install' && run.end, newer = run?.action === 'upgrade' && run.end
-    if (waking) setTimeout(refresh, 3000)
-    else if (s.samples === 'loading') setTimeout(refresh, 10000)
     return [
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
       ...access(),
@@ -593,6 +628,8 @@ const views = {
     return [heading('power', t('ui.lost'), 'dim'), h('p', {}, t('ui.lost_fix'))]
   },
 }
+
+const change = () => button('quiet.wide', null, t('ui.change'), () => { run = null; redo = true; look() })
 
 /** What an older installation is offered. */
 function upgrade() {
@@ -636,7 +673,7 @@ function drawBar() {
   bar.replaceChildren(mark(), h('b', {}, 'Tabularia'), h('span.ver', {}, S.version), h('span.gap'),
     asks ? '' : h('button.quiet', { type: 'button', title: t('ui.language'), 'aria-label': `${t('ui.language')}: ${next.name}`, onclick: () => speak(next.id) }, next.id.toUpperCase()),
     h('button.quiet.icon', { type: 'button', title: t('ui.theme'), 'aria-label': t('ui.theme'), onclick: () => { theme(light ? 'dark' : 'light'); drawBar() } }, icon(light ? 'moon' : 'sun')),
-    h('button.quiet.icon', { type: 'button', title: t('ui.quit'), 'aria-label': t('ui.quit'), onclick: async () => { await call('/api/quit', {}); source?.close(); lost = true; render() } }, icon('power')))
+    h('button.quiet.icon', { type: 'button', title: t('ui.quit'), 'aria-label': t('ui.quit'), onclick: async () => { closed = true; await call('/api/quit', {}); source?.close(); lost = true; render() } }, icon('power')))
 }
 function theme(name) {
   localStorage.theme = name

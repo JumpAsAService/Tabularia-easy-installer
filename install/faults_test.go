@@ -1,0 +1,378 @@
+package install
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/kind/pkg/exec"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+)
+
+// pretend puts a docker of ours first in the PATH: a script, which writes down what it is
+// asked in the file it gives back.
+func pretend(t *testing.T, script string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script")
+	}
+	dir := t.TempDir()
+	asked := filepath.Join(dir, "asked")
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\necho \"$*\" >>'"+asked+"'\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	t.Setenv("DOCKER_HOST", "")
+	return asked
+}
+
+const (
+	goodInfo = `info) echo '{"NCPU":8,"MemTotal":33000000000,"ServerVersion":"29.0","DockerRootDir":"/","OSType":"linux"}';; context) echo unix:///nowhere.sock;; `
+	noNode   = `inspect) echo "Error: No such container: x" >&2; exit 1;; `
+)
+
+// node is what docker says of a cluster called "test".
+func node(id, port string) string {
+	return `inspect) echo '[{"Id":"` + id + `","State":{"Running":true},"HostConfig":{"PortBindings":{"30080/tcp":[{"HostIp":"127.0.0.1","HostPort":"` + port + `"}]}}}]';; `
+}
+
+func by(cases ...string) string {
+	return "case \"$1\" in " + strings.Join(cases, "") + "*) exit 1;; esac\n"
+}
+
+func remember(t *testing.T, st State) Home {
+	t.Helper()
+	h := Home(filepath.Join(t.TempDir(), "test"))
+	st.Name, st.Port, st.Email, st.Version = "test", 18080, "ada@example.com", Version
+	if err := errors.Join(h.write("state.json", st), h.write("keys.json", NewKeys(""))); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func codeOf(err error) string {
+	if err == nil {
+		return ""
+	}
+	return engine.AsProblem(err).Code
+}
+
+// Each way in which Docker is not there has its own remedy, and nothing is touched.
+func TestWithoutDocker(t *testing.T) {
+	for want, script := range map[string]string{
+		"docker_stopped":            `echo "Cannot connect to the Docker daemon" >&2; exit 1`,
+		"docker_permission":         `echo "permission denied while trying to connect" >&2; exit 1`,
+		"docker_elsewhere":          `echo tcp://build.example.com:2376`,
+		"docker_podman":             by(`context) exit 1;; `, `info) echo '{"host":{"arch":"amd64"}}';; `),
+		"docker_windows_containers": by(`context) echo npipe:////./pipe/x;; `, `info) echo '{"ServerVersion":"29.0","OSType":"windows"}';; `),
+	} {
+		pretend(t, script)
+		h := Home(filepath.Join(t.TempDir(), "test"))
+		all := Checks(context.Background(), opts(), h)
+		if len(all) != 1 || all[0].Level != Blocked || all[0].Problem.Code != want {
+			t.Errorf("%s: %+v", want, all)
+		}
+		if err := Run(context.Background(), h, Steps(opts(), h), func(engine.Event) {}); codeOf(err) != want {
+			t.Errorf("%s: the installation ended with %v", want, err)
+		}
+		if _, err := os.Stat(string(h)); err == nil {
+			t.Errorf("%s: something was written", want)
+		}
+	}
+	t.Setenv("PATH", t.TempDir())
+	if _, p := askDocker(context.Background()); p == nil || p.Code != "docker_missing" {
+		t.Errorf("no docker at all: %v", p)
+	}
+}
+
+func TestWhereDockerIs(t *testing.T) {
+	for host, want := range map[string]bool{
+		"": true, "unix:///var/run/docker.sock": true, "npipe:////./pipe/docker_engine": true,
+		"tcp://localhost:2375": true, "tcp://127.0.0.1:2375": true, "tcp://[::1]:2375": true,
+		"tcp://10.0.0.7:2376": false, "ssh://ada@build.example.com": false,
+	} {
+		if here(host) != want {
+			t.Errorf("%q: %v", host, !want)
+		}
+	}
+}
+
+// A cluster somebody else gave the same name to is never taken for ours: ours is deleted
+// and made again when it was left half way.
+func TestAClusterOfSomebodyElse(t *testing.T) {
+	for name, x := range map[string]struct {
+		st   State
+		node string
+		mine bool
+	}{
+		"finished":                {State{NodeID: "abc"}, node("abc", "18080"), true},
+		"finished, another now":   {State{NodeID: "abc"}, node("def", "18080"), false},
+		"half made":               {State{Making: 18080}, node("def", "18080"), true},
+		"half made, another now":  {State{Making: 18080}, node("def", "9999"), false},
+		"half made, a plain kind": {State{Making: 18080}, `inspect) echo '[{"Id":"def","State":{"Running":true}}]';; `, false},
+		"never begun":             {State{}, node("def", "18080"), false},
+	} {
+		asked := pretend(t, by(goodInfo, x.node))
+		h := remember(t, x.st)
+		if _, _, err := ours(context.Background(), "test", h); (err == nil) != x.mine {
+			t.Errorf("%s: %v", name, err)
+		}
+		if x.mine {
+			continue
+		}
+		if err := makeCluster(context.Background(), opts(), h, engine.NewReporter("x", func(engine.Event) {})); codeOf(err) != "cluster_not_ours" {
+			t.Errorf("%s: making: %v", name, err)
+		}
+		// uninstalling takes our files, when they are all there is of ours
+		err := engine.Run(context.Background(), RemoveSteps("test", h), func(engine.Event) {})
+		if left := codeOf(err) == "cluster_not_ours"; left != (x.st.NodeID != "") {
+			t.Errorf("%s: uninstalling: %v", name, err)
+		}
+		if b, _ := os.ReadFile(asked); strings.Contains(string(b), "rm ") || strings.Contains(string(b), "stop") {
+			t.Errorf("%s: it was touched:\n%s", name, b)
+		}
+	}
+}
+
+func TestAClusterThatIsGone(t *testing.T) {
+	pretend(t, by(goodInfo, noNode))
+	h := remember(t, State{NodeID: "abc", Backup: "x"})
+	st, _ := h.State()
+	st.Version = "1.0.0"
+	h.write("state.json", st)
+	keys, _ := h.Keys()
+
+	s, err := StatusOf(context.Background(), "test", h)
+	if err != nil || s.Phase != Gone || s.Upgrade != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	for _, c := range Checks(context.Background(), opts(), h) {
+		if c.ID == "version" {
+			t.Errorf("the version of nothing is in the way: %+v", c.Problem)
+		}
+	}
+	o := opts()
+	o.Upgrade = true
+	found := false
+	for _, c := range Checks(context.Background(), o, h) {
+		found = found || c.Problem != nil && c.Problem.Code == "cluster_gone"
+	}
+	if !found {
+		t.Error("there is nothing to upgrade, and it was not said")
+	}
+	if err := keysStep(t, opts(), h); err != nil {
+		t.Fatal(err)
+	}
+	st, _ = h.State()
+	if k, _ := h.Keys(); st.Version != Version || *k != *keys || st.Backup != "x" {
+		t.Errorf("the next one begins badly: %+v", st)
+	}
+}
+
+func TestDockerStoppedLater(t *testing.T) {
+	pretend(t, `echo "Cannot connect to the Docker daemon" >&2; exit 1`)
+	s, err := StatusOf(context.Background(), "test", remember(t, State{NodeID: "abc"}))
+	if s.Phase != Unknown || codeOf(err) != "docker_stopped" {
+		t.Errorf("%+v %v", s, err)
+	}
+	pretend(t, `echo "permission denied" >&2; exit 1`)
+	if _, err := StatusOf(context.Background(), "test", remember(t, State{NodeID: "abc"})); codeOf(err) != "docker_permission" {
+		t.Errorf("%v", err)
+	}
+}
+
+// What was needed to make an installation is only worth knowing when it goes on.
+func TestGoingOnNeedsLess(t *testing.T) {
+	for id, want := range map[string]Level{"abc": Warning, "": Blocked} {
+		pretend(t, by(strings.Replace(goodInfo, `"NCPU":8`, `"NCPU":1`, 1), node("abc", "18080")))
+		for _, c := range Checks(context.Background(), opts(), remember(t, State{NodeID: id})) {
+			if c.ID == "cpu" && c.Level != want {
+				t.Errorf("%q: %s is %s", id, c.ID, c.Level)
+			}
+		}
+	}
+}
+
+func TestTwoInstallers(t *testing.T) {
+	h := remember(t, State{})
+	left := filepath.Join(string(h), ".new-123")
+	os.WriteFile(left, []byte("keys"), 0o600)
+	begun, over := make(chan struct{}), make(chan struct{})
+	first := make(chan error, 1)
+	go func() {
+		first <- Run(context.Background(), h, []engine.Step{{ID: "a", Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {
+			close(begun)
+			<-over
+			return engine.M("x"), nil
+		}}}, func(engine.Event) {})
+	}()
+	<-begun
+	if _, err := os.Stat(left); err == nil {
+		t.Error("the keys of a killed installer were left around")
+	}
+	did, kinds := false, ""
+	second := []engine.Step{{ID: "a", Ready: func(context.Context) (engine.Msg, bool) { did = true; return engine.Msg{}, true },
+		Do: func(context.Context, *engine.Reporter) (engine.Msg, error) { did = true; return engine.Msg{}, nil }}}
+	err := Run(context.Background(), h, second, func(e engine.Event) { kinds += string(e.Kind) + " " })
+	if codeOf(err) != "busy_installer" || did || kinds != "plan start failed finish " {
+		t.Errorf("%v, worked: %v, told: %s", err, did, kinds)
+	}
+	close(over)
+	if err := <-first; err != nil {
+		t.Error(err)
+	}
+	if err := Run(context.Background(), h, second, func(engine.Event) {}); err != nil || !did {
+		t.Errorf("once the first is over: %v", err)
+	}
+	if err := engine.Run(context.Background(), RemoveSteps("test", h), func(engine.Event) {}); err == nil {
+		free, err := h.lock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if free(); len(must(os.ReadDir(filepath.Dir(string(h))))) != 0 {
+			t.Error("uninstalled, and something is left")
+		}
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
+func TestHelmGoesNowhereElse(t *testing.T) {
+	t.Setenv("HELM_KUBEAPISERVER", "https://work.example.com:6443")
+	t.Setenv("HELM_KUBETOKEN", "theirs")
+	h := Home(t.TempDir())
+	h.writeRaw("kubeconfig", []byte(`{"apiVersion":"v1","kind":"Config","current-context":"a","contexts":[{"name":"a","context":{"cluster":"a","user":"a"}}],"clusters":[{"name":"a","cluster":{"server":"https://127.0.0.1:7"}}],"users":[{"name":"a","user":{}}]}`))
+	c, err := h.helmCluster().ToRESTConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Host != "https://127.0.0.1:7" || c.BearerToken != "" {
+		t.Errorf("Helm would go to %s", c.Host)
+	}
+}
+
+func TestAPortTakenOnTheOtherLocalhost(t *testing.T) {
+	l, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		t.Skip("no IPv6 here")
+	}
+	defer l.Close()
+	if portFree(l.Addr().(*net.TCPAddr).Port) {
+		t.Error("the browser would open the other program")
+	}
+}
+
+func TestPasswordsTabulariaRefuses(t *testing.T) {
+	for p, want := range map[string]string{
+		"": "", "a good one, long enough": "", strings.Repeat("a", 72): "",
+		"short": "short_password", strings.Repeat("a", 73): "long_password", strings.Repeat("è", 40): "long_password",
+		"Administrator": "known_password", " change-me-2026 ": "known_password",
+	} {
+		got := ""
+		if x := PasswordProblem(p); x != nil {
+			got = x.Code
+		}
+		if got != want {
+			t.Errorf("%q: %q, want %q", p, got, want)
+		}
+	}
+}
+
+func TestAnswersAreRemembered(t *testing.T) {
+	h := Home(t.TempDir())
+	o := opts()
+	o.Password, o.Samples, o.Lang = "chosen by a person", "small", "it"
+	if err := keysStep(t, o, h); err != nil {
+		t.Fatal(err)
+	}
+	if got := Remembered(Options{Name: "test"}, h); got != o {
+		t.Errorf("%+v", got)
+	}
+	if got := Remembered(Options{Name: "test", Port: 9000, Email: "bob@example.com"}, h); got.Port != 9000 || got.Email != "bob@example.com" {
+		t.Errorf("what is said now counts more: %+v", got)
+	}
+	// changed their mind: an empty password is one to make
+	o.Password = ""
+	keysStep(t, o, h)
+	if k, _ := h.Keys(); !k.AdminMade || k.AdminPassword == "chosen by a person" {
+		t.Error("the old password stayed")
+	}
+	if got := Remembered(Options{Name: "test"}, h); got.Password != "" {
+		t.Error("a password made here was taken for one that was chosen")
+	}
+}
+
+func TestABrokenState(t *testing.T) {
+	h := Home(t.TempDir())
+	h.writeRaw("state.json", []byte("{"))
+	if _, err := h.State(); codeOf(err) != "state_broken" {
+		t.Error(err)
+	}
+}
+
+func TestWhatKindSays(t *testing.T) {
+	for said, want := range map[string]string{
+		"Error: Bind for 127.0.0.1:8080 failed: port is already allocated":                                                      "port_taken",
+		"ports are not available: exposing port TCP 127.0.0.1:8080 -> 0.0.0.0:0":                                                "port_taken",
+		"listen tcp 127.0.0.1:8080: bind: An attempt was made to access a socket in a way forbidden by its access permissions.": "port_taken",
+		"write /var/lib/docker/x: no space left on device":                                                                      "disk_full",
+		"exit status 1": "cluster_failed",
+	} {
+		p := kindProblem(&exec.RunError{Command: []string{"docker", "run"}, Output: []byte(said), Inner: errors.New("exit status 125")}, 8080)
+		if p.Code != want || !strings.Contains(p.Detail, said) {
+			t.Errorf("%s: %+v", said, p)
+		}
+	}
+}
+
+// Trying again must not stop at once on what the time before gave up on.
+func TestPodsThatGaveUp(t *testing.T) {
+	pod := func(name, why string, again int32) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "a", Labels: map[string]string{"app": "x"}},
+			Status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{Name: "c", RestartCount: again, State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: why}}}}}}
+	}
+	late := pod("late", "", 0)
+	late.Status = corev1.PodStatus{Conditions: []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse,
+		Reason: corev1.PodReasonUnschedulable, LastTransitionTime: metav1.NewTime(time.Now().Add(-time.Hour))}}}
+	k := &clients{Interface: fake.NewClientset(pod("pull", "ImagePullBackOff", 0), pod("crash", "CrashLoopBackOff", 9),
+		pod("early", "CrashLoopBackOff", 1), pod("fine", "ContainerCreating", 0), late)}
+	ctx := context.Background()
+	if k.stuck(ctx, "a", "app=x") == nil {
+		t.Fatal("they are stuck")
+	}
+	k.again(ctx, "a", "app=x")
+	left := must(k.CoreV1().Pods("a").List(ctx, metav1.ListOptions{})).Items
+	if len(left) != 2 || left[0].Name != "early" || left[1].Name != "fine" {
+		t.Errorf("%d left", len(left))
+	}
+	if p := k.stuck(ctx, "a", "app=x"); p != nil {
+		t.Error(p)
+	}
+}
+
+func TestTheSizeThatIsThere(t *testing.T) {
+	job := &batchv1.Job{}
+	if scale(nil) != "" || scale(job) != "" {
+		t.Error("no size")
+	}
+	job.Spec.Template.Spec.Containers = []corev1.Container{{Env: []corev1.EnvVar{{Name: "SAMPLES_SCALE", Value: "small"}}}}
+	if scale(job) != "small" {
+		t.Error(scale(job))
+	}
+}

@@ -9,12 +9,14 @@ and how to sign in. It never touches a cluster it did not create.
 
 ## What you need
 
-- Docker, running: Docker Engine on Linux, Docker Desktop on macOS and Windows
+- Docker, running on this computer: Docker Engine on Linux, Docker Desktop on macOS and
+  Windows. Podman and a Docker on another computer are recognised and refused
 - 8 GB of memory. Tabularia uses about 2 GB at rest; the rest is for your flows
 - 15 GB of free disk
 - a connection to Docker Hub, for about 470 MB of images and the image of the node
 
-The installer looks at all this first, and says what is missing and what to do.
+Nothing else: kind, Helm and the rest are inside the installer. It looks at all this
+first, and says what is missing and what to do, before it changes anything.
 
 ## In the browser
 
@@ -58,7 +60,16 @@ There is none unless you ask, in the form or with `--samples`:
 Tabularia can be used while they arrive, and they keep arriving if you close the installer.
 To add them to an installation that has none: `tabularia-installer install --samples small`.
 
-If something stops it, run `install` again: it recognises what is already there and goes on.
+## If something stops it
+
+Run `install` again, or open the page and press «Go on»: it recognises what is already there
+and goes on, with the answers you gave.
+
+- One installer at a time works on an installation: a second one says so and does nothing.
+- The administrator and the port are chosen once. Until the cluster exists the page lets you
+  change them; after that the way is `uninstall`, or a second installation with `--name`.
+- If somebody deletes the cluster, its data goes with it. The installer notices, and can make a
+  new one with the same way in.
 
 ## Upgrade
 

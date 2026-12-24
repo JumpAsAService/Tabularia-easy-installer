@@ -50,6 +50,10 @@ func (o Options) size() Size {
 
 const samplesJob = "sampledb-init"
 
+// NoteAlone is told when the Job is there: from then on it goes on by itself, and whoever
+// draws the run can say so. Before, stopping leaves the sample data out.
+const NoteAlone = "note.samples_alone"
+
 func samplesImages() []string {
 	return []string{"clickhouse/clickhouse-server:24.8", "jumpasaservice/tabularia-sampledb:" + Version}
 }
@@ -66,6 +70,13 @@ func samplesStep(o Options, h Home) engine.Step {
 		if err != nil {
 			return engine.Msg{}, err
 		}
+		if size := scale(job); job != nil && ended(job) != batchv1.JobFailed && size != o.Samples {
+			if st, err := h.State(); err == nil && st != nil {
+				st.Samples = size
+				h.write("state.json", st)
+			}
+			return engine.Msg{}, engine.Fail("samples_there", nil, "size", size)
+		}
 		if job == nil || ended(job) == batchv1.JobFailed {
 			r.Note(engine.M("note.service"))
 			if err := k.apply(ctx, "samples.yaml"); err != nil {
@@ -78,6 +89,7 @@ func samplesStep(o Options, h Home) engine.Step {
 				return engine.Msg{}, err
 			}
 		}
+		r.Note(engine.M(NoteAlone))
 		if err := k.watchSamples(ctx, r); err != nil {
 			if ctx.Err() != nil {
 				return engine.M("done.samples_later"), nil
@@ -96,6 +108,18 @@ func (k *clients) samplesJob(ctx context.Context) (*batchv1.Job, error) {
 		return nil, nil
 	}
 	return job, err
+}
+
+// scale is the size of the sample data a Job was started for.
+func scale(job *batchv1.Job) string {
+	if job != nil && len(job.Spec.Template.Spec.Containers) > 0 {
+		for _, e := range job.Spec.Template.Spec.Containers[0].Env {
+			if e.Name == "SAMPLES_SCALE" {
+				return e.Value
+			}
+		}
+	}
+	return ""
 }
 
 // ended is Complete, Failed, or "" for a Job still at work.

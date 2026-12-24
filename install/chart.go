@@ -13,11 +13,12 @@ import (
 	"helm.sh/helm/v4/pkg/action"
 	"helm.sh/helm/v4/pkg/chart"
 	"helm.sh/helm/v4/pkg/chart/loader"
-	"helm.sh/helm/v4/pkg/cli"
 	"helm.sh/helm/v4/pkg/kube"
 	helmrelease "helm.sh/helm/v4/pkg/release"
 	"helm.sh/helm/v4/pkg/release/common"
 	releasev1 "helm.sh/helm/v4/pkg/release/v1"
+	"k8s.io/cli-runtime/pkg/genericclioptions"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
 )
 
@@ -81,6 +82,11 @@ func zone() string {
 			}
 		}
 	}
+	if z := systemZone(); z != "" {
+		if _, err := time.LoadLocation(z); err == nil {
+			return z
+		}
+	}
 	return "UTC"
 }
 
@@ -101,10 +107,19 @@ func helmFor(h Home) (*action.Configuration, error) {
 	if h == "" {
 		return cfg, nil
 	}
-	s := cli.New()
-	s.KubeConfig, s.KubeContext = h.Kubeconfig(), ""
-	s.SetNamespace(appNS)
-	return cfg, cfg.Init(s.RESTClientGetter(), appNS, "secret")
+	return cfg, cfg.Init(h.helmCluster(), appNS, "secret")
+}
+
+// helmCluster is the installation's cluster, and only that. Helm's own settings would also
+// read HELM_KUBEAPISERVER, HELM_KUBETOKEN and the like: for whoever has them set for a
+// cluster at work, that is where Tabularia and its passwords would go.
+func (h Home) helmCluster() *genericclioptions.ConfigFlags {
+	f, file, ns := genericclioptions.NewConfigFlags(false), h.Kubeconfig(), appNS
+	f.KubeConfig, f.Namespace = &file, &ns
+	return f.WithWrapConfigFn(func(c *rest.Config) *rest.Config {
+		c.QPS, c.Burst = 50, 100
+		return c
+	})
 }
 
 // render gives the manifests the chart would make, without a cluster.

@@ -62,20 +62,39 @@ func Steps(o Options, h Home) []engine.Step {
 			}
 			// keys are made once per cluster: new ones would lock its data out
 			there := st != nil && st.NodeID != ""
+			renew := false
+			if there { // if the cluster is gone the next one is new, with the same way in
+				if node, err := inspect(ctx, node); err == nil && st.gone(node) {
+					st.Version, st.Since, renew = Version, time.Now(), true
+				}
+			}
 			var k *Keys
 			if there {
 				if k, err = h.Keys(); err != nil {
 					return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
 				}
-				if st.Samples != o.Samples || st.Lang != o.Lang {
+				if h.read("keys.json", &Keys{}) != nil { // they came from values.yaml
+					if err := h.write("keys.json", k); err != nil {
+						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+					}
+				}
+				if st.Samples != o.Samples || st.Lang != o.Lang || renew {
 					st.Samples, st.Lang = o.Samples, o.Lang
 					if err := h.write("state.json", st); err != nil {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
 				}
 			} else {
-				k = NewKeys(o.Password)
-				st = &State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Since: time.Now(), Making: st != nil && st.Making}
+				if k, err = h.Keys(); err == nil {
+					k = k.again(o.Password)
+				} else {
+					k = NewKeys(o.Password)
+				}
+				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Since: time.Now()}
+				if st != nil {
+					now.Making, now.Backup = st.Making, st.Backup
+				}
+				st = &now
 				if err := errors.Join(h.write("keys.json", k), h.write("state.json", st)); err != nil {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}

@@ -165,7 +165,7 @@ func watch(ctx context.Context, w words, h install.Home, title string, steps []e
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		err := engine.Run(ctx, steps, func(e engine.Event) { prog.Send(eventMsg(e)) })
+		err := install.Run(ctx, h, steps, func(e engine.Event) { prog.Send(eventMsg(e)) })
 		prog.Send(overMsg{err})
 	}()
 	_, err := prog.Run()

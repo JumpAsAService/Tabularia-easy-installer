@@ -203,6 +203,7 @@ func (k *clients) waitFor(ctx context.Context, ns, selector string, limit time.D
 	ctx, cancel := context.WithTimeoutCause(ctx, limit, errSlow)
 	defer cancel()
 	var last error
+	k.again(ctx, ns, selector)
 	for {
 		ds, err := k.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
 		var pods *corev1.PodList
@@ -247,6 +248,20 @@ func component(d *appsv1.Deployment) string {
 	return d.Name
 }
 
+// again takes away the pods that gave up before this run: what stopped them may be put
+// right by now, and they would only look after minutes. New ones come in their place.
+func (k *clients) again(ctx context.Context, ns, selector string) {
+	pods, err := k.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
+	if err != nil {
+		return // the wait after this meets the same error, and tells it
+	}
+	for i := range pods.Items {
+		if k.gaveUp(ctx, &pods.Items[i]) != nil {
+			k.CoreV1().Pods(ns).Delete(ctx, pods.Items[i].Name, metav1.DeleteOptions{})
+		}
+	}
+}
+
 // stuck finds a pod that will not start by waiting longer.
 func (k *clients) stuck(ctx context.Context, ns, selector string) *engine.Problem {
 	pods, err := k.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
@@ -254,32 +269,38 @@ func (k *clients) stuck(ctx context.Context, ns, selector string) *engine.Proble
 		return nil
 	}
 	for i := range pods.Items {
-		p := &pods.Items[i]
-		for _, c := range p.Status.Conditions {
-			if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable &&
-				time.Since(c.LastTransitionTime.Time) > 45*time.Second {
-				return engine.Fail("no_room", errors.New(c.Message), "pod", p.Name)
-			}
+		if p := k.gaveUp(ctx, &pods.Items[i]); p != nil {
+			return p
 		}
-		for _, c := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
-			w := c.State.Waiting
-			if w == nil {
-				continue
+	}
+	return nil
+}
+
+func (k *clients) gaveUp(ctx context.Context, p *corev1.Pod) *engine.Problem {
+	if p.DeletionTimestamp != nil { // another is on its way
+		return nil
+	}
+	for _, c := range p.Status.Conditions {
+		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable &&
+			time.Since(c.LastTransitionTime.Time) > 45*time.Second {
+			return engine.Fail("no_room", errors.New(c.Message), "pod", p.Name)
+		}
+	}
+	for _, c := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
+		w := c.State.Waiting
+		if w == nil {
+			continue
+		}
+		switch w.Reason {
+		case "ImagePullBackOff", "InvalidImageName":
+			return engine.AsProblem(pullProblem(c.Image, errors.New(w.Message)))
+		case "CrashLoopBackOff":
+			// services that wait for each other may fall once or twice at the start
+			if c.RestartCount >= 5 {
+				return engine.Fail("pod_crash", errors.New(k.lastWords(ctx, p.Namespace, p.Name, c.Name)), "pod", p.Name)
 			}
-			switch w.Reason {
-			case "ImagePullBackOff", "InvalidImageName":
-				var pp *engine.Problem
-				if errors.As(pullProblem(c.Image, errors.New(w.Message)), &pp) {
-					return pp
-				}
-			case "CrashLoopBackOff":
-				// services that wait for each other may fall once or twice at the start
-				if c.RestartCount >= 5 {
-					return engine.Fail("pod_crash", errors.New(k.lastWords(ctx, ns, p.Name, c.Name)), "pod", p.Name)
-				}
-			case "CreateContainerConfigError", "CreateContainerError":
-				return engine.Fail("pod_crash", errors.New(w.Message), "pod", p.Name)
-			}
+		case "CreateContainerConfigError", "CreateContainerError":
+			return engine.Fail("pod_crash", errors.New(w.Message), "pod", p.Name)
 		}
 	}
 	return nil

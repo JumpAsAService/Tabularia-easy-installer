@@ -38,22 +38,18 @@ type app struct {
 	yes   bool
 	plain bool
 	json  bool
-	quiet bool // does not open the browser
-	port  bool // --port was given
+	quiet bool            // does not open the browser
+	said  install.Options // what was given on the command line, before anything was filled in
 	out   io.Writer
 }
 
 // Main runs the command and gives the exit code: 0 fine, 1 a problem, 2 a wrong command.
 func Main(args []string) int {
 	// one interruption stops in good order, the second at once
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	context.AfterFunc(ctx, cancel)
 
-	command := ""
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		command, args = args[0], args[1:]
-	}
 	a := &app{out: os.Stdout}
 	fs := flag.NewFlagSet(program, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -69,19 +65,23 @@ func Main(args []string) int {
 	version, help := fs.Bool("version", false, ""), false
 	fs.BoolVar(&help, "help", false, "") // named here, so that the options after it are read too
 	fs.BoolVar(&help, "h", false, "")
-	err := fs.Parse(args)
+	words, err := parse(fs, args)
 	a.speak(cmp.Or(*lang, i18n.Detect()))
 	a.opts.Password = os.Getenv("TABULARIA_ADMIN_PASSWORD")
-	a.port = a.opts.Port != 0
-	if !a.port {
-		a.opts.Port = install.FreePort()
-	}
+	a.said = a.opts
 	if !term.IsTerminal(os.Stdout.Fd()) || !term.IsTerminal(os.Stdin.Fd()) || os.Getenv("TERM") == "dumb" {
 		a.plain = true
+	}
+	command := ""
+	if len(words) > 0 {
+		command = words[0]
 	}
 	switch {
 	case err != nil:
 		fmt.Fprintln(os.Stderr, err)
+		return 2
+	case len(words) > 1: // «uninstall prova» must not remove another one
+		fmt.Fprintln(os.Stderr, a.w.T("cli.one_word", "word", words[1]))
 		return 2
 	case *version:
 		command = "version"
@@ -95,6 +95,9 @@ func Main(args []string) int {
 	}
 	if a.home, err = install.HomeOf(a.opts.Name); err != nil {
 		return a.fail(err)
+	}
+	if a.opts = install.Remembered(a.opts, a.home); a.opts.Port == 0 {
+		a.opts.Port = install.FreePort()
 	}
 	if st, err := a.home.State(); *lang == "" && err == nil && st != nil && st.Lang != "" {
 		a.speak(st.Lang)
@@ -129,6 +132,16 @@ func Main(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// parse reads the options wherever they are, and gives the words among them.
+func parse(fs *flag.FlagSet, args []string) (words []string, err error) {
+	for {
+		if err := fs.Parse(args); err != nil || fs.NArg() == 0 {
+			return words, err
+		}
+		words, args = append(words, fs.Arg(0)), fs.Args()[1:]
+	}
 }
 
 // say prints with the colours this terminal can show: none on a file or a pipe.
@@ -171,14 +184,16 @@ func (a *app) failed(p palette, pr *engine.Problem) {
 	fmt.Fprintln(os.Stderr)
 }
 
-// shorten keeps the first lines: Kubernetes can answer with hundreds, and what to do next
-// must stay on the screen. --json and the page have them all.
+// shorten keeps the first lines and the last ones, where a program says what stopped it:
+// there can be hundreds, and what to do next must stay on the screen. --json and the page
+// have them all.
 func shorten(s string, lines int) string {
 	l := strings.Split(s, "\n")
 	if len(l) <= lines {
 		return s
 	}
-	return strings.Join(l[:lines-1], "\n") + fmt.Sprintf("\n… +%d", len(l)-lines+1)
+	first, last := lines/3, lines-lines/3-1
+	return strings.Join(l[:first], "\n") + fmt.Sprintf("\n… +%d\n", len(l)-first-last) + strings.Join(l[len(l)-last:], "\n")
 }
 
 func (a *app) help() {
@@ -232,6 +247,9 @@ func (a *app) speak(lang string) {
 
 func (a *app) install(ctx context.Context) int {
 	o, goingOn := install.Settled(a.opts, a.home)
+	if goingOn && a.differs(o) {
+		return a.fail(engine.Fail("already_set", nil, "email", o.Email, "port", o.Port))
+	}
 	if !goingOn && !a.yes && !a.plain && !a.json {
 		var yes bool
 		var err error
@@ -256,6 +274,13 @@ func (a *app) install(ctx context.Context) int {
 	return a.operate(ctx, a.w.T("ui.title"), install.Steps(o, a.home), a.ready)
 }
 
+// differs: an answer was given that is not the installation's, and cannot become so. To
+// leave it unsaid would make somebody look for Tabularia where it is not. The password may
+// have changed in Tabularia since, and the sample data needs the one of now.
+func (a *app) differs(o install.Options) bool {
+	return a.said.Port != 0 && a.said.Port != o.Port || a.said.Email != "" && a.said.Email != o.Email
+}
+
 // upgrade takes an older installation to the version this installer carries.
 func (a *app) upgrade(ctx context.Context) int {
 	o, there := install.Settled(a.opts, a.home)
@@ -263,7 +288,14 @@ func (a *app) upgrade(ctx context.Context) int {
 		return a.fail(engine.Fail("not_installed", nil))
 	}
 	o.Upgrade = true
-	if st, err := a.home.State(); err == nil && st.Version == install.Version {
+	switch s, err := install.StatusOf(ctx, o.Name, a.home); {
+	case err != nil:
+		return a.fail(err)
+	case s.Phase == install.Gone:
+		return a.fail(engine.Fail("cluster_gone", nil, "name", o.Name))
+	case s.Version == install.Version && s.Phase == install.Partial:
+		return a.fail(engine.Fail("not_finished", nil))
+	case s.Version == install.Version:
 		if a.json {
 			return 0
 		}
@@ -289,26 +321,33 @@ func (a *app) copyAt(p palette) string {
 func (a *app) operate(ctx context.Context, title string, steps []engine.Step, after func(palette)) int {
 	if a.json {
 		out := json.NewEncoder(a.out)
-		if engine.Run(ctx, steps, func(e engine.Event) { out.Encode(e) }) != nil {
+		if install.Run(ctx, a.home, steps, func(e engine.Event) { out.Encode(e) }) != nil {
 			return 1
 		}
 		return 0
 	}
 	p, err := a.palette(), error(nil)
 	if a.plain {
-		err = engine.Run(ctx, steps, lines{a: a, last: map[string]int64{}}.write)
+		err = install.Run(ctx, a.home, steps, lines{a: a, last: map[string]int64{}}.write)
 	} else {
 		p, err = watch(ctx, a.w, a.home, title, steps)
 	}
 	if err != nil {
 		pr := engine.AsProblem(err)
 		a.failed(p, pr)
-		if pr.Code == "newer_here" {
+		if pr.Code == "newer_here" || pr.Code == "busy_installer" {
 			return 1 // nothing this program can go on with
 		}
 		if pr.Code == "older_here" {
 			a.say("  %s\n\n", a.w.T("cli.upgrade_with", "version", install.Version, "command", a.command("upgrade")))
 		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.title") {
+			// when only the sample data is missing Tabularia is there, and whoever installed it
+			// needs to know where, and how to sign in
+			if k, err := a.home.Keys(); err == nil && st.NodeID != "" {
+				if s, _ := install.StatusOf(context.WithoutCancel(ctx), a.opts.Name, a.home); s.Phase == install.Running {
+					a.say("  %s %s\n\n%s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")), indent(access(a.w, p, st, k), 4))
+				}
+			}
 			a.say("  %s\n\n", ink(p.muted, a.w.T("cli.go_on", "command", a.command("install"))))
 		} else if title == a.w.T("ui.upgrade", "version", install.Version) {
 			a.say("%s  %s\n\n", a.copyAt(p), ink(p.muted, a.w.T("cli.go_on", "command", a.command("upgrade"))))
@@ -376,7 +415,17 @@ func (a *app) back(p palette, title string) {
 func (a *app) status(ctx context.Context) int {
 	s, err := install.StatusOf(ctx, a.opts.Name, a.home)
 	if a.json {
-		json.NewEncoder(a.out).Encode(s)
+		out := struct {
+			install.Status
+			Problem *engine.Problem `json:"problem,omitempty"`
+		}{Status: s}
+		if err != nil {
+			out.Problem = engine.AsProblem(err)
+		}
+		json.NewEncoder(a.out).Encode(out)
+		if err != nil {
+			return 1
+		}
 		return 0
 	}
 	if err != nil {
@@ -389,6 +438,8 @@ func (a *app) status(ctx context.Context) int {
 		mark, key, next = ink(p.muted, markWaiting), "ui.absent", w.T("cli.install_with", "command", a.command("install"))
 	case install.Partial:
 		mark, key, next = ink(p.warn, markWarn), "ui.partial", w.T("cli.go_on", "command", a.command("install"))
+	case install.Gone:
+		mark, key, next = ink(p.warn, markWarn), "ui.gone", wrap(w.T("ui.gone_fix"), a.width()-6)+"\n\n"+w.T("cli.install_with", "command", a.command("install"))
 	case install.Asleep:
 		mark, key, next = ink(p.muted, markStopped), "ui.asleep", w.T("cli.start_with", "command", a.command("start"))+". "+w.T("cli.not_running_note")
 	case install.Waking:
@@ -415,7 +466,7 @@ func (a *app) status(ctx context.Context) int {
 		next = w.T("cli.upgrade_with", "version", s.Upgrade, "command", a.command("upgrade"))
 	}
 	if next != "" {
-		a.say("\n    %s\n", next)
+		a.say("\n%s\n", indent(next, 4))
 	}
 	a.say("\n")
 	return 0
@@ -449,7 +500,9 @@ func (a *app) uninstall(ctx context.Context) int {
 func (a *app) ui(ctx context.Context) int {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s, err := gui.Listen(a.opts, a.home, a.w.Lang, Build)
+	o := a.opts
+	o.Password = a.said.Password // one remembered is not one given: the form says what an empty one means
+	s, err := gui.Listen(o, a.home, a.w.Lang, Build)
 	if err != nil {
 		return a.fail(err)
 	}
@@ -457,7 +510,7 @@ func (a *app) ui(ctx context.Context) int {
 	a.say("\n%s\n\n    %s\n\n    %s\n    %s\n", indent(header(p, a.w.T("ui.title")), 2), a.w.T("cli.gui_at"),
 		ink(p.accent, s.Address()), ink(p.muted, a.w.T("cli.gui_close")))
 	if !a.quiet {
-		OpenBrowser(s.Address())
+		OpenBrowser(s.Once())
 	}
 	if err := s.Serve(ctx); err != nil {
 		return a.fail(err)

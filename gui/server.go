@@ -4,6 +4,7 @@ package gui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -28,17 +29,20 @@ var web embed.FS
 // Server holds one installation and the run in progress, if any. The run belongs to the
 // server and not to the page: closing the browser does not stop it.
 type Server struct {
-	opts  install.Options
+	opts  install.Options // under mu: a run settles them
 	home  install.Home
 	lang  string
+	given string // the administrator's password, when the program was started with one
 	build string
 	l     net.Listener
-	key   string // in the address, once
+	key   string // in the address the terminal shows
+	first string // in the one given to the browser, which other people of this computer may see
 	pass  string // in the cookie, after
 	quit  chan struct{}
 	once  sync.Once
 
 	mu      sync.Mutex
+	used    bool   // the address with first
 	action  string // of the last run: install, start, stop, uninstall
 	events  []engine.Event
 	news    chan struct{} // closed and made again at each event
@@ -53,12 +57,36 @@ func Listen(o install.Options, h install.Home, lang, build string) (*Server, err
 	if err != nil {
 		return nil, err
 	}
-	return &Server{opts: o, home: h, lang: lang, build: build, l: l, key: rand.Text(), pass: rand.Text(),
+	return &Server{opts: o, home: h, lang: lang, given: o.Password, build: build, l: l, key: rand.Text(), first: rand.Text(), pass: rand.Text(),
 		quit: make(chan struct{}), news: make(chan struct{})}, nil
 }
 
 // Address to open: it carries the key, which the page trades for a cookie.
 func (s *Server) Address() string { return "http://" + s.l.Addr().String() + "/?key=" + s.key }
+
+// Once is an address good for one opening. A program is started with it, and what programs
+// are started with everybody on this computer can read.
+func (s *Server) Once() string { return "http://" + s.l.Addr().String() + "/?key=" + s.first }
+
+// opens says whether a key opens the page, and spends the one that is good once.
+func (s *Server) opens(k string) bool {
+	if same(k, s.key) {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.used || !same(k, s.first) {
+		return false
+	}
+	s.used = true
+	return true
+}
+
+func (s *Server) options() install.Options {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.opts
+}
 
 // Serve answers until ctx ends or the page asks to close. A run in progress is stopped
 // in good order first.
@@ -125,8 +153,12 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			return
 		}
 		if k := r.URL.Query().Get("key"); r.URL.Path == "/" && k != "" {
-			if !same(k, s.key) {
-				http.Error(w, "wrong key", http.StatusForbidden)
+			if c, err := r.Cookie(s.cookie()); err == nil && same(c.Value, s.pass) {
+				http.Redirect(w, r, "/", http.StatusSeeOther) // opened again from the history
+				return
+			}
+			if !s.opens(k) {
+				http.Error(w, "open the address the terminal shows", http.StatusForbidden)
 				return
 			}
 			http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.pass, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
@@ -167,7 +199,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		lang = s.lang
 	}
 	cat := i18n.Load(lang)
-	o, _ := install.Settled(s.opts, s.home)
+	o, _ := install.Settled(s.options(), s.home)
 	st, err := install.StatusOf(r.Context(), o.Name, s.home)
 	var problem *engine.Problem
 	if err != nil {
@@ -197,7 +229,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
-	o := s.opts
+	o := s.options()
 	o.Samples = r.URL.Query().Get("samples") // chosen on the page and not yet ordered
 	o, _ = install.Settled(o, s.home)
 	reply(w, http.StatusOK, install.Checks(r.Context(), o, s.home))
@@ -252,7 +284,11 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		}
 		o, goingOn := install.Settled(o, s.home)
 		if !goingOn {
-			o.Email, o.Password, o.Port = strings.TrimSpace(ask.Email), ask.Password, ask.Port
+			// a password left empty in the form is one to make, unless the program was given one
+			o.Email, o.Password, o.Port = strings.TrimSpace(ask.Email), cmp.Or(ask.Password, s.given), ask.Port
+			if o.Email == "" { // «go on» says nothing again
+				o = install.Remembered(o, s.home)
+			}
 		}
 		if bad := o.Validate(); len(bad) > 0 {
 			reply(w, http.StatusUnprocessableEntity, bad)
@@ -294,7 +330,7 @@ func (s *Server) begin(action string, steps []engine.Step) {
 	go func() {
 		defer close(over)
 		defer cancel()
-		engine.Run(ctx, steps, func(e engine.Event) {
+		install.Run(ctx, s.home, steps, func(e engine.Event) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.events = append(s.events, e)
@@ -350,7 +386,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		case <-news:
 		case <-r.Context().Done():
 			return
-		case <-time.After(15 * time.Second): // the page knows the server is alive
+		case <-time.After(2 * time.Second):
+			// Making the cluster changes this computer's networks, and a browser then closes
+			// the connections that have been silent for some seconds
 			if _, err := w.Write([]byte(": here\n\n")); err != nil {
 				return
 			}

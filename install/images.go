@@ -62,6 +62,9 @@ func missingImages(ctx context.Context, node string, refs []string) ([]string, e
 	return miss, nil
 }
 
+// quiet is how long nothing may arrive before it is told.
+const quiet = 30 * time.Second
+
 // pullInNode downloads the images straight into the node (not in this computer's Docker
 // first: that would keep every image twice), two at a time, counting real bytes: the
 // sizes come from the registry, what has arrived from the node's own store.
@@ -92,6 +95,7 @@ func pullInNode(ctx context.Context, node, arch string, refs []string, r *engine
 	watch := make(chan struct{})
 	go func() {
 		defer close(watch)
+		moved, before := time.Now(), int64(0)
 		for pause(ctx, 400*time.Millisecond) == nil {
 			got := arrived(ctx, node)
 			mu.Lock()
@@ -101,6 +105,14 @@ func pullInNode(ctx context.Context, node, arch string, refs []string, r *engine
 				}
 			}
 			tell()
+			// the node gives a silent connection minutes before it tries another: meanwhile
+			// somebody should know that it is the network
+			if now, _ := bytes.sum(); now != before {
+				moved, before = time.Now(), now
+			} else if time.Since(moved) > quiet {
+				r.Note(engine.M("note.image_quiet"))
+				moved = time.Now()
+			}
 			mu.Unlock()
 		}
 	}()

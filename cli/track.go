@@ -32,11 +32,12 @@ type track struct {
 	lanes []*lane
 	log   []string
 	end   *engine.Event
+	alone bool // the sample data arrives also without us
 }
 
 // onlySamples: Tabularia answers, and what is left goes on without us.
 func (t *track) onlySamples() bool {
-	return t.at(install.StepOpen).kind == engine.Done && t.at(install.StepSamples).kind == engine.Start
+	return t.alone && t.at(install.StepOpen).kind == engine.Done && t.at(install.StepSamples).kind == engine.Start
 }
 
 func (t *track) at(id string) *lane {
@@ -60,6 +61,7 @@ func (t *track) take(e engine.Event) {
 		l.kind, l.began = e.Kind, e.At
 	case engine.Note:
 		l.msg = e.Msg
+		t.alone = t.alone || e.Msg.Key == install.NoteAlone
 	case engine.Progress:
 		if l.unit != e.Unit || l.tot != e.Total {
 			l.first, l.since = e.Current, e.At

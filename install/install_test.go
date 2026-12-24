@@ -141,7 +141,8 @@ func TestKeysOfAClusterAreNeverMadeAgain(t *testing.T) {
 	}
 	two, _ := h.Keys()
 	st, _ := h.State()
-	if two.Fernet == one.Fernet || two.AdminPassword != "another password" || st.Port != 18081 {
+	// the secrets nobody chose stay: a copy of an older database may need them
+	if two.Fernet != one.Fernet || two.AdminPassword != "another password" || st.Port != 18081 {
 		t.Fatalf("the new answers were not taken: %+v", st)
 	}
 
@@ -157,7 +158,19 @@ func TestKeysOfAClusterAreNeverMadeAgain(t *testing.T) {
 		t.Fatalf("settled: %+v %v", s, ok)
 	}
 
+	os.Remove(h.KeysFile()) // they are in the settings of the chart too
+	if err := keysStep(t, opts(), h); err != nil {
+		t.Fatal(err)
+	}
+	if four, err := h.Keys(); err != nil || four.Fernet != two.Fernet || four.JWT != two.JWT || four.Database != two.Database || four.Storage != two.Storage || four.AdminPassword != two.AdminPassword || four.AdminMade {
+		t.Fatalf("the keys did not come back: %v", err)
+	}
+	if h.read("keys.json", &Keys{}) != nil {
+		t.Fatal("their file was not written again")
+	}
+
 	os.Remove(h.KeysFile())
+	os.Remove(h.ValuesFile())
 	if p := engine.AsProblem(keysStep(t, opts(), h)); p.Code != "keys_lost" {
 		t.Fatalf("lost keys must stop everything, got %v", p)
 	}
@@ -212,5 +225,13 @@ func TestTheNodesStore(t *testing.T) {
 	got := parseStore("B aaa 12\nI k8s.io/1/layer-sha256:bbb 7\nI manifest-sha256:ccc x\nnoise\n")
 	if len(got) != 2 || got["sha256:aaa"] != 12 || got["sha256:bbb"] != 7 {
 		t.Errorf("%v", got)
+	}
+}
+
+func TestAPasswordMadeHereIsKnown(t *testing.T) {
+	for range 50 {
+		if p := NewPassword(); !madeHere.MatchString(p) {
+			t.Fatal(p)
+		}
 	}
 }
