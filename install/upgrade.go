@@ -134,6 +134,10 @@ func (h Home) backups() string { return h.file("backups") }
 
 // inPod runs a command in the one pod of a service, whose container has the same name.
 func (k *clients) inPod(ctx context.Context, app string, in io.Reader, out io.Writer, command ...string) error {
+	return k.exec(ctx, app, app, in, out, command...)
+}
+
+func (k *clients) exec(ctx context.Context, app, container string, in io.Reader, out io.Writer, command ...string) error {
 	pods, err := k.CoreV1().Pods(depsNS).List(ctx, metav1.ListOptions{LabelSelector: "app=" + app, FieldSelector: "status.phase=Running"})
 	if err != nil {
 		return err
@@ -142,7 +146,7 @@ func (k *clients) inPod(ctx context.Context, app string, in io.Reader, out io.Wr
 		return errors.New(app + " is not running")
 	}
 	req := k.CoreV1().RESTClient().Post().Resource("pods").Namespace(depsNS).Name(pods.Items[0].Name).SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{Container: app, Command: command, Stdin: in != nil, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+		VersionedParams(&corev1.PodExecOptions{Container: container, Command: command, Stdin: in != nil, Stdout: true, Stderr: true}, scheme.ParameterCodec)
 	run, err := remotecommand.NewSPDYExecutor(k.cfg, "POST", req.URL())
 	if err != nil {
 		return err

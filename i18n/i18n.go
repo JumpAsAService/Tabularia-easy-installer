@@ -77,6 +77,9 @@ func (c *Catalog) Msg(m engine.Msg) string {
 	})
 }
 
+// Maybe is a sentence that may not be there.
+func (c *Catalog) Maybe(key string) string { return c.Text[key] }
+
 // Problem gives what happened and what to do.
 func (c *Catalog) Problem(p *engine.Problem) (title, fix string) {
 	return c.Msg(engine.Msg{Key: "problem." + p.Code + ".title", Args: p.Args}),

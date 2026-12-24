@@ -1,25 +1,26 @@
-# A ClickHouse server of this installation's own, as one more engine for the flows. It
+# A ClickHouse server of this installation's own, as one more engine for the flows: the
+# first is called clickhouse, the others clickhouse-<name>, with one Secret for all. It
 # reads and writes the files of the object storage itself. Its administrator, «default»,
 # answers only inside the pod.
 apiVersion: v1
 kind: PersistentVolumeClaim
-metadata: { name: clickhouse, namespace: tabularia-deps }
+metadata: { name: "@name@", namespace: tabularia-deps }
 spec:
   accessModes: [ReadWriteOnce]
   resources: { requests: { storage: 20Gi } }
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: clickhouse, namespace: tabularia-deps }
+metadata: { name: "@name@", namespace: tabularia-deps }
 spec:
-  selector: { app: clickhouse }
+  selector: { app: "@name@" }
   ports: [{ port: 8123 }]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: { name: clickhouse, namespace: tabularia-deps }
+metadata: { name: "@name@", namespace: tabularia-deps }
 spec:
-  podSelector: { matchLabels: { app: clickhouse } }
+  podSelector: { matchLabels: { app: "@name@" } }
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -34,7 +35,7 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        - podSelector: { matchLabels: { app: clickhouse } }
+        - podSelector: { matchLabels: { kind: clickhouse } }
 ---
 # The user of Tabularia can do its work and no more. The keys of the storage stay with the
 # server, in a named collection, so they never travel in a query. Both are declared here,
@@ -42,7 +43,7 @@ spec:
 # keys in clear in the server's log of the queries.
 apiVersion: v1
 kind: ConfigMap
-metadata: { name: clickhouse, namespace: tabularia-deps }
+metadata: { name: "@name@", namespace: tabularia-deps }
 data:
   users.xml: |
     <clickhouse>
@@ -66,7 +67,7 @@ data:
     <clickhouse>
       <named_collections>
         <tabularia_s3>
-          <access_key_id>root</access_key_id>
+          <access_key_id from_env="STORAGE_USER"/>
           <secret_access_key from_env="STORAGE_KEY"/>
         </tabularia_s3>
       </named_collections>
@@ -74,12 +75,14 @@ data:
 ---
 apiVersion: apps/v1
 kind: Deployment
-metadata: { name: clickhouse, namespace: tabularia-deps, labels: { app: clickhouse } }
+metadata: { name: "@name@", namespace: tabularia-deps, labels: { app: "@name@", kind: clickhouse } }
 spec:
-  selector: { matchLabels: { app: clickhouse } }
+  selector: { matchLabels: { app: "@name@" } }
   strategy: { type: Recreate }
   template:
-    metadata: { labels: { app: clickhouse } }
+    metadata:
+      labels: { app: "@name@", kind: clickhouse }
+      annotations: { storage-keys: "@keys@" }
     spec:
       automountServiceAccountToken: false
       containers:
@@ -89,15 +92,17 @@ spec:
             - { name: CLICKHOUSE_SKIP_USER_SETUP, value: "1" }
             - name: TABULARIA_PASSWORD
               valueFrom: { secretKeyRef: { name: clickhouse, key: password } }
+            - name: STORAGE_USER
+              valueFrom: { secretKeyRef: { name: clickhouse, key: storage-user } }
             - name: STORAGE_KEY
               valueFrom: { secretKeyRef: { name: clickhouse, key: storage-key } }
           ports: [{ containerPort: 8123 }]
-          resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: "MEMORY" } }
+          resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: "@memory@" } }
           readinessProbe: { httpGet: { path: /ping, port: 8123 }, periodSeconds: 3 }
           volumeMounts:
             - { name: data, mountPath: /var/lib/clickhouse }
             - { name: config, mountPath: /etc/clickhouse-server/users.d/tabularia.xml, subPath: users.xml }
             - { name: config, mountPath: /etc/clickhouse-server/config.d/tabularia.xml, subPath: config.xml }
       volumes:
-        - { name: data, persistentVolumeClaim: { claimName: clickhouse } }
-        - { name: config, configMap: { name: clickhouse } }
+        - { name: data, persistentVolumeClaim: { claimName: "@name@" } }
+        - { name: config, configMap: { name: "@name@" } }

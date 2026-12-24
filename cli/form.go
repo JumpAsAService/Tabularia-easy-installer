@@ -22,7 +22,7 @@ const (
 	fPassword
 	fPort
 	fSamples
-	fClickHouse
+	fExtras
 	fGo
 	fLang // the first on the screen: after the last question the round starts again from here
 )
@@ -36,8 +36,14 @@ type form struct {
 	opts    install.Options
 	fields  [fSamples]textinput.Model // the answers that are typed
 	touched [fSamples]bool
-	size    int // of the sample data, in sizes
-	engine  int // ClickHouse, in engines
+	size    int   // of the sample data, in sizes
+	rows    []int // what is asked, in the order of the screen
+	extras  install.Extras
+	slot    int // the component the row of the components stands on
+	sheet   *sheet
+	adding  bool            // to an installation that is there: only the components
+	has     map[string]bool // what it has already
+	stored  install.Extras
 	at      int
 	checks  []install.Check
 	looking bool
@@ -48,7 +54,10 @@ type form struct {
 }
 
 func newForm(ctx context.Context, w words, o install.Options, h install.Home) *form {
-	f := &form{w: w, p: colours(true), ctx: ctx, home: h, opts: o, looking: true, at: fLang}
+	f := &form{w: w, p: colours(true), ctx: ctx, home: h, opts: o, looking: true, at: fLang, extras: o.Extras, rows: []int{fLang, fEmail, fPassword, fPort, fSamples, fExtras, fGo}}
+	if f.extras == nil {
+		f.extras = install.Extras{}
+	}
 	for i := range f.fields {
 		t := textinput.New()
 		t.Prompt = ""
@@ -64,7 +73,6 @@ func newForm(ctx context.Context, w words, o install.Options, h install.Home) *f
 	f.fields[fPort].SetValue(strconv.Itoa(o.Port))
 	f.fields[fPort].CharLimit = 5
 	f.size = max(0, slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == o.Samples }))
-	f.engine = max(0, slices.Index(engines, o.ClickHouse))
 	f.dress()
 	return f
 }
@@ -79,11 +87,15 @@ func (f *form) speak(lang string) {
 // sizes of the sample data, with none first.
 var sizes = append([]install.Size{{ID: install.NoSamples}}, install.Sizes...)
 
-// engines: what can be asked about ClickHouse.
-var engines = []string{install.NoClickHouse, install.ClickHouseHere}
-
-func (f *form) engineNames() (names, about []string) {
-	return []string{f.w.T("ui.clickhouse_none"), f.w.T("ui.clickhouse_cluster")}, []string{f.w.T("ui.clickhouse_none_about"), f.w.T("ui.clickhouse_cluster_about")}
+// add asks only for components, for an installation that has these already.
+func (f *form) add(stored install.Extras) *form {
+	f.adding, f.stored, f.has = true, stored, map[string]bool{}
+	for id, list := range stored {
+		f.has[id] = len(list) > 0
+	}
+	f.extras, f.rows, f.at = install.Extras{}, []int{fExtras, fPassword, fGo}, fExtras
+	f.fields[fPassword].Placeholder = ""
+	return f
 }
 
 func (f *form) dress() {
@@ -116,11 +128,14 @@ func (f *form) options() install.Options {
 	o.Password = f.fields[fPassword].Value()
 	o.Port, _ = strconv.Atoi(f.fields[fPort].Value())
 	o.Samples = sizes[f.size].ID
-	o.ClickHouse = engines[f.engine]
+	o.Extras = f.extras
 	return o
 }
 
 func (f *form) problem(i int) *engine.Problem {
+	if f.adding { // the password of now, whatever it is
+		return nil
+	}
 	return f.options().Validate()[[]string{"email", "password", "port"}[i]]
 }
 
@@ -142,14 +157,23 @@ func (f *form) move(to int) tea.Cmd {
 			cmds = append(cmds, f.look())
 		}
 	}
-	f.at = (to + fLang + 1) % (fLang + 1)
+	f.at = to
 	if f.at < fSamples {
 		cmds = append(cmds, f.fields[f.at].Focus())
 	}
 	return tea.Batch(cmds...)
 }
 
+// step goes to the row after, or before.
+func (f *form) step(by int) tea.Cmd {
+	n := len(f.rows)
+	return f.move(f.rows[(slices.Index(f.rows, f.at)+by+n)%n])
+}
+
 func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if k, ok := msg.(tea.KeyPressMsg); ok && f.sheet != nil {
+		return f, f.sheet.key(k)
+	}
 	switch msg := msg.(type) {
 	case tea.BackgroundColorMsg:
 		f.p = colours(msg.IsDark())
@@ -170,9 +194,9 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			f.over = true
 			return f, tea.Quit
 		case "tab", "down":
-			return f, f.move(f.at + 1)
+			return f, f.step(1)
 		case "shift+tab", "up":
-			return f, f.move(f.at - 1)
+			return f, f.step(-1)
 		case "ctrl+r":
 			return f, f.look()
 		case "left", "right", "space":
@@ -193,20 +217,23 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return f, nil
 			}
-			if f.at == fClickHouse {
-				if to := f.engine + step; to >= 0 && to < len(engines) {
-					f.engine = to
-					return f, f.look()
-				}
+			if f.at == fExtras {
+				f.slot = min(max(f.slot+step, 0), len(f.slots())-1)
 				return f, nil
 			}
 		case "enter":
+			if f.at == fExtras {
+				return f, f.open(f.slots()[min(f.slot, len(f.slots())-1)])
+			}
 			if f.at != fGo {
 				if f.at < fSamples && f.problem(f.at) != nil {
 					f.touched[f.at] = true
 					return f, nil
 				}
-				return f, f.move(f.at + 1)
+				return f, f.step(1)
+			}
+			if f.adding && len(f.extras) == 0 {
+				return f, f.move(fExtras)
 			}
 			for i := range f.fields {
 				if f.problem(i) != nil {
@@ -224,6 +251,9 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return f, tea.Quit
 		}
 	}
+	if f.sheet != nil {
+		return f, f.sheet.typed(msg)
+	}
 	if f.at >= fSamples {
 		return f, nil
 	}
@@ -237,14 +267,24 @@ func (f *form) View() tea.View {
 	if width == 0 {
 		width = 80
 	}
+	if f.sheet != nil && !f.over {
+		return tea.NewView(f.sheet.view(width))
+	}
 	w, p := f.w, f.p
 	var b strings.Builder
-	b.WriteString("\n" + indent(header(p, w.T("ui.setup_title", "version", install.Version)), 2) + "\n")
-	b.WriteString(indent(ink(p.muted, wrap(w.T("ui.tagline", "version", install.Version), width-7)), 7) + "\n\n")
+	title, tagline := w.T("ui.setup_title", "version", install.Version), w.T("ui.tagline", "version", install.Version)
+	if f.adding {
+		title, tagline = w.T("ui.extras_adding"), w.T("ui.extras_about")
+	}
+	b.WriteString("\n" + indent(header(p, title), 2) + "\n")
+	b.WriteString(indent(ink(p.muted, wrap(tagline, width-7)), 7) + "\n\n")
 	b.WriteString(indent(checksText(w, p, f.checks, f.looking, f.frame, width-2), 2) + "\n\n")
 
-	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port"), w.T("ui.samples"), w.T("ui.clickhouse")}
+	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port"), w.T("ui.samples"), w.T("ui.extras")}
 	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port)), "", ""}
+	if f.adding {
+		hints[fPassword] = w.T("ui.extras_password")
+	}
 	col := 0
 	for _, l := range append(labels, w.T("ui.language")) {
 		col = max(col, lipgloss.Width(l))
@@ -256,7 +296,8 @@ func (f *form) View() tea.View {
 		}
 		b.WriteString("  " + mark + " " + name + "  " + value + "\n")
 	}
-	if f.over {
+	if f.adding { // it has a language
+	} else if f.over {
 		row(fLang, w.T("ui.language"), w.T("ui.language_name"))
 	} else {
 		var names []string
@@ -265,7 +306,11 @@ func (f *form) View() tea.View {
 		}
 		row(fLang, w.T("ui.language"), f.choice(names, slices.Index(i18n.Languages, w.Lang), f.at == fLang, width-col-8)+"\n")
 	}
-	for i, l := range labels {
+	for _, i := range f.rows {
+		if i >= len(labels) {
+			continue
+		}
+		l := labels[i]
 		here := f.at == i && !f.over
 		value := ""
 		switch {
@@ -273,9 +318,12 @@ func (f *form) View() tea.View {
 			value = f.settled(i)
 		case i == fSamples:
 			value = f.sizeRow(here, width-col-8)
-		case i == fClickHouse:
-			names, _ := f.engineNames()
-			value = f.choice(names, f.engine, here, width-col-8)
+		case i == fExtras:
+			var names []string
+			for _, s := range f.slots() {
+				names = append(names, f.slotName(s))
+			}
+			value = f.choice(names, min(f.slot, len(names)-1), here, width-col-8)
 		default:
 			value = f.fields[i].View()
 		}
@@ -287,9 +335,8 @@ func (f *form) View() tea.View {
 			b.WriteString(strings.Repeat(" ", col+6) + ink(p.bad, cut(title+". "+fix, width-col-8)) + "\n")
 		case here && i == fSamples:
 			b.WriteString(ink(p.muted, indent(f.sizeAbout(width-col-8), col+6)) + "\n")
-		case here && i == fClickHouse:
-			_, about := f.engineNames()
-			b.WriteString(ink(p.muted, indent(tallest(about, f.engine, width-col-8), col+6)) + "\n")
+		case here && i == fExtras:
+			b.WriteString(ink(p.muted, indent(f.extrasAbout(width-col-8), col+6)) + "\n")
 		case here:
 			b.WriteString(strings.Repeat(" ", col+6) + ink(p.muted, cut(hints[i], width-col-8)) + "\n")
 		default:
@@ -300,6 +347,9 @@ func (f *form) View() tea.View {
 		return tea.NewView(b.String())
 	}
 	label := w.T("ui.install")
+	if f.adding {
+		label = w.T("ui.extras_apply")
+	}
 	if f.blocked() {
 		label = w.T("ui.recheck")
 	}
@@ -311,8 +361,10 @@ func (f *form) View() tea.View {
 	}
 	b.WriteString("\n " + mark + strings.Repeat(" ", col+2) + button + "\n")
 	keys := w.T("cli.keys_form")
-	if f.at == fSamples || f.at == fClickHouse || f.at == fLang {
+	if f.at == fSamples || f.at == fLang {
 		keys = w.T("cli.keys_choice")
+	} else if f.at == fExtras {
+		keys = w.T("cli.keys_extras")
 	}
 	b.WriteString("\n" + indent(ink(p.muted, wrap(keys, width-4)), 2) + "\n")
 	return tea.NewView(b.String())
@@ -375,12 +427,14 @@ func (f *form) settled(i int) string {
 	if i == fSamples {
 		return f.w.T("size." + sizes[f.size].ID)
 	}
-	if i == fClickHouse {
-		names, _ := f.engineNames()
-		return names[f.engine]
+	if i == fExtras {
+		return f.chosenExtras()
 	}
 	v := f.fields[i].Value()
 	if i == fPassword {
+		if v == "" && f.adding {
+			return ink(f.p.muted, f.w.T("ui.your_password"))
+		}
 		if v == "" {
 			return ink(f.p.muted, f.w.T("ui.password_made"))
 		}
@@ -422,9 +476,12 @@ func checksText(w words, p palette, checks []install.Check, looking bool, frame,
 }
 
 func ask(ctx context.Context, w words, o install.Options, h install.Home) (install.Options, bool, error) {
-	f := newForm(ctx, w, o, h)
+	return newForm(ctx, w, o, h).run()
+}
+
+func (f *form) run() (install.Options, bool, error) {
 	if _, err := tea.NewProgram(f).Run(); err != nil {
-		return o, false, err
+		return f.opts, false, err
 	}
 	return f.options(), f.yes, nil
 }

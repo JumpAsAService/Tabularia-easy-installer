@@ -38,6 +38,7 @@ type Status struct {
 	Upgrade string    `json:"upgrade,omitempty"` // the newer version this installer carries
 	Backup  string    `json:"backup,omitempty"`  // the last copy of the database
 	Begun   bool      `json:"begun,omitempty"`   // stopped before there was a cluster: the answers may still change
+	Open    bool      `json:"open,omitempty"`    // Tabularia was never in it: the components may still change
 	Samples string    `json:"samples,omitempty"` // loading, ready or failed; empty: none here
 }
 
@@ -48,7 +49,7 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 		return s, err
 	}
 	s.URL, s.Email, s.Version, s.Since, s.Files = URL(st.Port), st.Email, st.Version, st.Since, string(h)
-	s.Backup, s.Begun = st.Backup, st.NodeID == ""
+	s.Backup, s.Begun, s.Open = st.Backup, st.NodeID == "", st.Open
 	if st.against() < 0 {
 		s.Upgrade = Version
 	}
@@ -199,7 +200,7 @@ func RemoveSteps(name string, h Home) []engine.Step {
 			return engine.M("done.remove", "name", name), nil
 		}},
 		{ID: "files", Needs: []string{"remove"}, Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {
-			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", "state.json"} {
+			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", extrasFile, "state.json"} {
 				if err := os.Remove(h.file(f)); err != nil && !os.IsNotExist(err) {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}

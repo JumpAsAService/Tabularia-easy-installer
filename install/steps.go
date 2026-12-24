@@ -14,18 +14,17 @@ import (
 
 // The steps, by name: the graph both the CLI and the GUI draw.
 const (
-	StepChecks     = "checks"
-	StepKeys       = "keys"
-	StepCluster    = "cluster"
-	StepImages     = "images"
-	StepDatabase   = "database"
-	StepQueue      = "queue"
-	StepStorage    = "storage"
-	StepDoor       = "door"
-	StepApp        = "app"
-	StepOpen       = "open"
-	StepSamples    = "samples"
-	StepClickHouse = "clickhouse"
+	StepChecks   = "checks"
+	StepKeys     = "keys"
+	StepCluster  = "cluster"
+	StepImages   = "images"
+	StepDatabase = "database"
+	StepQueue    = "queue"
+	StepStorage  = Storage // and the optional components have their own names
+	StepDoor     = "door"
+	StepApp      = "app"
+	StepOpen     = "open"
+	StepSamples  = "samples"
 )
 
 // URL of the installation.
@@ -68,7 +67,8 @@ func Steps(o Options, h Home) []engine.Step {
 			renew := false
 			if there { // if the cluster is gone the next one is new, with the same way in
 				if node, err := inspect(ctx, node); err == nil && st.gone(node) {
-					st.Version, st.Since, renew = Version, time.Now(), true
+					st.Version, st.Since, st.Open, renew = Version, time.Now(), true, true
+					o.Extras = o.Extras.kept()
 				}
 			}
 			var k *Keys
@@ -85,8 +85,8 @@ func Steps(o Options, h Home) []engine.Step {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
 				}
-				if st.Samples != o.Samples || st.Lang != o.Lang || st.ClickHouse != o.ClickHouse || renew {
-					st.Samples, st.Lang, st.ClickHouse = o.Samples, o.Lang, o.ClickHouse
+				if st.Samples != o.Samples || st.Lang != o.Lang || renew {
+					st.Samples, st.Lang = o.Samples, o.Lang
 					if err := h.write("state.json", st); err != nil {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
@@ -97,7 +97,7 @@ func Steps(o Options, h Home) []engine.Step {
 				} else {
 					k = NewKeys(o.Password)
 				}
-				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, ClickHouse: o.ClickHouse, Since: time.Now()}
+				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Open: true, Since: time.Now()}
 				if st != nil {
 					now.Making, now.Backup = st.Making, st.Backup
 				}
@@ -106,12 +106,15 @@ func Steps(o Options, h Home) []engine.Step {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}
 			}
-			if o.ClickHouse == ClickHouseHere {
+			if err := h.write(extrasFile, o.Extras); err != nil {
+				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+			}
+			if o.Extras.made() > 0 {
 				info, p := askDocker(ctx)
 				if p != nil {
 					return engine.Msg{}, p
 				}
-				memory = clickhouseMemory(info.MemTotal)
+				memory = clickhouseMemory(info.MemTotal, o.Extras.made())
 			}
 			v = values(o, k, zone(), memory)
 			b, err := valuesFile(v)
@@ -154,7 +157,7 @@ func Steps(o Options, h Home) []engine.Step {
 			if o.size().ID != "" {
 				refs = append(refs, samplesImages()...)
 			}
-			if o.ClickHouse == ClickHouseHere && !slices.Contains(refs, clickhouseImage) {
+			if o.Extras.made() > 0 && !slices.Contains(refs, clickhouseImage) {
 				refs = append(refs, clickhouseImage)
 			}
 			miss, err := missingImages(ctx, node, refs)
@@ -184,7 +187,10 @@ func Steps(o Options, h Home) []engine.Step {
 				if err != nil {
 					return engine.Msg{}, err
 				}
-				if has, given, ok := inUse(h); !ok || has != Version || !sameEngines(given, v) {
+				if has, given, ok := inUse(h); !ok || has != Version || !sameExtras(given, v) {
+					if err := h.close(); err != nil {
+						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+					}
 					r.Note(engine.M("note.chart"))
 					if err := installChart(ctx, h, v); err != nil {
 						return engine.Msg{}, engine.Fail("chart_failed", err)
@@ -221,18 +227,27 @@ func Steps(o Options, h Home) []engine.Step {
 			return engine.M("done.open", "url", URL(o.Port)), nil
 		}},
 	}
-	if o.ClickHouse == ClickHouseHere {
-		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
-		steps[i].Needs = append(steps[i].Needs, StepClickHouse)
-		steps = slices.Insert(steps, i, clickhouseStep(h, func() int64 { return memory }))
+	if o.Extras.has(Storage) {
+		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepStorage })
+		steps[i] = storageStep(o, h)
 	}
+	if o.Extras.has(ClickHouse) {
+		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
+		steps[i].Needs = append(steps[i].Needs, ClickHouse)
+		steps = slices.Insert(steps, i, clickhouseStep(o, h, func() int64 { return memory }))
+	}
+	steps = append(steps, connections(o, h, func() int64 { return memory })...)
 	if o.Upgrade { // the sample data stays as it is
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
 		steps[i].Needs = append(steps[i].Needs, StepBackup)
 		return slices.Insert(steps, i, backupStep(h))
 	}
 	if o.size().ID != "" {
-		steps = append(steps, samplesStep(o, h))
+		s := samplesStep(o, h)
+		if len(o.Extras.due(Servers)) > 0 {
+			s.Needs = append(s.Needs, Servers) // a new server restarts what loads the data
+		}
+		steps = append(steps, s)
 	}
 	return steps
 }

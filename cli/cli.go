@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -58,7 +59,7 @@ func Main(args []string) int {
 	fs.StringVar(&a.opts.Email, "email", "", "")
 	fs.IntVar(&a.opts.Port, "port", 0, "")
 	fs.StringVar(&a.opts.Samples, "samples", "", "")
-	fs.StringVar(&a.opts.ClickHouse, "clickhouse", "", "")
+	clickhouse, file := fs.String("clickhouse", "", ""), fs.String("components", "", "")
 	fs.BoolVar(&a.yes, "yes", false, "")
 	fs.BoolVar(&a.plain, "plain", false, "")
 	fs.BoolVar(&a.json, "json", false, "")
@@ -89,7 +90,22 @@ func Main(args []string) int {
 	case help:
 		command = "help"
 	}
-	for _, f := range []string{"name", "samples", "clickhouse"} {
+	if *file != "" {
+		if a.opts.Extras, err = install.ReadExtras(*file); err != nil {
+			return a.fail(err)
+		}
+	}
+	switch *clickhouse {
+	case "", "none":
+	case install.Here: // the one there is nothing to say about
+		if a.opts.Extras == nil {
+			a.opts.Extras = install.Extras{}
+		}
+		a.opts.Extras[install.ClickHouse] = []install.Answers{{"where": install.Here}}
+	default:
+		return a.fail(engine.Fail("extra_choice", nil))
+	}
+	for _, f := range []string{"name", "samples"} {
 		if p := a.opts.Validate()[f]; p != nil {
 			return a.fail(p)
 		}
@@ -115,6 +131,10 @@ func Main(args []string) int {
 		return a.install(ctx)
 	case "upgrade":
 		return a.upgrade(ctx)
+	case "add":
+		return a.add(ctx)
+	case "components":
+		fmt.Fprint(a.out, install.Example(func(k string) string { return a.w.T(k) }))
 	case "ui":
 		return a.ui(ctx)
 	case "status":
@@ -208,13 +228,13 @@ func (a *app) help() {
 	}
 	list(w.T("cli.commands"), [][2]string{
 		{"install", w.T("cli.help_install")}, {"ui", w.T("cli.help_ui")}, {"check", w.T("cli.help_check")},
-		{"upgrade", w.T("cli.help_upgrade", "version", install.Version)},
+		{"upgrade", w.T("cli.help_upgrade", "version", install.Version)}, {"add", w.T("cli.help_add")}, {"components", w.T("cli.help_components")},
 		{"status", w.T("cli.help_status")}, {"stop", w.T("cli.help_stop")}, {"start", w.T("cli.help_start")},
 		{"uninstall", w.T("cli.help_uninstall")}, {"version", w.T("cli.help_version")},
 	})
 	list(w.T("cli.options"), [][2]string{
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
-		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")},
+		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")}, {"--components", w.T("cli.opt_components")},
 		{"--yes", w.T("cli.opt_yes")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
 		{"--json", w.T("cli.opt_json")}, {"--lang", w.T("cli.opt_lang")},
 	})
@@ -247,6 +267,9 @@ func (a *app) speak(lang string) {
 }
 
 func (a *app) install(ctx context.Context) int {
+	if p := install.Refused(a.opts, a.home); p != nil {
+		return a.fail(p)
+	}
 	o, goingOn := install.Settled(a.opts, a.home)
 	if goingOn && a.differs(o) {
 		return a.fail(engine.Fail("already_set", nil, "email", o.Email, "port", o.Port))
@@ -271,8 +294,33 @@ func (a *app) install(ctx context.Context) int {
 			return a.fail(p)
 		}
 	}
+	if p := o.Extras.FirstProblem(); p != nil {
+		return a.fail(p)
+	}
 	a.opts = o
 	return a.operate(ctx, a.w.T("ui.setup_title", "version", install.Version), install.Steps(o, a.home), a.ready)
+}
+
+// add connects components to an installation that is there.
+func (a *app) add(ctx context.Context) int {
+	if o, there := install.Settled(a.opts, a.home); !there {
+		return a.fail(engine.Fail("not_installed", nil))
+	} else if a.said.Extras == nil {
+		if a.yes || a.plain || a.json {
+			fmt.Fprintln(os.Stderr, a.w.T("cli.need_components"))
+			return 2
+		}
+		f, yes, err := newForm(ctx, a.w, o, a.home).add(o.Extras).run()
+		if err != nil {
+			return a.fail(err)
+		}
+		if !yes {
+			a.say("\n  %s\n\n", ink(a.palette().muted, a.w.T("cli.left")))
+			return 1
+		}
+		a.opts.Extras, a.opts.Password = f.Extras, cmp.Or(f.Password, a.opts.Password)
+	}
+	return a.install(ctx)
 }
 
 // differs: an answer was given that is not the installation's, and cannot become so. To
@@ -322,10 +370,30 @@ func (a *app) copyAt(p palette) string {
 func (a *app) operate(ctx context.Context, title string, steps []engine.Step, after func(palette)) int {
 	if a.json {
 		out := json.NewEncoder(a.out)
-		if install.Run(ctx, a.home, steps, func(e engine.Event) { out.Encode(e) }) != nil {
+		code := 0
+		if install.Run(ctx, a.home, steps, func(e engine.Event) {
+			if out.Encode(e); len(e.Without) > 0 {
+				code = 1
+			}
+		}) != nil {
 			return 1
 		}
-		return 0
+		return code
+	}
+	var mu sync.Mutex
+	var without []*engine.Problem // what the installation is there without
+	for i, s := range steps {
+		if s.Optional {
+			steps[i].Do = func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+				m, err := s.Do(ctx, r)
+				if err != nil && ctx.Err() == nil {
+					mu.Lock()
+					defer mu.Unlock()
+					without = append(without, engine.AsProblem(err))
+				}
+				return m, err
+			}
+		}
 	}
 	p, err := a.palette(), error(nil)
 	if a.plain {
@@ -356,6 +424,13 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 		return 1
 	}
 	after(p)
+	for _, pr := range without {
+		a.failed(p, pr)
+	}
+	if len(without) > 0 {
+		a.say("  %s\n\n", ink(p.muted, a.w.T("cli.add_with", "command", a.command("add"))))
+		return 1
+	}
 	return 0
 }
 

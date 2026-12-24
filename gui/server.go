@@ -214,7 +214,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	if whole.Samples == "" || whole.Samples == install.NoSamples {
 		whole.Samples = install.Sizes[0].ID // the page hides that step until it is asked for
 	}
-	whole.ClickHouse = install.ClickHouseHere // and this one
+	whole.Extras = install.Whole() // and these
 	for _, x := range install.Steps(whole, s.home) {
 		plan = append(plan, engine.StepInfo{ID: x.ID, Needs: x.Needs})
 	}
@@ -223,15 +223,21 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	reply(w, http.StatusOK, map[string]any{
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
-		"sizes": install.Sizes, "version": install.Version, "build": s.build, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
-		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "clickhouse": o.ClickHouse, "minPassword": install.MinPassword},
+		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
+		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "minPassword": install.MinPassword},
 		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "keysFile": s.home.KeysFile(),
 	})
 }
 
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 	o := s.options()
-	o.Samples, o.ClickHouse = r.URL.Query().Get("samples"), r.URL.Query().Get("clickhouse") // chosen on the page and not yet ordered
+	o.Samples = r.URL.Query().Get("samples") // chosen on the page and not yet ordered
+	if said := r.URL.Query().Get("extras"); said != "" {
+		var x install.Extras // only what is to be made here: it is what takes memory and disk
+		if json.Unmarshal([]byte(said), &x) == nil {
+			o.Extras = x.Clean()
+		}
+	}
 	o, _ = install.Settled(o, s.home)
 	reply(w, http.StatusOK, install.Checks(r.Context(), o, s.home))
 }
@@ -252,14 +258,14 @@ func (s *Server) keys(w http.ResponseWriter, _ *http.Request) {
 }
 
 type order struct {
-	Action     string `json:"action"`
-	Email      string `json:"email"`
-	Password   string `json:"password"`
-	Port       int    `json:"port"`
-	Samples    string `json:"samples"`
-	ClickHouse string `json:"clickhouse"`
-	Lang       string `json:"lang"`
-	Name       string `json:"name"` // typed again, to uninstall
+	Action   string         `json:"action"`
+	Email    string         `json:"email"`
+	Password string         `json:"password"`
+	Port     int            `json:"port"`
+	Samples  string         `json:"samples"`
+	Extras   install.Extras `json:"extras"` // null: not said
+	Lang     string         `json:"lang"`
+	Name     string         `json:"name"` // typed again, to uninstall
 }
 
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
@@ -281,8 +287,12 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		if ask.Samples != "" {
 			o.Samples = ask.Samples
 		}
-		if ask.ClickHouse != "" {
-			o.ClickHouse = ask.ClickHouse
+		if ask.Extras != nil {
+			o.Extras = ask.Extras.Clean()
+		}
+		if p := install.Refused(o, s.home); p != nil {
+			reply(w, http.StatusUnprocessableEntity, map[string]*engine.Problem{"extras": p})
+			return
 		}
 		if ask.Lang != "" {
 			o.Lang = i18n.Load(ask.Lang).Lang
@@ -294,13 +304,16 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			if o.Email == "" { // «go on» says nothing again
 				o = install.Remembered(o, s.home)
 			}
+		} else {
+			o.Password = cmp.Or(ask.Password, s.given) // the one of now, for what signs in to Tabularia
 		}
 		if bad := o.Validate(); len(bad) > 0 {
 			reply(w, http.StatusUnprocessableEntity, bad)
 			return
 		}
-		s.opts = o
 		steps = install.Steps(o, s.home)
+		o.Extras = nil // from here on they are the installation's, which writes how each went
+		s.opts = o
 	case "upgrade":
 		o, there := install.Settled(s.opts, s.home)
 		if !there {

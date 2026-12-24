@@ -132,21 +132,38 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 		for range sizes {
 			f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 			v := strings.Join(strings.Fields(ansi.Strip(f.View().Content)), " ")
-			if s := sizes[f.size]; !strings.HasSuffix(strings.Split(v, " ClickHouse engine")[0], " GB more disk") || lipgloss.Height(f.View().Content) != height {
+			if s := sizes[f.size]; !strings.HasSuffix(strings.Split(v, " Optional components")[0], " GB more disk") || lipgloss.Height(f.View().Content) != height {
 				t.Errorf("%q at %d columns:\n%s", s.ID, width, f.View().Content)
 			}
 		}
 	}
 	f.width = 80
 	press(f, "enter")
-	if f.at != fClickHouse || f.options().ClickHouse != install.NoClickHouse {
-		t.Fatalf("field %d, ClickHouse %q: none is what one gets without choosing", f.at, f.options().ClickHouse)
+	if v := ansi.Strip(f.View().Content); f.at != fExtras || len(f.options().Extras) != 0 || !strings.Contains(v, "Your own S3 storage") {
+		t.Fatalf("field %d, components %v: none is what one gets without choosing\n%s", f.at, f.options().Extras, v)
 	}
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
-	if v := ansi.Strip(f.View().Content); f.options().ClickHouse != install.ClickHouseHere || !strings.Contains(v, "nothing to fill in") {
-		t.Fatalf("chose %q:\n%s", f.options().ClickHouse, v)
-	}
 	press(f, "enter")
+	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "Nothing to fill in") {
+		t.Fatalf("ClickHouse made here is not the first choice:\n%s", v)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	for range len(f.sheet.questions()) {
+		press(f, "enter")
+	}
+	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "cannot see this storage") {
+		t.Fatalf("a server elsewhere with the storage here:\n%s", v)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	for f.sheet.at > 0 {
+		f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	press(f, "enter")
+	if v := ansi.Strip(f.View().Content); f.sheet != nil || f.options().Extras.Where() != install.Here || !strings.Contains(v, "✓ ClickHouse engine") {
+		t.Fatalf("%v\n%s", f.options().Extras, v)
+	}
+	press(f, "tab")
 	if f.at != fGo {
 		t.Fatalf("stopped at field %d", f.at)
 	}
@@ -174,6 +191,33 @@ func TestTheUninstallWantsTheName(t *testing.T) {
 		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if m.yes != want {
 			t.Errorf("%q: %v", typed, m.yes)
+		}
+	}
+}
+
+func TestAddingAsksOnlyForWhatIsMissing(t *testing.T) {
+	has := install.Extras{install.ClickHouse: {{"where": install.Here}}}
+	f := newForm(t.Context(), i18n.Load("en"), install.Options{Name: "form-test", Port: 18080}, install.Home(t.TempDir())).add(has)
+	for _, s := range f.slots() {
+		if s.c.ID == install.Storage || s.c.ID == install.ClickHouse {
+			t.Errorf("%s is offered to an installation that has it", s.c.ID)
+		}
+	}
+	press(f, "enter", "n", "i", "g", "h", "t", "enter", "enter") // the first is one more server
+	if x := f.options().Extras; f.sheet != nil || len(x[install.Servers]) != 1 || x[install.Servers][0]["name"] != "night" {
+		t.Fatalf("%v\n%s", x, ansi.Strip(f.View().Content))
+	}
+	for _, width := range []int{48, 80} {
+		f.width = width
+		for i := range f.slots() {
+			f.open(f.slots()[i])
+			f.sheet.tried = true
+			for _, l := range strings.Split(f.View().Content, "\n") {
+				if lipgloss.Width(l) > width {
+					t.Errorf("%d columns, a line of %d: %s", width, lipgloss.Width(l), ansi.Strip(l))
+				}
+			}
+			f.sheet = nil
 		}
 	}
 }

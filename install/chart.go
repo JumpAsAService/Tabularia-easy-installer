@@ -43,15 +43,16 @@ func values(o Options, k *Keys, zone string, memory int64) vals {
 	one := func(cpu, mem string) vals {
 		return vals{"replicaCount": 1, "resources": vals{"requests": vals{"cpu": cpu, "memory": mem}}}
 	}
+	s3 := o.storage(k)
 	v := vals{
 		"externalServices": vals{
 			"postgres": vals{"host": "postgres." + depsNS + ".svc.cluster.local"},
 			"redis":    vals{"host": "valkey." + depsNS + ".svc.cluster.local"},
-			"storage":  vals{"endpoint": storageURL, "bucket": storageBucket, "region": "us-east-1"},
+			"storage":  vals{"endpoint": s3["endpoint"], "bucket": s3["bucket"], "region": s3["region"]},
 		},
 		"secrets": vals{
 			"fernetKey": k.Fernet, "jwtSecret": k.JWT, "dbPassword": k.Database,
-			"storageAccessKey": storageUser, "storageSecretKey": k.Storage, "adminPassword": k.AdminPassword,
+			"storageAccessKey": s3["accessKey"], "storageSecretKey": s3["secretKey"], "adminPassword": k.AdminPassword,
 		},
 		"auth": vals{"adminEmail": o.Email},
 		"app":  vals{"timezone": zone},
@@ -68,9 +69,17 @@ func values(o Options, k *Keys, zone string, memory int64) vals {
 		"ingress":         vals{"enabled": false}, // assets/door.yaml does its work
 		"networkPolicy":   vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
 	}
-	if o.ClickHouse == ClickHouseHere {
-		v["externalServices"].(vals)["clickhouse"] = clickhouseValues(memory)
-		v["secrets"].(vals)["clickhousePassword"] = k.ClickHouse
+	if a := o.Extras.one(ClickHouse); a != nil {
+		s := serverOf(a, ClickHouse, s3, k, memory)
+		v["externalServices"].(vals)["clickhouse"] = vals{
+			"enabled": true, "host": s.host, "port": s.port, "secure": s.secure, "database": s.database, "username": s.username,
+			"transport": "s3", "s3Endpoint": s.s3, "s3NamedCollection": s.collection,
+			"maxMemoryUsage": s.query, "maxMemoryUsageForUser": s.user,
+		}
+		v["secrets"].(vals)["clickhousePassword"] = s.password
+	}
+	if o.Extras.has(Registry) { // its images are run by the Container nodes
+		v["containers"] = vals{"enabled": true}
 	}
 	return v
 }
@@ -202,12 +211,13 @@ func inUse(h Home) (string, vals, bool) {
 	return v, given, true
 }
 
-// sameEngines: the release already has the engines these settings ask for. Only this is
+// sameExtras: the release already has the components these settings ask for. Only this is
 // compared: a setting somebody changed by hand is not put back unasked.
-func sameEngines(has, want vals) bool {
+func sameExtras(has, want vals) bool {
 	of := func(v vals) string {
-		s, _ := v["externalServices"].(vals)
-		b, _ := json.Marshal(s["clickhouse"])
+		services, _ := v["externalServices"].(vals)
+		secrets, _ := v["secrets"].(vals)
+		b, _ := json.Marshal([]any{services["clickhouse"], services["storage"], secrets["clickhousePassword"], secrets["storageAccessKey"], secrets["storageSecretKey"], v["containers"]})
 		return string(b)
 	}
 	return of(has) == of(want)

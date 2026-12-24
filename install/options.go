@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"math/big"
 	"net"
 	"net/mail"
@@ -39,14 +40,14 @@ var Version = func() string {
 
 // Options is what a person decides. Everything else is decided here.
 type Options struct {
-	Name       string // of the cluster
-	Port       int    // on this computer
-	Email      string // of the administrator
-	Password   string // empty: one is made
-	Samples    string // how much sample data, a Size; empty: not said, which means none
-	Lang       string // the person's; empty: not said
-	ClickHouse string // NoClickHouse or ClickHouseHere; empty: not said, which means none
-	Upgrade    bool   // from an older version: an installation is not taken to a new one unasked
+	Name     string // of the cluster
+	Port     int    // on this computer
+	Email    string // of the administrator
+	Password string // empty: one is made
+	Samples  string // how much sample data, a Size; empty: not said, which means none
+	Lang     string // the person's; empty: not said
+	Extras   Extras // the optional components; nil: not said
+	Upgrade  bool   // from an older version: an installation is not taken to a new one unasked
 }
 
 const (
@@ -75,9 +76,7 @@ func (o Options) Validate() map[string]*engine.Problem {
 	if o.Samples != "" && o.Samples != NoSamples && o.size().ID == "" {
 		bad["samples"] = engine.Fail("bad_samples", nil)
 	}
-	if !slices.Contains([]string{"", NoClickHouse, ClickHouseHere}, o.ClickHouse) {
-		bad["clickhouse"] = engine.Fail("bad_clickhouse", nil)
-	}
+	maps.Copy(bad, o.Extras.Problems())
 	return bad
 }
 
@@ -140,17 +139,17 @@ func portFree(p int) bool {
 // State is what the installer remembers of an installation: enough to recognise its own
 // cluster, never what was done (the cluster itself says that).
 type State struct {
-	Name       string    `json:"name"`
-	Port       int       `json:"port"`
-	Email      string    `json:"email"`
-	Version    string    `json:"version"`
-	Samples    string    `json:"samples,omitempty"`
-	ClickHouse string    `json:"clickhouse,omitempty"`
-	Lang       string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
-	Backup     string    `json:"backup,omitempty"` // the last copy of the database
-	NodeID     string    `json:"nodeId,omitempty"` // of the container that is the cluster
-	Making     int       `json:"making,omitempty"` // the port of the cluster being created; 0: none is
-	Since      time.Time `json:"since"`
+	Name    string    `json:"name"`
+	Port    int       `json:"port"`
+	Email   string    `json:"email"`
+	Version string    `json:"version"`
+	Samples string    `json:"samples,omitempty"`
+	Lang    string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
+	Backup  string    `json:"backup,omitempty"` // the last copy of the database
+	NodeID  string    `json:"nodeId,omitempty"` // of the container that is the cluster
+	Open    bool      `json:"open,omitempty"`   // Tabularia was never installed in it: the components can still change
+	Making  int       `json:"making,omitempty"` // the port of the cluster being created; 0: none is
+	Since   time.Time `json:"since"`
 }
 
 // gone: the cluster was finished once and is not there any more, and its data with it.
@@ -171,6 +170,16 @@ func (st *State) owns(node *container) bool {
 	return st.NodeID != "" && node.ID == st.NodeID
 }
 
+// close says that Tabularia is about to have data here: what it stands on is settled.
+func (h Home) close() error {
+	st, err := h.State()
+	if err != nil || st == nil || !st.Open {
+		return err
+	}
+	st.Open = false
+	return h.write("state.json", st)
+}
+
 // Settled returns the options of an installation already begun: its cluster has its port
 // and its administrator, and going on means going on with those. The sample data can still
 // be asked for, or given up.
@@ -181,10 +190,24 @@ func Settled(o Options, h Home) (Options, bool) {
 	}
 	o.Port, o.Email = st.Port, st.Email
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
-	if o.ClickHouse = cmp.Or(o.ClickHouse, st.ClickHouse); st.ClickHouse == ClickHouseHere {
-		o.ClickHouse = ClickHouseHere // it can come later, and not go: there are flows that run on it
+	if has, err := h.Extras(); err == nil {
+		o.Extras, _ = settle(has, o.Extras, st.Open)
 	}
 	return o, true
+}
+
+// Refused says why what is asked cannot be done to the installation that is there.
+func Refused(o Options, h Home) *engine.Problem {
+	st, err := h.State()
+	if err != nil || st == nil || st.NodeID == "" {
+		return nil
+	}
+	has, err := h.Extras()
+	if err != nil {
+		return engine.AsProblem(err)
+	}
+	_, p := settle(has, o.Extras, st.Open)
+	return p
 }
 
 // Remembered fills what is not said now with what was said the last time, when that ended
@@ -196,7 +219,9 @@ func Remembered(o Options, h Home) Options {
 	}
 	o.Email, o.Port = cmp.Or(o.Email, st.Email), cmp.Or(o.Port, st.Port)
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
-	o.ClickHouse = cmp.Or(o.ClickHouse, st.ClickHouse)
+	if has, err := h.Extras(); err == nil && o.Extras == nil {
+		o.Extras = has
+	}
 	if k, err := h.Keys(); err == nil && !k.AdminMade {
 		o.Password = cmp.Or(o.Password, k.AdminPassword)
 	}
@@ -230,6 +255,7 @@ func HomeOf(name string) (Home, error) {
 	return Home(filepath.Join(base, name)), nil
 }
 
+func (h Home) name() string         { return filepath.Base(string(h)) }
 func (h Home) file(n string) string { return filepath.Join(string(h), n) }
 func (h Home) Kubeconfig() string   { return h.file("kubeconfig") }
 func (h Home) KeysFile() string     { return h.file("keys.json") }
@@ -242,7 +268,7 @@ func (h Home) State() (*State, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
-		return nil, engine.Fail("state_broken", err, "file", h.file("state.json"), "dir", string(h), "node", nodeName(filepath.Base(string(h))))
+		return nil, engine.Fail("state_broken", err, "file", h.file("state.json"), "dir", string(h), "node", nodeName(h.name()))
 	}
 	return &s, nil
 }

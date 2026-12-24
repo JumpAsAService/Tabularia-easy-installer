@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -301,7 +302,7 @@ func TestAnswersAreRemembered(t *testing.T) {
 	if err := keysStep(t, o, h); err != nil {
 		t.Fatal(err)
 	}
-	if got := Remembered(Options{Name: "test"}, h); got != o {
+	if got := Remembered(Options{Name: "test"}, h); !reflect.DeepEqual(got, o) {
 		t.Errorf("%+v", got)
 	}
 	if got := Remembered(Options{Name: "test", Port: 9000, Email: "bob@example.com"}, h); got.Port != 9000 || got.Email != "bob@example.com" {

@@ -35,6 +35,8 @@ data. To install from a script:
 |---|---|
 | `install` | installs, or completes an installation that was interrupted |
 | `ui` | the same, in the browser |
+| `add` | connects optional components to an installation that is there |
+| `components` | writes an example of the file for `--components` |
 | `upgrade` | takes an installation to the version this installer carries; the data stays |
 | `check` | looks at this computer, changes nothing |
 | `status` | says how the installation is |
@@ -60,16 +62,48 @@ There is none unless you ask, in the form or with `--samples`:
 Tabularia can be used while they arrive, and they keep arriving if you close the installer.
 To add them to an installation that has none: `tabularia-installer install --samples small`.
 
-### ClickHouse, if you want it
+## Optional components
 
-The flows run on DuckDB. With `--clickhouse cluster`, or from the optional settings of the page, the installer
-also creates a ClickHouse server inside the cluster and gives it to Tabularia as one more engine: a user that can do
-only its work, the keys of the storage kept by the server in a named collection, limits that make a large query spill
-to disk. Before Tabularia starts, the server must have read the storage.
+Everything works without them. In the page they are under «Optional components»; in the terminal
+the form asks about each one. All but the storage can also be added later: «Add a component» in
+the page, or
 
-It takes about 1 GB of memory more at rest, and up to a quarter of Docker's memory when it works. It can be added to an
-installation that has none (`tabularia-installer install --clickhouse cluster`). It is not taken away afterwards: there
-may be flows that run on it.
+    tabularia-installer add
+
+| Component | What it is for |
+|---|---|
+| your own S3 storage | the data goes there instead of the storage made in the cluster. Chosen at the start: once there is data in it, it does not change |
+| ClickHouse | one more engine for the flows, besides DuckDB: made here, or a server you have |
+| more ClickHouse servers | each is an engine of its own, to keep heavy work apart |
+| AI | the assistants, with the key of your provider |
+| Git | published flows are written to a branch, or come from it |
+| Docker registry | the flows can run its images, each in its own container |
+
+Each one is really tried, with Tabularia's own code, from inside the cluster: the storage is written and
+read, a ClickHouse server must read a file from the storage by itself. Without the storage or the engine
+the installation stops there, before Tabularia has any data, and lets you change the answers. If one of the others
+does not answer, Tabularia works all the same, and the installer says what was not connected and why.
+
+### ClickHouse: made here, or yours
+
+**Made here** there is nothing to fill in: a user that can do only its work, the keys of the storage kept
+by the server in a named collection, limits that make a large query spill to disk. It takes about 1 GB of
+memory more at rest, and up to a quarter of Docker's memory when it works, shared if there are more.
+In a script: `--clickhouse cluster`.
+
+**A server you have** reads the storage by itself, and cannot see one that lives in this computer's
+cluster: it needs your own S3 storage too, one that both can reach. The installer asks for both.
+
+ClickHouse is not taken away afterwards: there may be flows that run on it.
+
+### From a script
+
+    tabularia-installer components > components.yaml      # every question, with an example
+    AI_APIKEY=… tabularia-installer install --email ada@example.com --yes --components components.yaml
+
+`${NAME}` in the file is read from the environment, so that no key has to be written in it. The keys of what
+was connected afterwards (AI, Git, registry, more servers) are kept by Tabularia, encrypted, and the installer
+forgets them.
 
 ## If something stops it
 

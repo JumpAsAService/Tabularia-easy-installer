@@ -11,6 +11,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -167,6 +168,16 @@ func (k *clients) secret(ctx context.Context, name string, values map[string]str
 		return err
 	}
 	return nil
+}
+
+// setSecret makes a Secret, or gives the one that is there these values.
+func (k *clients) setSecret(ctx context.Context, name string, values map[string]string) error {
+	s := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: name}, StringData: values}
+	_, err := k.CoreV1().Secrets(depsNS).Create(ctx, s, metav1.CreateOptions{FieldManager: manager})
+	if apierrors.IsAlreadyExists(err) {
+		_, err = k.CoreV1().Secrets(depsNS).Update(ctx, s, metav1.UpdateOptions{FieldManager: manager})
+	}
+	return err
 }
 
 // available: the pods asked for are the new ones, they answer, and no old one is left to

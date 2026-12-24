@@ -10,7 +10,7 @@ import (
 
 func withClickHouse() Options {
 	o := opts()
-	o.ClickHouse = ClickHouseHere
+	o.Extras = Extras{ClickHouse: {{"where": Here}}}
 	return o
 }
 
@@ -46,7 +46,7 @@ func TestClickHouseComesBeforeTabularia(t *testing.T) {
 			t.Fatal(err)
 		}
 		app := steps[slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })]
-		if !slices.Contains(app.Needs, StepClickHouse) || upgrade != slices.Contains(app.Needs, StepBackup) {
+		if !slices.Contains(app.Needs, ClickHouse) || upgrade != slices.Contains(app.Needs, StepBackup) {
 			t.Errorf("upgrade %v: Tabularia waits for %v", upgrade, app.Needs)
 		}
 	}
@@ -62,8 +62,8 @@ func TestClickHouseIsSetUpAsTheChartIsTold(t *testing.T) {
 	s := string(b)
 	for _, want := range []string{
 		"<" + clickhouseUser + ">", "<" + collection + ">", "GRANT NAMED COLLECTION ON " + collection + "<",
-		" ON " + clickhouseDB + ".*<", "<access_key_id>" + storageUser + "<", `<secret_access_key from_env=`, `<password from_env=`,
-		"image: " + clickhouseImage + "\n", `memory: "MEMORY"`,
+		" ON " + clickhouseDB + ".*<", `<access_key_id from_env=`, `<secret_access_key from_env=`, `<password from_env=`,
+		"image: " + clickhouseImage + "\n", `memory: "@memory@"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %s", want)
@@ -73,7 +73,7 @@ func TestClickHouseIsSetUpAsTheChartIsTold(t *testing.T) {
 
 func TestClickHouseMemory(t *testing.T) {
 	for docker, want := range map[int64]int64{4 * gb: 2 * gb, 16 * gb: 4 * gb, 256 * gb: 16 * gb} {
-		if got := clickhouseMemory(docker); got != want {
+		if got := clickhouseMemory(docker, 1); got != want {
 			t.Errorf("of %d: %d, want %d", docker, got, want)
 		}
 	}
@@ -88,26 +88,28 @@ func TestClickHouseCanComeLaterAndStays(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.write("state.json", st)
-	if o, _ := Settled(withClickHouse(), h); o.ClickHouse != ClickHouseHere {
+	if o, _ := Settled(withClickHouse(), h); o.Extras.Where() != Here {
 		t.Error("asked for later, and not made")
 	}
-	st.ClickHouse = ClickHouseHere
-	h.write("state.json", st)
-	o := opts()
-	o.ClickHouse = NoClickHouse
-	if o, _ = Settled(o, h); o.ClickHouse != ClickHouseHere {
+	h.write(extrasFile, withClickHouse().Extras)
+	if o, _ := Settled(opts(), h); o.Extras.Where() != Here {
 		t.Error("the engine of flows that are there was taken away")
+	}
+	theirs := opts()
+	theirs.Extras = Extras{ClickHouse: {{"where": Elsewhere, "host": "ch.example.com"}}}
+	if o, _ := Settled(theirs, h); o.Extras.Where() != Here || Refused(theirs, h).Code != "clickhouse_settled" {
+		t.Error("another took its place")
 	}
 
 	a, b := values(opts(), old, "UTC", 0), values(withClickHouse(), old, "UTC", 4*gb)
-	asRead := vals{"externalServices": vals{"clickhouse": vals{}}}
+	asRead := vals{"externalServices": vals{"clickhouse": vals{}, "storage": b["externalServices"].(vals)["storage"]}, "secrets": b["secrets"]}
 	for k, v := range b["externalServices"].(vals)["clickhouse"].(vals) {
 		if n, ok := v.(int64); ok {
 			v = float64(n) // as Helm gives it back
 		}
 		asRead["externalServices"].(vals)["clickhouse"].(vals)[k] = v
 	}
-	if sameEngines(a, b) || !sameEngines(asRead, b) || !sameEngines(a, a) || !sameEngines(nil, a) {
+	if sameExtras(a, b) || !sameExtras(asRead, b) || !sameExtras(a, a) {
 		t.Error("the chart is installed again when it must not, or not when it must")
 	}
 }

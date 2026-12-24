@@ -87,8 +87,9 @@ const (
 
 // StepInfo is a step as the plan shows it.
 type StepInfo struct {
-	ID    string   `json:"id"`
-	Needs []string `json:"needs,omitempty"`
+	ID       string   `json:"id"`
+	Needs    []string `json:"needs,omitempty"`
+	Optional bool     `json:"optional,omitempty"`
 }
 
 // Event is one thing that happened. Seq counts from 1 within a run.
@@ -105,6 +106,7 @@ type Event struct {
 	Already bool       `json:"already,omitempty"`
 	Millis  int64      `json:"millis,omitempty"` // how long the step (or the run) took
 	Steps   []StepInfo `json:"steps,omitempty"`
+	Without []string   `json:"without,omitempty"` // at the finish: the optional steps that failed
 	Problem *Problem   `json:"problem,omitempty"`
 }
 
@@ -132,6 +134,9 @@ type Step struct {
 	// Do does the work and says, in one sentence, what is there now. It must be safe to
 	// run again after an interruption at any point.
 	Do func(ctx context.Context, r *Reporter) (Msg, error)
+	// Optional: the rest is worth having also without it. Its failure is told, and the run
+	// goes on.
+	Optional bool
 }
 
 // ErrStopped is the cause of a run that ended because its context was cancelled.
@@ -193,9 +198,12 @@ func Run(ctx context.Context, steps []Step, sink func(Event)) error {
 		sink(e)
 	}
 
+	optional := map[string]bool{}
+	var without []string
 	plan := make([]StepInfo, len(steps))
 	for i, s := range steps {
-		plan[i] = StepInfo{ID: s.ID, Needs: s.Needs}
+		plan[i] = StepInfo{ID: s.ID, Needs: s.Needs, Optional: s.Optional}
+		optional[s.ID] = s.Optional
 	}
 	emit(Event{Kind: Plan, Steps: plan})
 
@@ -228,6 +236,9 @@ func Run(ctx context.Context, steps []Step, sink func(Event)) error {
 	for launch(); running > 0; launch() {
 		r := <-results
 		running--
+		if r.err != nil && optional[r.id] && !errors.Is(r.err, ErrStopped) {
+			without, r.err = append(without, r.id), nil
+		}
 		if r.err == nil {
 			finished[r.id] = true
 			continue
@@ -238,7 +249,7 @@ func Run(ctx context.Context, steps []Step, sink func(Event)) error {
 		}
 	}
 
-	end := Event{Kind: Finish, Millis: time.Since(began).Milliseconds()}
+	end := Event{Kind: Finish, Millis: time.Since(began).Milliseconds(), Without: without}
 	if first == nil && len(finished) < len(steps) {
 		first = Fail("stopped", ErrStopped)
 	}

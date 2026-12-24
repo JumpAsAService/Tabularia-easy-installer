@@ -1,20 +1,16 @@
 package install
 
 import (
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
-)
-
-// The answers about ClickHouse. The one made here needs no address, no password and no
-// storage to be told: they are this installation's, so they cannot be wrong.
-const (
-	NoClickHouse   = "none"
-	ClickHouseHere = "cluster"
 )
 
 const (
@@ -27,31 +23,65 @@ const (
 	storageBucket   = "tabularia"
 )
 
-// clickhouseMemory is what the server may take: a quarter of what Docker has, and never so
-// little that it does not work or so much that this computer does nothing else.
-func clickhouseMemory(docker int64) int64 {
-	return min(max(docker/4, 2*gb), 16*gb) >> 20 << 20
+// storage of the installation: the person's, or the one made here.
+func (o Options) storage(k *Keys) Answers {
+	if a := o.Extras.one(Storage); a != nil {
+		return a
+	}
+	return Answers{"endpoint": storageURL, "bucket": storageBucket, "region": "us-east-1", "accessKey": storageUser, "secretKey": k.Storage}
 }
 
-// clickhouseValues are the engine's settings. With a limit for each query Tabularia has the
-// server spill to disk (grace_hash for the joins) instead of running out of memory.
-func clickhouseValues(memory int64) vals {
-	return vals{
-		"enabled": true, "host": "clickhouse." + depsNS + ".svc.cluster.local", "port": 8123, "secure": false,
-		"database": clickhouseDB, "username": clickhouseUser,
-		"transport": "s3", "s3Endpoint": storageURL, "s3NamedCollection": collection,
-		"maxMemoryUsage": memory / 3, "maxMemoryUsageForUser": memory * 2 / 3,
+// made counts the ClickHouse servers to make here.
+func (x Extras) made() (n int) {
+	for _, id := range []string{ClickHouse, Servers} {
+		for _, a := range x[id] {
+			if a["where"] == Here {
+				n++
+			}
+		}
 	}
+	return n
+}
+
+// clickhouseMemory is what each of n servers may take: a quarter of what Docker has when it
+// is one, less than half all together, and never so little that it does not work or so much
+// that this computer does nothing else.
+func clickhouseMemory(docker int64, n int) int64 {
+	return min(max(docker/int64(2+2*n), 2*gb), 16*gb) >> 20 << 20
+}
+
+// connection to a ClickHouse server, as Tabularia wants it.
+type connection struct {
+	host, database, username, password, s3, collection string
+	port                                               int
+	secure                                             bool
+	query, user                                        int64 // the most memory: one query, all of them
+}
+
+// serverOf gives the connection to a server: one made here, called name, or the person's.
+// With a limit for each query Tabularia has the server spill to disk (grace_hash for the
+// joins) instead of running out of memory.
+func serverOf(a Answers, name string, s3 Answers, k *Keys, memory int64) connection {
+	if a["where"] == Here {
+		return connection{host: name + "." + depsNS + ".svc.cluster.local", port: 8123, database: clickhouseDB, username: clickhouseUser, password: k.ClickHouse,
+			s3: s3["endpoint"], collection: collection, query: memory / 3, user: memory * 2 / 3}
+	}
+	port, _ := strconv.Atoi(a["port"])
+	size, _ := strconv.ParseInt(a["memory"], 10, 64)
+	return connection{host: a["host"], port: port, secure: a["secure"] == "true", database: a["database"], username: a["username"], password: a["password"],
+		s3: cmp.Or(a["s3Endpoint"], s3["endpoint"]), collection: a["collection"], query: size * gb / 3, user: size * gb * 2 / 3}
 }
 
 // clickhouseTry reads the storage as Tabularia will: that user, those keys. It asks for a
 // file that is not there, and leaves nothing behind.
-const clickhouseTry = "SELECT count() FROM s3(" + collection + ", url = '" + storageURL + "/" + storageBucket + "/**.tabularia-installer', format = 'LineAsString', structure = 'line String')"
+func clickhouseTry(s3 Answers) string {
+	return "SELECT count() FROM s3(" + collection + ", url = '" + strings.TrimRight(s3["endpoint"], "/") + "/" + s3["bucket"] + "/**.tabularia-installer', format = 'LineAsString', structure = 'line String')"
+}
 
-// clickhouseStep brings the server up, already set up (assets/clickhouse.yaml), and has it
-// read the storage.
-func clickhouseStep(h Home, memory func() int64) engine.Step {
-	return engine.Step{ID: StepClickHouse, Needs: []string{StepStorage}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+// clickhouseStep has the engine there before Tabularia looks for it: made here, or the
+// person's, which must see the same storage.
+func clickhouseStep(o Options, h Home, memory func() int64) engine.Step {
+	return engine.Step{ID: ClickHouse, Needs: []string{StepStorage}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 		k, err := connect(h)
 		if err != nil {
 			return engine.Msg{}, err
@@ -60,25 +90,46 @@ func clickhouseStep(h Home, memory func() int64) engine.Step {
 		if err != nil {
 			return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
 		}
-		if err := k.secret(ctx, "clickhouse", map[string]string{"password": keys.ClickHouse, "storage-key": keys.Storage}); err != nil {
+		a, s3 := o.Extras.one(ClickHouse), o.storage(keys)
+		if a["where"] == Here {
+			if err := k.makeClickHouse(ctx, r, ClickHouse, s3, keys, memory()); err != nil {
+				return engine.Msg{}, err
+			}
+			return engine.M("done.clickhouse"), nil
+		}
+		r.Note(engine.M("note.clickhouse_try"))
+		s := serverOf(a, ClickHouse, s3, keys, 0)
+		version, err := k.try(ctx, s3, &s)
+		if err != nil {
 			return engine.Msg{}, err
 		}
-		r.Note(engine.M("note.service"))
-		if err := k.apply(ctx, "clickhouse.yaml", "MEMORY", strconv.FormatInt(memory()>>20, 10)+"Mi"); err != nil {
-			return engine.Msg{}, err
-		}
-		if err := k.waitFor(ctx, depsNS, "app=clickhouse", 15*time.Minute, func(int, int, []string) {}); err != nil {
-			return engine.Msg{}, err
-		}
-		r.Note(engine.M("note.clickhouse_storage"))
-		if err := k.inPod(ctx, "clickhouse", nil, io.Discard, "clickhouse-client", "--query", "CREATE DATABASE IF NOT EXISTS "+clickhouseDB); err != nil {
-			return engine.Msg{}, engine.Fail("clickhouse_setup", err)
-		}
-		// the password goes in from the standard input: a command line is there for all to read
-		try := `read -r CLICKHOUSE_PASSWORD; export CLICKHOUSE_PASSWORD; exec clickhouse-client --user "$1" --query "$2"`
-		if err := k.inPod(ctx, "clickhouse", strings.NewReader(keys.ClickHouse+"\n"), io.Discard, "sh", "-c", try, "sh", clickhouseUser, clickhouseTry); err != nil {
-			return engine.Msg{}, engine.Fail("clickhouse_storage", err)
-		}
-		return engine.M("done.clickhouse"), nil
+		return engine.M("done.clickhouse_theirs", "version", version), nil
 	}}
+}
+
+// makeClickHouse brings a server up, already set up (assets/clickhouse.yaml), and has it
+// read the storage.
+func (k *clients) makeClickHouse(ctx context.Context, r *engine.Reporter, name string, s3 Answers, keys *Keys, memory int64) error {
+	secret := map[string]string{"password": keys.ClickHouse, "storage-user": s3["accessKey"], "storage-key": s3["secretKey"]}
+	if err := k.setSecret(ctx, "clickhouse", secret); err != nil {
+		return err
+	}
+	r.Note(engine.M("note.service"))
+	print := sha256.Sum256([]byte(s3["accessKey"] + "\n" + s3["secretKey"])) // other keys start it again
+	if err := k.apply(ctx, "clickhouse.yaml", "@name@", name, "@memory@", strconv.FormatInt(memory>>20, 10)+"Mi", "@keys@", hex.EncodeToString(print[:8])); err != nil {
+		return err
+	}
+	if err := k.waitFor(ctx, depsNS, "app="+name, 15*time.Minute, func(int, int, []string) {}); err != nil {
+		return err
+	}
+	r.Note(engine.M("note.clickhouse_storage"))
+	if err := k.exec(ctx, name, "clickhouse", nil, io.Discard, "clickhouse-client", "--query", "CREATE DATABASE IF NOT EXISTS "+clickhouseDB); err != nil {
+		return engine.Fail("clickhouse_setup", err)
+	}
+	// the password goes in from the standard input: a command line is there for all to read
+	try := `read -r CLICKHOUSE_PASSWORD; export CLICKHOUSE_PASSWORD; exec clickhouse-client --user "$1" --query "$2"`
+	if err := k.exec(ctx, name, "clickhouse", strings.NewReader(keys.ClickHouse+"\n"), io.Discard, "sh", "-c", try, "sh", clickhouseUser, clickhouseTry(s3)); err != nil {
+		return engine.Fail("clickhouse_storage", err)
+	}
+	return nil
 }

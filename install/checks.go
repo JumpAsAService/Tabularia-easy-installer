@@ -59,7 +59,8 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 			size = Size{}
 		}
 	}
-	if o.ClickHouse == ClickHouseHere && (st == nil || st.ClickHouse != ClickHouseHere) {
+	has, _ := h.Extras()
+	for range o.Extras.made() - has.made() { // the ClickHouse servers to come
 		needDisk, wantDisk, freeMem = needDisk+gb, wantDisk+2*gb, freeMem+gb
 	}
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}

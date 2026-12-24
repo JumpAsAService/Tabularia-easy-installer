@@ -42,7 +42,7 @@ func TestTheLanguagesSayTheSameThings(t *testing.T) {
 func TestKeysAndCodeMatch(t *testing.T) {
 	en := Load("en")
 	literal := regexp.MustCompile(`["'\x60]((?:step|about|found|note|done|ui|cli|problem)\.[a-z_.]+)["'\x60]`)
-	code := regexp.MustCompile(`\bFail\("([a-z_]+)"|code :?= "([a-z_]+)"`)
+	code := regexp.MustCompile(`\bFail\("([a-z0-9_]+)"|code :?= "([a-z_]+)"|wrong\(.+, "(extra_[a-z]+)"\)`)
 	used := map[string]bool{}
 	filepath.WalkDir("..", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || strings.HasSuffix(p, "_test.go") || !slices.Contains([]string{".go", ".js", ".html"}, filepath.Ext(p)) {
@@ -53,7 +53,7 @@ func TestKeysAndCodeMatch(t *testing.T) {
 			used[f[1]] = true
 		}
 		for _, f := range code.FindAllStringSubmatch(string(b), -1) {
-			used["problem."+f[1]+f[2]+".title"], used["problem."+f[1]+f[2]+".fix"] = true, true
+			used["problem."+f[1]+f[2]+f[3]+".title"], used["problem."+f[1]+f[2]+f[3]+".fix"] = true, true
 		}
 		return nil
 	})
@@ -63,7 +63,7 @@ func TestKeysAndCodeMatch(t *testing.T) {
 		}
 	}
 	for k := range en.Text {
-		if used[k] || strings.HasPrefix(k, "step.") || strings.HasPrefix(k, "about.") || strings.HasPrefix(k, "brief.") || strings.HasPrefix(k, "size.") || strings.HasPrefix(k, "samples.") {
+		if used[k] || strings.HasPrefix(k, "step.") || strings.HasPrefix(k, "about.") || strings.HasPrefix(k, "brief.") || strings.HasPrefix(k, "size.") || strings.HasPrefix(k, "samples.") || strings.HasPrefix(k, "extra.") {
 			continue // named by the ID of a step or a size, or by a state
 		}
 		t.Errorf("%s is written and never used", k)

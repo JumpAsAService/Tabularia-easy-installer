@@ -236,6 +236,56 @@ func TestState(t *testing.T) {
 	}
 }
 
+// The page draws its questions from what the server says, and each wrong answer comes back
+// under its own question; a secret never comes back at all.
+func TestTheOptionalComponents(t *testing.T) {
+	s, c, at := serve(t)
+	res, err := c.Get(at + "/api/state?lang=en")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var state struct {
+		Text       map[string]string
+		Components []install.Component
+	}
+	if err := json.NewDecoder(res.Body).Decode(&state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Components) != len(install.Components) {
+		t.Fatalf("%d components reach the page, of %d", len(state.Components), len(install.Components))
+	}
+	for _, x := range state.Components {
+		for _, k := range []string{"extra." + x.ID, "extra." + x.ID + ".about"} {
+			if state.Text[k] == "" {
+				t.Errorf("%s is not written", k)
+			}
+		}
+		for _, f := range x.Fields {
+			if state.Text["extra."+f.ID] == "" {
+				t.Errorf("extra.%s is not written", f.ID)
+			}
+		}
+	}
+
+	const secret = "a-key-nobody-should-see"
+	code, answer := post(t, c, at+"/api/run", at, `{"action":"install","email":"ada@example.com","port":18099,"extras":{
+		"ai":[{"kind":"openai_compatible","apiKey":"`+secret+`"}],
+		"clickhouse":[{"where":"cluster"}],
+		"servers":[{"name":"night","where":"external","password":"`+secret+`"}]}}`)
+	var bad map[string]engine.Problem
+	json.Unmarshal([]byte(answer), &bad)
+	if code != http.StatusUnprocessableEntity || bad["ai.baseUrl"].Code == "" || bad["servers.0.host"].Code == "" {
+		t.Errorf("%d %s", code, answer)
+	}
+	if _, wrong := bad["ai.apiKey"]; wrong || strings.Contains(answer, secret) {
+		t.Errorf("a good answer was refused, or a secret came back: %s", answer)
+	}
+	if s.running {
+		t.Error("a refused order started something")
+	}
+}
+
 func TestTheScriptsOfThePageAreWhole(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

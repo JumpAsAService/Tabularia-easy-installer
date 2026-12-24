@@ -1,0 +1,300 @@
+package cli
+
+import (
+	"maps"
+	"slices"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/install"
+)
+
+// slot is one thing the row of the components can stand on: a component, or one more of
+// those there can be many of.
+type slot struct {
+	c  install.Component
+	at int // among its answers; as many as they are for one more
+}
+
+// slots are what can be filled in. What the installation has already, and cannot be asked
+// again, is not offered.
+func (f *form) slots() []slot {
+	var out []slot
+	for _, c := range install.Components {
+		if f.adding && (c.First || c.ID == install.ClickHouse && f.has[c.ID]) {
+			continue
+		}
+		n := len(f.extras[c.ID])
+		for i := range n {
+			out = append(out, slot{c, i})
+		}
+		if n == 0 || n < c.Many {
+			out = append(out, slot{c, n})
+		}
+	}
+	return out
+}
+
+func (f *form) slotName(s slot) string {
+	name := f.w.T("extra." + s.c.ID)
+	if a := f.answersOf(s); a != nil {
+		if s.c.Many > 0 {
+			name += " · " + a["name"]
+		}
+		return "✓ " + name
+	}
+	return name
+}
+
+func (f *form) answersOf(s slot) install.Answers {
+	if s.at < len(f.extras[s.c.ID]) {
+		return f.extras[s.c.ID][s.at]
+	}
+	return nil
+}
+
+// extrasAbout is what the chosen component is for, and which ones there will be.
+func (f *form) extrasAbout(width int) string {
+	var about []string
+	all := f.slots()
+	for _, s := range all {
+		about = append(about, f.w.T("extra."+s.c.ID+".about"))
+	}
+	return tallest(about, min(f.slot, len(all)-1), width)
+}
+
+// chosenExtras lists the components asked for, for the form once it is over.
+func (f *form) chosenExtras() string {
+	var names []string
+	for _, c := range install.Components {
+		if n := len(f.extras[c.ID]); n > 0 {
+			names = append(names, f.w.T("extra."+c.ID))
+		}
+	}
+	if len(names) == 0 {
+		return ink(f.p.muted, f.w.T("ui.extras_none"))
+	}
+	return strings.Join(names, ", ")
+}
+
+// sheet asks the questions of one component, in the place of the form.
+type sheet struct {
+	slot
+	f      *form
+	a      install.Answers
+	inputs map[string]*textinput.Model
+	at     int
+	tried  bool
+}
+
+func (f *form) open(s slot) tea.Cmd {
+	sh := &sheet{slot: s, f: f, a: install.Answers{}, inputs: map[string]*textinput.Model{}}
+	maps.Copy(sh.a, f.answersOf(s))
+	for _, q := range s.c.Fields {
+		if sh.a[q.ID] == "" && f.answersOf(s) == nil {
+			sh.a[q.ID] = q.Default
+		}
+		if q.Kind == "choice" || q.Kind == "yes" {
+			continue
+		}
+		t := textinput.New()
+		t.Prompt, t.Placeholder = "", q.Example
+		t.SetWidth(44)
+		t.SetValue(sh.a[q.ID])
+		if q.Kind == "secret" {
+			t.EchoMode, t.EchoCharacter = textinput.EchoPassword, '•'
+		}
+		dress(&t, f.p)
+		sh.inputs[q.ID] = &t
+	}
+	f.sheet = sh
+	return sh.focus(0)
+}
+
+// questions are those that make sense with the answers so far.
+func (s *sheet) questions() []install.Field {
+	return slices.DeleteFunc(slices.Clone(s.c.Fields), func(q install.Field) bool { return !q.Asked(s.a) })
+}
+
+func (s *sheet) focus(to int) tea.Cmd {
+	qs := s.questions()
+	for _, t := range s.inputs {
+		t.Blur()
+	}
+	s.at = min(max(to, 0), len(qs)-1)
+	if t := s.inputs[qs[s.at].ID]; t != nil {
+		return t.Focus()
+	}
+	return nil
+}
+
+// asked are the answers of the form with these among them.
+func (s *sheet) asked() install.Extras {
+	x := install.Extras{}
+	for id, list := range s.f.extras {
+		x[id] = slices.Clone(list)
+	}
+	a := maps.Clone(s.a)
+	if s.slot.at < len(x[s.c.ID]) {
+		x[s.c.ID][s.slot.at] = a
+	} else {
+		x[s.c.ID] = append(x[s.c.ID], a)
+	}
+	return x.Clean()
+}
+
+// problems of this component alone, by field.
+func (s *sheet) problems() map[string]*engine.Problem {
+	x := s.asked()
+	if s.f.adding { // what the installation has counts too
+		for id := range s.f.has {
+			if len(x[id]) == 0 {
+				x[id] = s.f.stored[id]
+			}
+		}
+	}
+	out := map[string]*engine.Problem{}
+	at := s.c.ID + "."
+	if s.c.Many > 0 {
+		at += string(rune('0'+s.slot.at)) + "."
+	}
+	for k, p := range x.Problems() {
+		if f, ok := strings.CutPrefix(k, at); ok {
+			out[f] = p
+		} else if k == s.c.ID {
+			out[s.c.Fields[0].ID] = p
+		}
+	}
+	return out
+}
+
+func (s *sheet) key(msg tea.KeyPressMsg) tea.Cmd {
+	qs := s.questions()
+	q := qs[s.at]
+	switch msg.String() {
+	case "ctrl+c":
+		s.f.over = true
+		return tea.Quit
+	case "esc":
+		s.f.sheet = nil
+		return nil
+	case "ctrl+d":
+		if s.slot.at < len(s.f.extras[s.c.ID]) {
+			s.f.extras[s.c.ID] = slices.Delete(slices.Clone(s.f.extras[s.c.ID]), s.slot.at, s.slot.at+1)
+			if len(s.f.extras[s.c.ID]) == 0 {
+				delete(s.f.extras, s.c.ID)
+			}
+		}
+		s.f.sheet = nil
+		return s.f.look()
+	case "tab", "down":
+		return s.focus(s.at + 1)
+	case "shift+tab", "up":
+		return s.focus(s.at - 1)
+	case "left", "right", "space":
+		if all := choices(q); all != nil {
+			step := 1
+			if msg.String() == "left" {
+				step = -1
+			}
+			if to := slices.Index(all, s.a[q.ID]) + step; to >= 0 && to < len(all) {
+				s.a[q.ID] = all[to]
+			}
+			return nil
+		}
+	case "enter":
+		if s.at < len(qs)-1 {
+			return s.focus(s.at + 1)
+		}
+		s.tried = true
+		if bad := s.problems(); len(bad) > 0 {
+			return s.focus(max(0, slices.IndexFunc(qs, func(q install.Field) bool { return bad[q.ID] != nil })))
+		}
+		s.f.extras, s.f.sheet = s.asked(), nil
+		return s.f.look() // a server made here wants its own disk and memory
+	}
+	return s.typed(msg)
+}
+
+func (s *sheet) typed(msg tea.Msg) tea.Cmd {
+	q := s.questions()[s.at]
+	t := s.inputs[q.ID]
+	if t == nil {
+		return nil
+	}
+	var cmd tea.Cmd
+	*t, cmd = t.Update(msg)
+	s.a[q.ID] = t.Value()
+	return cmd
+}
+
+func choices(q install.Field) []string {
+	if q.Kind == "yes" {
+		return []string{"true", "false"}
+	}
+	return q.Choices
+}
+
+func (s *sheet) view(width int) string {
+	w, p := s.f.w, s.f.p
+	var b strings.Builder
+	b.WriteString("\n" + indent(header(p, w.T("extra."+s.c.ID)), 2) + "\n")
+	b.WriteString(indent(ink(p.muted, wrap(w.T("extra."+s.c.ID+".about"), width-7)), 7) + "\n\n")
+	qs, col := s.questions(), 0
+	for _, q := range qs {
+		col = max(col, min(30, lipgloss.Width(w.T("extra."+q.ID))))
+	}
+	var bad map[string]*engine.Problem
+	if s.tried {
+		bad = s.problems()
+	}
+	room := width - col - 8
+	for i, q := range qs {
+		here := i == s.at
+		label := cut(w.T("extra."+q.ID), col)
+		mark, name := " ", ink(p.muted, pad(label, col))
+		if here {
+			mark, name = ink(p.accent, "▌"), bold(pad(label, col))
+		}
+		value := ""
+		if all := choices(q); all != nil {
+			names := []string{w.T("cli.yes"), w.T("cli.no")}
+			if q.Kind == "choice" {
+				names = nil
+				for _, c := range all {
+					names = append(names, w.T("extra."+q.ID+"."+c))
+				}
+			}
+			value = s.f.choice(names, max(0, slices.Index(all, s.a[q.ID])), here, room)
+		} else {
+			s.inputs[q.ID].SetWidth(max(12, min(44, room-1)))
+			value = s.inputs[q.ID].View()
+		}
+		b.WriteString("  " + mark + " " + name + "  " + value + "\n")
+		under := ""
+		switch {
+		case bad[q.ID] != nil:
+			pr := *bad[q.ID]
+			if pr.Code == "extra_missing" {
+				pr.Args = map[string]any{"name": w.T("extra." + q.ID)}
+			}
+			title, fix := w.Problem(&pr)
+			under = ink(p.bad, wrap(title+". "+fix, room))
+		case here && q.Kind == "choice":
+			under = ink(p.muted, wrap(w.Maybe("extra."+q.ID+"."+s.a[q.ID]+".about"), room))
+		case here:
+			hint := w.Maybe("extra." + q.ID + ".about")
+			if q.Optional && hint == "" {
+				hint = w.T("ui.extras_optional")
+			}
+			under = ink(p.muted, wrap(hint, room))
+		}
+		b.WriteString(strings.TrimRight(indent(under, col+6), " ") + "\n")
+	}
+	b.WriteString("\n" + indent(ink(p.muted, wrap(w.T("cli.keys_extra"), width-4)), 2) + "\n")
+	return b.String()
+}
