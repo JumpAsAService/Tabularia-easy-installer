@@ -214,6 +214,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	if whole.Samples == "" || whole.Samples == install.NoSamples {
 		whole.Samples = install.Sizes[0].ID // the page hides that step until it is asked for
 	}
+	whole.ClickHouse = install.ClickHouseHere // and this one
 	for _, x := range install.Steps(whole, s.home) {
 		plan = append(plan, engine.StepInfo{ID: x.ID, Needs: x.Needs})
 	}
@@ -223,14 +224,14 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]any{
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
 		"sizes": install.Sizes, "version": install.Version, "build": s.build, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
-		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "minPassword": install.MinPassword},
+		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "clickhouse": o.ClickHouse, "minPassword": install.MinPassword},
 		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "keysFile": s.home.KeysFile(),
 	})
 }
 
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 	o := s.options()
-	o.Samples = r.URL.Query().Get("samples") // chosen on the page and not yet ordered
+	o.Samples, o.ClickHouse = r.URL.Query().Get("samples"), r.URL.Query().Get("clickhouse") // chosen on the page and not yet ordered
 	o, _ = install.Settled(o, s.home)
 	reply(w, http.StatusOK, install.Checks(r.Context(), o, s.home))
 }
@@ -251,13 +252,14 @@ func (s *Server) keys(w http.ResponseWriter, _ *http.Request) {
 }
 
 type order struct {
-	Action   string `json:"action"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Port     int    `json:"port"`
-	Samples  string `json:"samples"`
-	Lang     string `json:"lang"`
-	Name     string `json:"name"` // typed again, to uninstall
+	Action     string `json:"action"`
+	Email      string `json:"email"`
+	Password   string `json:"password"`
+	Port       int    `json:"port"`
+	Samples    string `json:"samples"`
+	ClickHouse string `json:"clickhouse"`
+	Lang       string `json:"lang"`
+	Name       string `json:"name"` // typed again, to uninstall
 }
 
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
@@ -278,6 +280,9 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		o := s.opts
 		if ask.Samples != "" {
 			o.Samples = ask.Samples
+		}
+		if ask.ClickHouse != "" {
+			o.ClickHouse = ask.ClickHouse
 		}
 		if ask.Lang != "" {
 			o.Lang = i18n.Load(ask.Lang).Lang

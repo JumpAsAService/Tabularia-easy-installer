@@ -39,13 +39,14 @@ var Version = func() string {
 
 // Options is what a person decides. Everything else is decided here.
 type Options struct {
-	Name     string // of the cluster
-	Port     int    // on this computer
-	Email    string // of the administrator
-	Password string // empty: one is made
-	Samples  string // how much sample data, a Size; empty: not said, which means none
-	Lang     string // the person's; empty: not said
-	Upgrade  bool   // from an older version: an installation is not taken to a new one unasked
+	Name       string // of the cluster
+	Port       int    // on this computer
+	Email      string // of the administrator
+	Password   string // empty: one is made
+	Samples    string // how much sample data, a Size; empty: not said, which means none
+	Lang       string // the person's; empty: not said
+	ClickHouse string // NoClickHouse or ClickHouseHere; empty: not said, which means none
+	Upgrade    bool   // from an older version: an installation is not taken to a new one unasked
 }
 
 const (
@@ -73,6 +74,9 @@ func (o Options) Validate() map[string]*engine.Problem {
 	}
 	if o.Samples != "" && o.Samples != NoSamples && o.size().ID == "" {
 		bad["samples"] = engine.Fail("bad_samples", nil)
+	}
+	if !slices.Contains([]string{"", NoClickHouse, ClickHouseHere}, o.ClickHouse) {
+		bad["clickhouse"] = engine.Fail("bad_clickhouse", nil)
 	}
 	return bad
 }
@@ -136,16 +140,17 @@ func portFree(p int) bool {
 // State is what the installer remembers of an installation: enough to recognise its own
 // cluster, never what was done (the cluster itself says that).
 type State struct {
-	Name    string    `json:"name"`
-	Port    int       `json:"port"`
-	Email   string    `json:"email"`
-	Version string    `json:"version"`
-	Samples string    `json:"samples,omitempty"`
-	Lang    string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
-	Backup  string    `json:"backup,omitempty"` // the last copy of the database
-	NodeID  string    `json:"nodeId,omitempty"` // of the container that is the cluster
-	Making  int       `json:"making,omitempty"` // the port of the cluster being created; 0: none is
-	Since   time.Time `json:"since"`
+	Name       string    `json:"name"`
+	Port       int       `json:"port"`
+	Email      string    `json:"email"`
+	Version    string    `json:"version"`
+	Samples    string    `json:"samples,omitempty"`
+	ClickHouse string    `json:"clickhouse,omitempty"`
+	Lang       string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
+	Backup     string    `json:"backup,omitempty"` // the last copy of the database
+	NodeID     string    `json:"nodeId,omitempty"` // of the container that is the cluster
+	Making     int       `json:"making,omitempty"` // the port of the cluster being created; 0: none is
+	Since      time.Time `json:"since"`
 }
 
 // gone: the cluster was finished once and is not there any more, and its data with it.
@@ -176,6 +181,9 @@ func Settled(o Options, h Home) (Options, bool) {
 	}
 	o.Port, o.Email = st.Port, st.Email
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
+	if o.ClickHouse = cmp.Or(o.ClickHouse, st.ClickHouse); st.ClickHouse == ClickHouseHere {
+		o.ClickHouse = ClickHouseHere // it can come later, and not go: there are flows that run on it
+	}
 	return o, true
 }
 
@@ -188,6 +196,7 @@ func Remembered(o Options, h Home) Options {
 	}
 	o.Email, o.Port = cmp.Or(o.Email, st.Email), cmp.Or(o.Port, st.Port)
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
+	o.ClickHouse = cmp.Or(o.ClickHouse, st.ClickHouse)
 	if k, err := h.Keys(); err == nil && !k.AdminMade {
 		o.Password = cmp.Or(o.Password, k.AdminPassword)
 	}
@@ -200,6 +209,7 @@ type Keys struct {
 	JWT           string `json:"sessionKey"`
 	Database      string `json:"databasePassword"`
 	Storage       string `json:"storagePassword"`
+	ClickHouse    string `json:"clickhousePassword,omitempty"` // since 1.5.5: older installations get one when they ask for the server
 	AdminPassword string `json:"administratorPassword"`
 	AdminMade     bool   `json:"administratorPasswordGenerated"`
 }
@@ -247,11 +257,11 @@ func (h Home) Keys() (*Keys, error) {
 	}
 	b, no := os.ReadFile(h.ValuesFile())
 	var v struct {
-		Secrets struct{ FernetKey, JWTSecret, DBPassword, StorageSecretKey, AdminPassword string }
+		Secrets struct{ FernetKey, JWTSecret, DBPassword, StorageSecretKey, ClickhousePassword, AdminPassword string }
 	}
 	if no == nil && yaml.Unmarshal(b, &v) == nil && v.Secrets.FernetKey != "" {
 		s := v.Secrets
-		return &Keys{Fernet: s.FernetKey, JWT: s.JWTSecret, Database: s.DBPassword, Storage: s.StorageSecretKey, AdminPassword: s.AdminPassword, AdminMade: madeHere.MatchString(s.AdminPassword)}, nil
+		return &Keys{Fernet: s.FernetKey, JWT: s.JWTSecret, Database: s.DBPassword, Storage: s.StorageSecretKey, ClickHouse: s.ClickhousePassword, AdminPassword: s.AdminPassword, AdminMade: madeHere.MatchString(s.AdminPassword)}, nil
 	}
 	return nil, cmp.Or(err, errors.New("keys.json: no keys in it"))
 }
@@ -316,6 +326,7 @@ func NewKeys(adminPassword string) *Keys {
 		JWT:           hex.EncodeToString(random(32)),
 		Database:      hex.EncodeToString(random(24)),
 		Storage:       hex.EncodeToString(random(24)),
+		ClickHouse:    hex.EncodeToString(random(24)),
 		AdminPassword: adminPassword,
 	}
 	if adminPassword == "" {

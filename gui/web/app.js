@@ -171,7 +171,7 @@ let looked = 0
 async function look(quiet) {
   const mine = ++looked
   if (!quiet) { checks = null; render() }
-  const { data } = await call(`/api/checks?samples=${answers.samples}`)
+  const { data } = await call(`/api/checks?samples=${answers.samples}&clickhouse=${answers.clickhouse}`)
   if (mine !== looked) return // the answer to an earlier question
   checks = data
   render()
@@ -188,7 +188,7 @@ async function act(action, more = {}) {
 const looks = {
   checks: ['list-checks', '#38bdf8'], keys: ['key-round', '#a78bfa'], cluster: ['boxes', '#38bdf8'],
   images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
-  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'],
+  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'], clickhouse: ['database', '#f59e0b'],
   stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
 const nodes = new Map()
@@ -199,8 +199,10 @@ function steps() {
   if (run?.action === 'uninstall' && !run.end) return [...run.steps.values()]
   if (['install', 'upgrade'].includes(run?.action) && run.end) return [...run.steps.values()]
   const there = ['running', 'starting'].includes(S.status.phase)
-  const wants = view() === 'setup' ? answers.samples : S.options.samples
-  return S.plan.filter((p) => p.id !== 'samples' || (wants && wants !== 'none')).map((p) => ({ ...p, needs: p.needs ?? [], state: there ? 'done' : 'waiting', quiet: true }))
+  const wants = view() === 'setup' ? answers : S.options
+  const plan = S.plan.filter((p) => !['samples', 'clickhouse'].includes(p.id) || (wants[p.id] && wants[p.id] !== 'none'))
+  const drawn = new Set(plan.map((p) => p.id))
+  return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: there ? 'done' : 'waiting', quiet: true }))
 }
 
 function depth(list) {
@@ -224,6 +226,8 @@ function place(list, width, height) {
       const here = list.filter((s) => col.get(s.id) === c)
       here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H, tight: w < 126 }))
     }
+    // beside the storage it reads: in the middle, the edges of others would seem to end there
+    if (spots.has('clickhouse') && spots.has('storage')) spots.get('clickhouse').y = spots.get('storage').y
     return { spots, height: full, across: true }
   }
   // downwards: a trunk on the left, and the steps that go on together as its branches
@@ -298,6 +302,7 @@ function drawEdges(list, spots, across, width, height) {
   const by = new Map(list.map((s) => [s.id, s])), want = new Map()
   for (const s of list) for (const n of s.needs) {
     if (s.id === 'samples' && n === 'door') continue // the edge from Tabularia is enough
+    if (s.id === 'app' && n === 'storage' && by.has('clickhouse')) continue // and here the one through ClickHouse
     const a = spots.get(n), b = spots.get(s.id)
     if (!a || !b) continue
     let d
@@ -429,7 +434,8 @@ function checksList() {
 }
 
 // the answers, kept while the page changes around them
-const answers = { email: '', password: '', port: '', samples: '' }
+const answers = { email: '', password: '', port: '', samples: '', clickhouse: '' }
+let more = false // the optional settings are open
 
 /** How much sample data: none, or one of the sizes, each with what it brings and takes. */
 function tongues() {
@@ -465,6 +471,23 @@ function sizes(changed) {
   return { el: h('fieldset.field', {}, h('legend', {}, t('ui.samples')), row, hint), tell }
 }
 
+/** ClickHouse as one more engine: none, or a server the installer makes and connects. */
+function engines(changed) {
+  const hint = h('div.hint', { id: 'clickhouse-hint', 'aria-live': 'polite' })
+  const all = [['none', t('ui.clickhouse_none'), t('ui.clickhouse_none_about')], ['cluster', t('ui.clickhouse_cluster'), t('ui.clickhouse_cluster_about')]]
+  const tell = () => {
+    const at = all.findIndex(([id]) => id === answers.clickhouse)
+    hint.textContent = all[at][2]
+    row.style.setProperty('--at', at)
+  }
+  const row = h('div.choice', {}, h('i'), all.map(([id, name]) => h('label', {},
+    h('input', { type: 'radio', name: 'clickhouse', value: id, checked: id === answers.clickhouse, 'aria-describedby': 'clickhouse-hint', onchange: () => { answers.clickhouse = id; tell(); changed(); render() } }),
+    h('span', {}, name))))
+  row.style.setProperty('--of', all.length)
+  tell()
+  return h('fieldset.field', {}, h('legend', {}, t('ui.clickhouse')), row, hint)
+}
+
 /** The address and how to sign in. */
 function access() {
   const s = S.status
@@ -484,7 +507,7 @@ function access() {
 
 const views = {
   setup() {
-    answers.email ||= S.options.email; answers.port ||= S.options.port; answers.samples ||= S.options.samples || 'none'
+    answers.email ||= S.options.email; answers.port ||= S.options.port; answers.samples ||= S.options.samples || 'none'; answers.clickhouse ||= S.options.clickhouse || 'none'
     const list = h('div')
     const field = (id, type, hint, more = {}) => {
       const input = h('input', { id, name: id, type, value: answers[id], autocomplete: 'off', spellcheck: false, 'aria-describedby': `${id}-hint`, ...more })
@@ -506,9 +529,10 @@ const views = {
     const wrap = h('div.with'); f.password.input.replaceWith(wrap); wrap.append(f.password.input, eye)
     const go = h('button.primary.wide', { type: 'submit' }, t('ui.install'))
     const cmd = h('code')
-    const terminal = () => { cmd.textContent = `tabularia-installer install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${answers.samples === 'none' ? '' : ` --samples ${answers.samples}`}${flags()}` }
+    const terminal = () => { cmd.textContent = `tabularia-installer install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${answers.samples === 'none' ? '' : ` --samples ${answers.samples}`}${answers.clickhouse === 'none' ? '' : ` --clickhouse ${answers.clickhouse}`}${flags()}` }
     terminal()
     const size = sizes(() => { terminal(); look(true) })
+    const extra = h('details.more', { open: more || answers.clickhouse !== 'none', ontoggle: () => { more = extra.open } }, h('summary', {}, t('ui.more')), engines(() => { terminal(); look(true) }))
     const stuck = () => checks?.some((c) => c.level === 'fail' && c.id !== 'port')
     tick = () => {
       const was = list.dataset.of, is = checks ? checks.map((c) => c.id + c.level).join() + S.lang : ''
@@ -519,16 +543,16 @@ const views = {
       e.preventDefault()
       if (stuck()) return look()
       go.disabled = true
-      const r = await act('install', { email: answers.email, password: answers.password, port: Number(answers.port) || 0, samples: answers.samples })
+      const r = await act('install', { email: answers.email, password: answers.password, port: Number(answers.port) || 0, samples: answers.samples, clickhouse: answers.clickhouse })
       go.disabled = false
       if (r.status === 422) {
         for (const [id, x] of Object.entries(f)) x.wrong(r.data[id])
         Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
       }
-    } }, f.email.el, f.password.el, f.port.el, size.el, go)
+    } }, f.email.el, f.password.el, f.port.el, size.el, extra, go)
     const gone = run?.action === 'uninstall' && run.end
     return [
-      gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', {}, t('ui.setup_title')), tongues()),
+      gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', {}, t('ui.setup_title', { version: S.version })), tongues()),
       list, form,
       h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent))),
       company(),

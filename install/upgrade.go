@@ -88,7 +88,7 @@ func backupStep(h Home) engine.Step {
 		}
 		defer os.Remove(tmp.Name())
 		defer tmp.Close()
-		if err := k.inPostgres(ctx, nil, tmp, "pg_dump", "-U", "tabularia", "-Fc", "tabularia"); err != nil {
+		if err := k.inPod(ctx, "postgres", nil, tmp, "pg_dump", "-U", "tabularia", "-Fc", "tabularia"); err != nil {
 			return fail(err)
 		}
 		if err := tmp.Sync(); err != nil {
@@ -98,7 +98,7 @@ func backupStep(h Home) engine.Step {
 		if _, err := tmp.Seek(0, io.SeekStart); err != nil {
 			return fail(err)
 		}
-		if err := k.inPostgres(ctx, tmp, io.Discard, "pg_restore", "--file=/dev/null"); err != nil { // to its last row
+		if err := k.inPod(ctx, "postgres", tmp, io.Discard, "pg_restore", "--file=/dev/null"); err != nil { // to its last row
 			return fail(err)
 		}
 		info, err := tmp.Stat()
@@ -132,17 +132,17 @@ func (st *State) keepsBackup(has string, whole bool) bool {
 
 func (h Home) backups() string { return h.file("backups") }
 
-// inPostgres runs a command next to the database.
-func (k *clients) inPostgres(ctx context.Context, in io.Reader, out io.Writer, command ...string) error {
-	pods, err := k.CoreV1().Pods(depsNS).List(ctx, metav1.ListOptions{LabelSelector: "app=postgres", FieldSelector: "status.phase=Running"})
+// inPod runs a command in the one pod of a service, whose container has the same name.
+func (k *clients) inPod(ctx context.Context, app string, in io.Reader, out io.Writer, command ...string) error {
+	pods, err := k.CoreV1().Pods(depsNS).List(ctx, metav1.ListOptions{LabelSelector: "app=" + app, FieldSelector: "status.phase=Running"})
 	if err != nil {
 		return err
 	}
 	if len(pods.Items) == 0 {
-		return errors.New("the database is not running")
+		return errors.New(app + " is not running")
 	}
 	req := k.CoreV1().RESTClient().Post().Resource("pods").Namespace(depsNS).Name(pods.Items[0].Name).SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{Container: "postgres", Command: command, Stdin: in != nil, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+		VersionedParams(&corev1.PodExecOptions{Container: app, Command: command, Stdin: in != nil, Stdout: true, Stderr: true}, scheme.ParameterCodec)
 	run, err := remotecommand.NewSPDYExecutor(k.cfg, "POST", req.URL())
 	if err != nil {
 		return err

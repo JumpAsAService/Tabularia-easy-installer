@@ -60,6 +60,17 @@ There is none unless you ask, in the form or with `--samples`:
 Tabularia can be used while they arrive, and they keep arriving if you close the installer.
 To add them to an installation that has none: `tabularia-installer install --samples small`.
 
+### ClickHouse, if you want it
+
+The flows run on DuckDB. With `--clickhouse cluster`, or from the optional settings of the page, the installer
+also creates a ClickHouse server inside the cluster and gives it to Tabularia as one more engine: a user that can do
+only its work, the keys of the storage kept by the server in a named collection, limits that make a large query spill
+to disk. Before Tabularia starts, the server must have read the storage.
+
+It takes about 1 GB of memory more at rest, and up to a quarter of Docker's memory when it works. It can be added to an
+installation that has none (`tabularia-installer install --clickhouse cluster`). It is not taken away afterwards: there
+may be flows that run on it.
+
 ## If something stops it
 
 Run `install` again, or open the page and press «Go on»: it recognises what is already there

@@ -1,0 +1,103 @@
+# A ClickHouse server of this installation's own, as one more engine for the flows. It
+# reads and writes the files of the object storage itself. Its administrator, «default»,
+# answers only inside the pod.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: clickhouse, namespace: tabularia-deps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 20Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: clickhouse, namespace: tabularia-deps }
+spec:
+  selector: { app: clickhouse }
+  ports: [{ port: 8123 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: clickhouse, namespace: tabularia-deps }
+spec:
+  podSelector: { matchLabels: { app: clickhouse } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: tabularia } }
+---
+# added to what base.yaml lets in
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: storage-for-clickhouse, namespace: tabularia-deps }
+spec:
+  podSelector: { matchLabels: { app: minio } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: clickhouse } }
+---
+# The user of Tabularia can do its work and no more. The keys of the storage stay with the
+# server, in a named collection, so they never travel in a query. Both are declared here,
+# with the values from the Secret «clickhouse»: CREATE NAMED COLLECTION would leave the
+# keys in clear in the server's log of the queries.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: clickhouse, namespace: tabularia-deps }
+data:
+  users.xml: |
+    <clickhouse>
+      <users>
+        <default><networks replace="replace"><ip>::1</ip><ip>127.0.0.1</ip></networks></default>
+        <tabularia>
+          <password from_env="TABULARIA_PASSWORD"/>
+          <networks><ip>::/0</ip></networks>
+          <profile>default</profile>
+          <quota>default</quota>
+          <grants>
+            <query>GRANT CREATE TEMPORARY TABLE, S3 ON *.*</query>
+            <query>GRANT NAMED COLLECTION ON tabularia_s3</query>
+            <query>GRANT SELECT(query_id, user, query, Settings) ON system.processes</query>
+            <query>GRANT CREATE TABLE, DROP TABLE, INSERT, SELECT ON tabularia.*</query>
+          </grants>
+        </tabularia>
+      </users>
+    </clickhouse>
+  config.xml: |
+    <clickhouse>
+      <named_collections>
+        <tabularia_s3>
+          <access_key_id>root</access_key_id>
+          <secret_access_key from_env="STORAGE_KEY"/>
+        </tabularia_s3>
+      </named_collections>
+    </clickhouse>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: clickhouse, namespace: tabularia-deps, labels: { app: clickhouse } }
+spec:
+  selector: { matchLabels: { app: clickhouse } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: clickhouse } }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:24.8
+          env:
+            - { name: CLICKHOUSE_SKIP_USER_SETUP, value: "1" }
+            - name: TABULARIA_PASSWORD
+              valueFrom: { secretKeyRef: { name: clickhouse, key: password } }
+            - name: STORAGE_KEY
+              valueFrom: { secretKeyRef: { name: clickhouse, key: storage-key } }
+          ports: [{ containerPort: 8123 }]
+          resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: "MEMORY" } }
+          readinessProbe: { httpGet: { path: /ping, port: 8123 }, periodSeconds: 3 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/clickhouse }
+            - { name: config, mountPath: /etc/clickhouse-server/users.d/tabularia.xml, subPath: users.xml }
+            - { name: config, mountPath: /etc/clickhouse-server/config.d/tabularia.xml, subPath: config.xml }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: clickhouse } }
+        - { name: config, configMap: { name: clickhouse } }

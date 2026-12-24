@@ -58,6 +58,7 @@ func Main(args []string) int {
 	fs.StringVar(&a.opts.Email, "email", "", "")
 	fs.IntVar(&a.opts.Port, "port", 0, "")
 	fs.StringVar(&a.opts.Samples, "samples", "", "")
+	fs.StringVar(&a.opts.ClickHouse, "clickhouse", "", "")
 	fs.BoolVar(&a.yes, "yes", false, "")
 	fs.BoolVar(&a.plain, "plain", false, "")
 	fs.BoolVar(&a.json, "json", false, "")
@@ -88,7 +89,7 @@ func Main(args []string) int {
 	case help:
 		command = "help"
 	}
-	for _, f := range []string{"name", "samples"} {
+	for _, f := range []string{"name", "samples", "clickhouse"} {
 		if p := a.opts.Validate()[f]; p != nil {
 			return a.fail(p)
 		}
@@ -213,7 +214,7 @@ func (a *app) help() {
 	})
 	list(w.T("cli.options"), [][2]string{
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
-		{"--samples", w.T("cli.opt_samples")},
+		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")},
 		{"--yes", w.T("cli.opt_yes")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
 		{"--json", w.T("cli.opt_json")}, {"--lang", w.T("cli.opt_lang")},
 	})
@@ -271,7 +272,7 @@ func (a *app) install(ctx context.Context) int {
 		}
 	}
 	a.opts = o
-	return a.operate(ctx, a.w.T("ui.title"), install.Steps(o, a.home), a.ready)
+	return a.operate(ctx, a.w.T("ui.setup_title", "version", install.Version), install.Steps(o, a.home), a.ready)
 }
 
 // differs: an answer was given that is not the installation's, and cannot become so. To
@@ -340,7 +341,7 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 		}
 		if pr.Code == "older_here" {
 			a.say("  %s\n\n", a.w.T("cli.upgrade_with", "version", install.Version, "command", a.command("upgrade")))
-		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.title") {
+		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.setup_title", "version", install.Version) {
 			// when only the sample data is missing Tabularia is there, and whoever installed it
 			// needs to know where, and how to sign in
 			if k, err := a.home.Keys(); err == nil && st.NodeID != "" {

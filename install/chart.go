@@ -3,6 +3,7 @@ package install
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"regexp"
@@ -38,19 +39,19 @@ type vals = map[string]any
 
 // values are the chart's settings for one computer: one copy of everything, and small
 // CPU requests, which here would only keep pods waiting for a core that is free.
-func values(o Options, k *Keys, zone string) vals {
+func values(o Options, k *Keys, zone string, memory int64) vals {
 	one := func(cpu, mem string) vals {
 		return vals{"replicaCount": 1, "resources": vals{"requests": vals{"cpu": cpu, "memory": mem}}}
 	}
-	return vals{
+	v := vals{
 		"externalServices": vals{
 			"postgres": vals{"host": "postgres." + depsNS + ".svc.cluster.local"},
 			"redis":    vals{"host": "valkey." + depsNS + ".svc.cluster.local"},
-			"storage":  vals{"endpoint": "http://minio." + depsNS + ".svc.cluster.local:9000", "bucket": "tabularia", "region": "us-east-1"},
+			"storage":  vals{"endpoint": storageURL, "bucket": storageBucket, "region": "us-east-1"},
 		},
 		"secrets": vals{
 			"fernetKey": k.Fernet, "jwtSecret": k.JWT, "dbPassword": k.Database,
-			"storageAccessKey": "root", "storageSecretKey": k.Storage, "adminPassword": k.AdminPassword,
+			"storageAccessKey": storageUser, "storageSecretKey": k.Storage, "adminPassword": k.AdminPassword,
 		},
 		"auth": vals{"adminEmail": o.Email},
 		"app":  vals{"timezone": zone},
@@ -67,6 +68,11 @@ func values(o Options, k *Keys, zone string) vals {
 		"ingress":         vals{"enabled": false}, // assets/door.yaml does its work
 		"networkPolicy":   vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
 	}
+	if o.ClickHouse == ClickHouseHere {
+		v["externalServices"].(vals)["clickhouse"] = clickhouseValues(memory)
+		v["secrets"].(vals)["clickhousePassword"] = k.ClickHouse
+	}
+	return v
 }
 
 // zone is this computer's time zone by name, for the schedules of the flows.
@@ -166,24 +172,45 @@ func chartImages(v vals) ([]string, error) {
 
 // deployed says whether the release is there and whole, and with which version.
 func deployed(h Home) (string, bool) {
+	v, _, ok := inUse(h)
+	return v, ok
+}
+
+// inUse gives the version of the release and the settings it was given.
+func inUse(h Home) (string, vals, bool) {
 	cfg, err := helmFor(h)
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
 	rel, err := action.NewGet(cfg).Run(release)
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
 	a, err := helmrelease.NewAccessor(rel)
 	if err != nil || a.Status() != "deployed" {
-		return "", false
+		return "", nil, false
 	}
 	ca, err := chart.NewAccessor(a.Chart())
 	if err != nil {
-		return "", false
+		return "", nil, false
 	}
 	v, _ := ca.MetadataAsMap()["AppVersion"].(string)
-	return v, true
+	var given vals
+	if r, ok := rel.(*releasev1.Release); ok {
+		given = r.Config
+	}
+	return v, given, true
+}
+
+// sameEngines: the release already has the engines these settings ask for. Only this is
+// compared: a setting somebody changed by hand is not put back unasked.
+func sameEngines(has, want vals) bool {
+	of := func(v vals) string {
+		s, _ := v["externalServices"].(vals)
+		b, _ := json.Marshal(s["clickhouse"])
+		return string(b)
+	}
+	return of(has) == of(want)
 }
 
 // installChart installs the release, or completes one an interruption left half way.

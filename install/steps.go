@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -13,17 +14,18 @@ import (
 
 // The steps, by name: the graph both the CLI and the GUI draw.
 const (
-	StepChecks   = "checks"
-	StepKeys     = "keys"
-	StepCluster  = "cluster"
-	StepImages   = "images"
-	StepDatabase = "database"
-	StepQueue    = "queue"
-	StepStorage  = "storage"
-	StepDoor     = "door"
-	StepApp      = "app"
-	StepOpen     = "open"
-	StepSamples  = "samples"
+	StepChecks     = "checks"
+	StepKeys       = "keys"
+	StepCluster    = "cluster"
+	StepImages     = "images"
+	StepDatabase   = "database"
+	StepQueue      = "queue"
+	StepStorage    = "storage"
+	StepDoor       = "door"
+	StepApp        = "app"
+	StepOpen       = "open"
+	StepSamples    = "samples"
+	StepClickHouse = "clickhouse"
 )
 
 // URL of the installation.
@@ -33,7 +35,8 @@ func URL(port int) string { return fmt.Sprintf("http://localhost:%d", port) }
 // together: the images download while the database starts.
 func Steps(o Options, h Home) []engine.Step {
 	node := nodeName(o.Name)
-	var v vals // the chart's values, known once the keys are
+	var v vals       // the chart's values, known once the keys are
+	var memory int64 // of ClickHouse
 	steps := []engine.Step{
 		{ID: StepChecks, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 			r.Note(engine.M("note.checking"))
@@ -73,13 +76,17 @@ func Steps(o Options, h Home) []engine.Step {
 				if k, err = h.Keys(); err != nil {
 					return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
 				}
-				if h.read("keys.json", &Keys{}) != nil { // they came from values.yaml
+				lost := h.read("keys.json", &Keys{}) != nil // they came from values.yaml
+				if k.ClickHouse == "" {
+					k.ClickHouse, lost = hex.EncodeToString(random(24)), true
+				}
+				if lost {
 					if err := h.write("keys.json", k); err != nil {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
 				}
-				if st.Samples != o.Samples || st.Lang != o.Lang || renew {
-					st.Samples, st.Lang = o.Samples, o.Lang
+				if st.Samples != o.Samples || st.Lang != o.Lang || st.ClickHouse != o.ClickHouse || renew {
+					st.Samples, st.Lang, st.ClickHouse = o.Samples, o.Lang, o.ClickHouse
 					if err := h.write("state.json", st); err != nil {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
@@ -90,7 +97,7 @@ func Steps(o Options, h Home) []engine.Step {
 				} else {
 					k = NewKeys(o.Password)
 				}
-				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Since: time.Now()}
+				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, ClickHouse: o.ClickHouse, Since: time.Now()}
 				if st != nil {
 					now.Making, now.Backup = st.Making, st.Backup
 				}
@@ -99,7 +106,14 @@ func Steps(o Options, h Home) []engine.Step {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}
 			}
-			v = values(o, k, zone())
+			if o.ClickHouse == ClickHouseHere {
+				info, p := askDocker(ctx)
+				if p != nil {
+					return engine.Msg{}, p
+				}
+				memory = clickhouseMemory(info.MemTotal)
+			}
+			v = values(o, k, zone(), memory)
 			b, err := valuesFile(v)
 			if err == nil {
 				err = h.writeRaw("values.yaml", b)
@@ -140,6 +154,9 @@ func Steps(o Options, h Home) []engine.Step {
 			if o.size().ID != "" {
 				refs = append(refs, samplesImages()...)
 			}
+			if o.ClickHouse == ClickHouseHere && !slices.Contains(refs, clickhouseImage) {
+				refs = append(refs, clickhouseImage)
+			}
 			miss, err := missingImages(ctx, node, refs)
 			if err != nil {
 				return engine.Msg{}, err
@@ -167,7 +184,7 @@ func Steps(o Options, h Home) []engine.Step {
 				if err != nil {
 					return engine.Msg{}, err
 				}
-				if has, ok := deployed(h); !ok || has != Version {
+				if has, given, ok := inUse(h); !ok || has != Version || !sameEngines(given, v) {
 					r.Note(engine.M("note.chart"))
 					if err := installChart(ctx, h, v); err != nil {
 						return engine.Msg{}, engine.Fail("chart_failed", err)
@@ -203,6 +220,11 @@ func Steps(o Options, h Home) []engine.Step {
 			}
 			return engine.M("done.open", "url", URL(o.Port)), nil
 		}},
+	}
+	if o.ClickHouse == ClickHouseHere {
+		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
+		steps[i].Needs = append(steps[i].Needs, StepClickHouse)
+		steps = slices.Insert(steps, i, clickhouseStep(h, func() int64 { return memory }))
 	}
 	if o.Upgrade { // the sample data stays as it is
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })

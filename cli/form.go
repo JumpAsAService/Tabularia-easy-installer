@@ -22,6 +22,7 @@ const (
 	fPassword
 	fPort
 	fSamples
+	fClickHouse
 	fGo
 	fLang // the first on the screen: after the last question the round starts again from here
 )
@@ -36,6 +37,7 @@ type form struct {
 	fields  [fSamples]textinput.Model // the answers that are typed
 	touched [fSamples]bool
 	size    int // of the sample data, in sizes
+	engine  int // ClickHouse, in engines
 	at      int
 	checks  []install.Check
 	looking bool
@@ -62,6 +64,7 @@ func newForm(ctx context.Context, w words, o install.Options, h install.Home) *f
 	f.fields[fPort].SetValue(strconv.Itoa(o.Port))
 	f.fields[fPort].CharLimit = 5
 	f.size = max(0, slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == o.Samples }))
+	f.engine = max(0, slices.Index(engines, o.ClickHouse))
 	f.dress()
 	return f
 }
@@ -75,6 +78,13 @@ func (f *form) speak(lang string) {
 
 // sizes of the sample data, with none first.
 var sizes = append([]install.Size{{ID: install.NoSamples}}, install.Sizes...)
+
+// engines: what can be asked about ClickHouse.
+var engines = []string{install.NoClickHouse, install.ClickHouseHere}
+
+func (f *form) engineNames() (names, about []string) {
+	return []string{f.w.T("ui.clickhouse_none"), f.w.T("ui.clickhouse_cluster")}, []string{f.w.T("ui.clickhouse_none_about"), f.w.T("ui.clickhouse_cluster_about")}
+}
 
 func (f *form) dress() {
 	for i := range f.fields {
@@ -106,6 +116,7 @@ func (f *form) options() install.Options {
 	o.Password = f.fields[fPassword].Value()
 	o.Port, _ = strconv.Atoi(f.fields[fPort].Value())
 	o.Samples = sizes[f.size].ID
+	o.ClickHouse = engines[f.engine]
 	return o
 }
 
@@ -182,6 +193,13 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 				return f, nil
 			}
+			if f.at == fClickHouse {
+				if to := f.engine + step; to >= 0 && to < len(engines) {
+					f.engine = to
+					return f, f.look()
+				}
+				return f, nil
+			}
 		case "enter":
 			if f.at != fGo {
 				if f.at < fSamples && f.problem(f.at) != nil {
@@ -221,12 +239,12 @@ func (f *form) View() tea.View {
 	}
 	w, p := f.w, f.p
 	var b strings.Builder
-	b.WriteString("\n" + indent(header(p, w.T("ui.setup_title")), 2) + "\n")
+	b.WriteString("\n" + indent(header(p, w.T("ui.setup_title", "version", install.Version)), 2) + "\n")
 	b.WriteString(indent(ink(p.muted, wrap(w.T("ui.tagline", "version", install.Version), width-7)), 7) + "\n\n")
 	b.WriteString(indent(checksText(w, p, f.checks, f.looking, f.frame, width-2), 2) + "\n\n")
 
-	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port"), w.T("ui.samples")}
-	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port)), ""}
+	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port"), w.T("ui.samples"), w.T("ui.clickhouse")}
+	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port)), "", ""}
 	col := 0
 	for _, l := range append(labels, w.T("ui.language")) {
 		col = max(col, lipgloss.Width(l))
@@ -255,6 +273,9 @@ func (f *form) View() tea.View {
 			value = f.settled(i)
 		case i == fSamples:
 			value = f.sizeRow(here, width-col-8)
+		case i == fClickHouse:
+			names, _ := f.engineNames()
+			value = f.choice(names, f.engine, here, width-col-8)
 		default:
 			value = f.fields[i].View()
 		}
@@ -266,6 +287,9 @@ func (f *form) View() tea.View {
 			b.WriteString(strings.Repeat(" ", col+6) + ink(p.bad, cut(title+". "+fix, width-col-8)) + "\n")
 		case here && i == fSamples:
 			b.WriteString(ink(p.muted, indent(f.sizeAbout(width-col-8), col+6)) + "\n")
+		case here && i == fClickHouse:
+			_, about := f.engineNames()
+			b.WriteString(ink(p.muted, indent(tallest(about, f.engine, width-col-8), col+6)) + "\n")
 		case here:
 			b.WriteString(strings.Repeat(" ", col+6) + ink(p.muted, cut(hints[i], width-col-8)) + "\n")
 		default:
@@ -287,7 +311,7 @@ func (f *form) View() tea.View {
 	}
 	b.WriteString("\n " + mark + strings.Repeat(" ", col+2) + button + "\n")
 	keys := w.T("cli.keys_form")
-	if f.at == fSamples || f.at == fLang {
+	if f.at == fSamples || f.at == fClickHouse || f.at == fLang {
 		keys = w.T("cli.keys_choice")
 	}
 	b.WriteString("\n" + indent(ink(p.muted, wrap(keys, width-4)), 2) + "\n")
@@ -325,25 +349,35 @@ func (f *form) choice(names []string, chosen int, here bool, width int) string {
 // sizeAbout says what the chosen size brings, on as many lines as the longest of them takes: the button
 // below stays where it is while the choice changes.
 func (f *form) sizeAbout(width int) string {
-	lines, chosen := 0, ""
-	for i, s := range sizes {
+	var about []string
+	for _, s := range sizes {
 		text := f.w.T("size.none_about")
 		if s.ID != install.NoSamples {
 			text = f.w.T("ui.samples_size", "orders", f.w.Count(s.Orders), "activities", f.w.Count(s.Activities), "time", f.w.T("size."+s.ID+"_time"), "disk", s.Disk)
 		}
-		text = wrap(text, width)
-		lines = max(lines, lipgloss.Height(text))
-		if i == f.size {
-			chosen = text
-		}
+		about = append(about, text)
 	}
-	return chosen + strings.Repeat("\n", lines-lipgloss.Height(chosen))
+	return tallest(about, f.size, width)
+}
+
+// tallest wraps the chosen text and gives it as many lines as the longest one takes.
+func tallest(texts []string, chosen, width int) string {
+	lines := 0
+	for _, t := range texts {
+		lines = max(lines, lipgloss.Height(wrap(t, width)))
+	}
+	t := wrap(texts[chosen], width)
+	return t + strings.Repeat("\n", lines-lipgloss.Height(t))
 }
 
 // settled is an answer as it stays written once the form is over.
 func (f *form) settled(i int) string {
 	if i == fSamples {
 		return f.w.T("size." + sizes[f.size].ID)
+	}
+	if i == fClickHouse {
+		names, _ := f.engineNames()
+		return names[f.engine]
 	}
 	v := f.fields[i].Value()
 	if i == fPassword {

@@ -55,7 +55,7 @@ const samplesJob = "sampledb-init"
 const NoteAlone = "note.samples_alone"
 
 func samplesImages() []string {
-	return []string{"clickhouse/clickhouse-server:24.8", "jumpasaservice/tabularia-sampledb:" + Version}
+	return []string{clickhouseImage, "jumpasaservice/tabularia-sampledb:" + Version}
 }
 
 // samplesStep loads the sample data. A Job in the cluster does the work, and this step

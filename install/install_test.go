@@ -34,7 +34,7 @@ func TestTheGraphRuns(t *testing.T) {
 }
 
 func TestTheReleasedChartTakesOurValues(t *testing.T) {
-	v := values(opts(), NewKeys(""), "Europe/Rome")
+	v := values(opts(), NewKeys(""), "Europe/Rome", 0)
 	m, err := render(v)
 	if err != nil {
 		t.Fatal(err)

@@ -132,12 +132,20 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 		for range sizes {
 			f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 			v := strings.Join(strings.Fields(ansi.Strip(f.View().Content)), " ")
-			if s := sizes[f.size]; !strings.HasSuffix(strings.Split(v, " Install ← →")[0], " GB more disk") || lipgloss.Height(f.View().Content) != height {
+			if s := sizes[f.size]; !strings.HasSuffix(strings.Split(v, " ClickHouse engine")[0], " GB more disk") || lipgloss.Height(f.View().Content) != height {
 				t.Errorf("%q at %d columns:\n%s", s.ID, width, f.View().Content)
 			}
 		}
 	}
 	f.width = 80
+	press(f, "enter")
+	if f.at != fClickHouse || f.options().ClickHouse != install.NoClickHouse {
+		t.Fatalf("field %d, ClickHouse %q: none is what one gets without choosing", f.at, f.options().ClickHouse)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if v := ansi.Strip(f.View().Content); f.options().ClickHouse != install.ClickHouseHere || !strings.Contains(v, "nothing to fill in") {
+		t.Fatalf("chose %q:\n%s", f.options().ClickHouse, v)
+	}
 	press(f, "enter")
 	if f.at != fGo {
 		t.Fatalf("stopped at field %d", f.at)
