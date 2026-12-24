@@ -311,6 +311,11 @@ func (a *app) add(ctx context.Context) int {
 			fmt.Fprintln(os.Stderr, a.w.T("cli.need_components"))
 			return 2
 		}
+		if st, err := a.home.State(); err == nil { // one that was refused is not there: it can be asked again, another way
+			for _, id := range st.Pending {
+				delete(o.Extras, id)
+			}
+		}
 		f, yes, err := newForm(ctx, a.w, o, a.home).add(o.Extras).run()
 		if err != nil {
 			return a.fail(err)
@@ -448,7 +453,11 @@ func (a *app) ready(p palette) {
 	if st.Samples != "" && st.Samples != install.NoSamples {
 		a.say("\n%s\n", indent(wrap(w.T("samples."+cmp.Or(a.samples(), install.SamplesLoading)), a.width()-6), 4))
 	}
-	for _, s := range []string{w.T("ui.facts"), w.T("ui.more"), w.T("ui.company")} {
+	more := w.T("ui.more")
+	if x, _ := a.home.Extras(); len(x[install.Scripts]) > 0 {
+		more = w.T("ui.more_scripts")
+	}
+	for _, s := range []string{w.T("ui.facts"), more, w.T("ui.company")} {
 		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
 	}
 	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))

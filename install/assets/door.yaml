@@ -11,6 +11,21 @@ data:
       auto_https off
       persist_config off
     }
+    # the notebooks run the code people write: at an address of their own, where the
+    # browser keeps it away from Tabularia's session. Only what serves them answers there.
+    http://notebooks.localhost:8080 {
+      @internal path /api/internal /api/internal/*
+      @api path /api /api/*
+      handle @internal {
+        respond 404
+      }
+      handle @api {
+        reverse_proxy tabularia-tabularia-gateway.tabularia.svc.cluster.local:8000
+      }
+      handle {
+        respond 404
+      }
+    }
     :8080 {
       @internal path /api/internal /api/internal/*
       @api path /api /api/*
@@ -39,7 +54,7 @@ metadata: { name: door, namespace: tabularia-deps, labels: { app: door } }
 spec:
   selector: { matchLabels: { app: door } }
   template:
-    metadata: { labels: { app: door } }
+    metadata: { labels: { app: door }, annotations: { config: "2" } } # another when the file above changes: Caddy reads it at the start
     spec:
       automountServiceAccountToken: false
       containers:

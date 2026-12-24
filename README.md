@@ -75,13 +75,14 @@ the page, or
 | your own S3 storage | the data goes there instead of the storage made in the cluster. Chosen at the start: once there is data in it, it does not change |
 | ClickHouse | one more engine for the flows, besides DuckDB: made here, or a server you have |
 | more ClickHouse servers | each is an engine of its own, to keep heavy work apart |
+| scripts and statistics | Python and R in the flows, notebooks, statistical models. Tabularia builds their images and needs a registry to keep them: made here, or yours |
 | AI | the assistants, with the key of your provider |
 | Git | published flows are written to a branch, or come from it |
-| Docker registry | the flows can run its images, each in its own container |
+| images for the Container nodes | a Docker registry of yours, whose images the flows can run, each in its own container |
 
 Each one is really tried, with Tabularia's own code, from inside the cluster: the storage is written and
-read, a ClickHouse server must read a file from the storage by itself. Without the storage or the engine
-the installation stops there, before Tabularia has any data, and lets you change the answers. If one of the others
+read, a ClickHouse server must read a file from the storage by itself. A registry of yours for the scripts
+must take a push. Without the storage, the engine or that registry the installation stops there, before Tabularia has any data, and lets you change the answers. If one of the others
 does not answer, Tabularia works all the same, and the installer says what was not connected and why.
 
 ### ClickHouse: made here, or yours
@@ -95,6 +96,20 @@ In a script: `--clickhouse cluster`.
 cluster: it needs your own S3 storage too, one that both can reach. The installer asks for both.
 
 ClickHouse is not taken away afterwards: there may be flows that run on it.
+
+### Scripts and statistics: the registry
+
+**Made here** there is nothing to fill in. The registry has a password of its own, only the builds of
+Tabularia push to it, and the cluster is told to trust it.
+
+**A registry you have** needs its path (`registry.example.com/tabularia`, or `docker.io/your-name`) and a
+user that can push. If its certificate is signed by your company's authority, give that certificate too:
+the builds and the cluster will trust it. The registry does not change afterwards: the images are in it.
+
+Either way the installer also makes the storage the scripts exchange files through, apart from the one with
+your data. Then, in Tabularia: **Administration → Scripting environments** to build a Python or R
+environment, **Administration → Statistical models** to turn on a group of models. The first build
+downloads a lot and takes some minutes. The notebooks open at `http://notebooks.localhost`, on the same port.
 
 ### From a script
 

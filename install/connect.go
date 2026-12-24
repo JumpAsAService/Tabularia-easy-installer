@@ -35,13 +35,17 @@ func connections(o Options, h Home, memory func() int64) []engine.Step {
 		do    connector
 		after func(ctx context.Context, r *engine.Reporter, t *tabularia, a []Answers) error // once, for those that went well
 	}{
-		{Servers, connectServer(o, h, memory), serversKnown}, {AI, connectAI, nil}, {Git, connectGit, nil}, {Registry, connectRegistry, nil},
+		{Servers, connectServer(o, h, memory), serversKnown}, {Scripts, connectScripts(h), nil}, {AI, connectAI, nil}, {Git, connectGit, nil}, {Registry, connectRegistry, nil},
 	} {
 		due := o.Extras.due(c.id)
 		if len(due) == 0 {
 			continue
 		}
-		steps = append(steps, engine.Step{ID: c.id, Needs: []string{StepOpen}, Optional: true, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+		step := c.id
+		if step == Scripts { // which is the name of what comes before Tabularia
+			step = StepScripting
+		}
+		steps = append(steps, engine.Step{ID: step, Needs: []string{StepOpen}, Optional: true, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 			r.Note(engine.M("note.connect"))
 			t, err := signIn(ctx, o, h)
 			if err != nil {

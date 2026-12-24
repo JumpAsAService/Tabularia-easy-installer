@@ -144,11 +144,12 @@ type State struct {
 	Email   string    `json:"email"`
 	Version string    `json:"version"`
 	Samples string    `json:"samples,omitempty"`
-	Lang    string    `json:"lang,omitempty"`   // chosen when installing, for the commands that come after
-	Backup  string    `json:"backup,omitempty"` // the last copy of the database
-	NodeID  string    `json:"nodeId,omitempty"` // of the container that is the cluster
-	Open    bool      `json:"open,omitempty"`   // Tabularia was never installed in it: the components can still change
-	Making  int       `json:"making,omitempty"` // the port of the cluster being created; 0: none is
+	Lang    string    `json:"lang,omitempty"`    // chosen when installing, for the commands that come after
+	Backup  string    `json:"backup,omitempty"`  // the last copy of the database
+	NodeID  string    `json:"nodeId,omitempty"`  // of the container that is the cluster
+	Open    bool      `json:"open,omitempty"`    // Tabularia was never installed in it: the components can still change
+	Pending []string  `json:"pending,omitempty"` // components asked for later, that Tabularia was not given yet
+	Making  int       `json:"making,omitempty"`  // the port of the cluster being created; 0: none is
 	Since   time.Time `json:"since"`
 }
 
@@ -170,13 +171,14 @@ func (st *State) owns(node *container) bool {
 	return st.NodeID != "" && node.ID == st.NodeID
 }
 
-// close says that Tabularia is about to have data here: what it stands on is settled.
+// close says that Tabularia is about to have data here, and to be given its components:
+// what it stands on is settled.
 func (h Home) close() error {
 	st, err := h.State()
-	if err != nil || st == nil || !st.Open {
+	if err != nil || st == nil || !st.Open && st.Pending == nil {
 		return err
 	}
-	st.Open = false
+	st.Open, st.Pending = false, nil
 	return h.write("state.json", st)
 }
 
@@ -191,7 +193,7 @@ func Settled(o Options, h Home) (Options, bool) {
 	o.Port, o.Email = st.Port, st.Email
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
 	if has, err := h.Extras(); err == nil {
-		o.Extras, _ = settle(has, o.Extras, st.Open)
+		o.Extras, _ = settle(has, o.Extras, st)
 	}
 	return o, true
 }
@@ -206,7 +208,7 @@ func Refused(o Options, h Home) *engine.Problem {
 	if err != nil {
 		return engine.AsProblem(err)
 	}
-	_, p := settle(has, o.Extras, st.Open)
+	_, p := settle(has, o.Extras, st)
 	return p
 }
 
@@ -235,6 +237,9 @@ type Keys struct {
 	Database      string `json:"databasePassword"`
 	Storage       string `json:"storagePassword"`
 	ClickHouse    string `json:"clickhousePassword,omitempty"` // since 1.5.5: older installations get one when they ask for the server
+	Registry      string `json:"registryPassword,omitempty"`   // of the scripts' images
+	ScriptsRoot   string `json:"scriptsRootPassword,omitempty"`
+	Scripts       string `json:"scriptsPassword,omitempty"`
 	AdminPassword string `json:"administratorPassword"`
 	AdminMade     bool   `json:"administratorPasswordGenerated"`
 }
@@ -355,6 +360,7 @@ func NewKeys(adminPassword string) *Keys {
 		ClickHouse:    hex.EncodeToString(random(24)),
 		AdminPassword: adminPassword,
 	}
+	k.scriptKeys()
 	if adminPassword == "" {
 		k.AdminPassword, k.AdminMade = NewPassword(), true
 	}

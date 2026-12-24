@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -239,6 +240,11 @@ func choices(q install.Field) []string {
 	return q.Choices
 }
 
+// say is a text of the questions: some components say it their way.
+func (s *sheet) say(key string) string {
+	return cmp.Or(s.f.w.Maybe("extra."+s.c.ID+"."+key), s.f.w.Maybe("extra."+key))
+}
+
 func (s *sheet) view(width int) string {
 	w, p := s.f.w, s.f.p
 	var b strings.Builder
@@ -246,7 +252,7 @@ func (s *sheet) view(width int) string {
 	b.WriteString(indent(ink(p.muted, wrap(w.T("extra."+s.c.ID+".about"), width-7)), 7) + "\n\n")
 	qs, col := s.questions(), 0
 	for _, q := range qs {
-		col = max(col, min(30, lipgloss.Width(w.T("extra."+q.ID))))
+		col = max(col, min(30, lipgloss.Width(s.say(q.ID))))
 	}
 	var bad map[string]*engine.Problem
 	if s.tried {
@@ -255,7 +261,7 @@ func (s *sheet) view(width int) string {
 	room := width - col - 8
 	for i, q := range qs {
 		here := i == s.at
-		label := cut(w.T("extra."+q.ID), col)
+		label := cut(s.say(q.ID), col)
 		mark, name := " ", ink(p.muted, pad(label, col))
 		if here {
 			mark, name = ink(p.accent, "▌"), bold(pad(label, col))
@@ -266,7 +272,7 @@ func (s *sheet) view(width int) string {
 			if q.Kind == "choice" {
 				names = nil
 				for _, c := range all {
-					names = append(names, w.T("extra."+q.ID+"."+c))
+					names = append(names, s.say(q.ID+"."+c))
 				}
 			}
 			value = s.f.choice(names, max(0, slices.Index(all, s.a[q.ID])), here, room)
@@ -280,14 +286,14 @@ func (s *sheet) view(width int) string {
 		case bad[q.ID] != nil:
 			pr := *bad[q.ID]
 			if pr.Code == "extra_missing" {
-				pr.Args = map[string]any{"name": w.T("extra." + q.ID)}
+				pr.Args = map[string]any{"name": s.say(q.ID)}
 			}
 			title, fix := w.Problem(&pr)
 			under = ink(p.bad, wrap(title+". "+fix, room))
 		case here && q.Kind == "choice":
-			under = ink(p.muted, wrap(w.Maybe("extra."+q.ID+"."+s.a[q.ID]+".about"), room))
+			under = ink(p.muted, wrap(s.say(q.ID+"."+s.a[q.ID]+".about"), room))
 		case here:
-			hint := w.Maybe("extra." + q.ID + ".about")
+			hint := s.say(q.ID + ".about")
 			if q.Optional && hint == "" {
 				hint = w.T("ui.extras_optional")
 			}

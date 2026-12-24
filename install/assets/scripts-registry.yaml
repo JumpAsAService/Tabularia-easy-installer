@@ -1,0 +1,56 @@
+# The registry with the images Tabularia builds: the Python and R environments of the
+# scripts, and the statistical models. Only the builds push to it, and the node, which runs
+# the images, takes them from there.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: registry, namespace: tabularia-deps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 30Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: registry, namespace: tabularia-deps }
+spec:
+  selector: { app: registry }
+  ports: [{ port: 5000 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: registry, namespace: tabularia-deps }
+spec:
+  podSelector: { matchLabels: { app: registry } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: tabularia-script-builds } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: registry, namespace: tabularia-deps, labels: { app: registry } }
+spec:
+  selector: { matchLabels: { app: registry } }
+  strategy: { type: Recreate }
+  template:
+    metadata:
+      labels: { app: registry }
+      annotations: { keys: "@keys@" }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: registry
+          image: registry:2.8.3
+          env:
+            - { name: REGISTRY_AUTH, value: htpasswd }
+            - { name: REGISTRY_AUTH_HTPASSWD_REALM, value: Tabularia }
+            - { name: REGISTRY_AUTH_HTPASSWD_PATH, value: /auth/htpasswd }
+            - { name: REGISTRY_STORAGE_DELETE_ENABLED, value: "true" }
+          ports: [{ containerPort: 5000 }]
+          resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 512Mi } }
+          readinessProbe: { tcpSocket: { port: 5000 }, periodSeconds: 3 }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/registry }
+            - { name: auth, mountPath: /auth, readOnly: true }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: registry } }
+        - { name: auth, secret: { secretName: registry, items: [{ key: htpasswd, path: htpasswd }] } }

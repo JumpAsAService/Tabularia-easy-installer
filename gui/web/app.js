@@ -126,7 +126,7 @@ function listen(mine) {
     }
     if (e.kind !== 'finish') return
     here.close()
-    if (!e.problem && answers.extras) answers.extras = Object.fromEntries(Object.entries(answers.extras).filter(([id]) => e.without?.includes(id)))
+    if (!e.problem && answers.extras) answers.extras = Object.fromEntries(Object.entries(answers.extras).filter(([id]) => e.without?.some((s) => part(s) === id)))
     if (!e.problem) keys = action === 'uninstall' ? null : (await call('/api/keys')).data
     await refresh()
     if (S.status.phase === 'absent') look() // the form is back, and it shows the checks
@@ -192,7 +192,7 @@ const looks = {
   checks: ['list-checks', '#38bdf8'], keys: ['key-round', '#a78bfa'], cluster: ['boxes', '#38bdf8'],
   images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
   storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'], clickhouse: ['database', '#f59e0b'],
-  servers: ['server', '#f59e0b'], ai: ['sparkles', '#a78bfa'], git: ['git-branch', '#f59e0b'], registry: ['container', '#38bdf8'],
+  servers: ['server', '#f59e0b'], ai: ['sparkles', '#a78bfa'], git: ['git-branch', '#f59e0b'], registry: ['container', '#38bdf8'], scripts: ['file-code', '#a78bfa'], scripting: ['file-code', '#a78bfa'],
   stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
 const nodes = new Map()
@@ -205,11 +205,11 @@ function steps() {
   const up = ['running', 'starting'].includes(S.status.phase), asks = ['setup', 'add'].includes(view())
   const wants = (id) => {
     if (id === 'samples') { const size = view() === 'setup' ? answers.samples : S.options.samples; return size && size !== 'none' }
-    return (view() !== 'setup' && there(id)) || (asks && answers.extras?.[id]?.length > 0)
+    return (view() !== 'setup' && there(part(id))) || (asks && answers.extras?.[part(id)]?.length > 0)
   }
   const plan = S.plan.filter((p) => !optional.includes(p.id) || wants(p.id))
   const drawn = new Set(plan.map((p) => p.id))
-  return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: up && (!optional.includes(p.id) || p.id === 'samples' || connected(p.id)) ? 'done' : 'waiting', quiet: true }))
+  return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: up && (!optional.includes(p.id) || p.id === 'samples' || connected(part(p.id))) ? 'done' : 'waiting', quiet: true }))
 }
 
 function depth(list) {
@@ -482,21 +482,24 @@ function sizes(changed) {
 // ── the optional components ──
 // What there is to ask comes from the server (install.Components), so that the page and the
 // terminal ask the same things. The answers, secrets among them, stay in this page's memory.
-const optional = ['samples', 'clickhouse', 'servers', 'ai', 'git', 'registry']
+const optional = ['samples', 'clickhouse', 'servers', 'scripts', 'scripting', 'ai', 'git', 'registry']
+const part = (step) => (step === 'scripting' ? 'scripts' : step) // its last step has a name of its own
 const asked = (q, a) => !q.only || a.where === q.only || a.kind === q.only
 const empty = (c) => Object.fromEntries(c.fields.filter((q) => q.default).map((q) => [q.id, q.default]))
+const pending = (id) => !!S.status.pending?.includes(id) // asked for, and refused before Tabularia had it
 const there = (id) => (S.options.extras?.[id] ?? []).some((a) => a.done !== 'no') // or still to be connected
-const connected = (id) => (S.options.extras?.[id] ?? []).some((a) => a.done === 'yes' || ['storage', 'clickhouse'].includes(id))
+const connected = (id) => (S.options.extras?.[id] ?? []).some((a) => a.done === 'yes' || (['storage', 'clickhouse'].includes(id) && !pending(id)))
 
 function parts(adding, changed) {
   const mine = answers.extras, box = h('div.parts'), marks = new Map()
-  const offered = S.components.filter((c) => !adding || S.status.open || !(c.first || (c.id === 'clickhouse' && there('clickhouse'))))
+  const offered = S.components.filter((c) => !adding || S.status.open || !(c.first || (c.id === 'clickhouse' && there('clickhouse') && !pending('clickhouse'))))
   const rows = new Map(offered.map((c) => [c.id, h('div.part')]))
 
   /** One question, as its kind wants it. */
   function question(c, i, q, redraw) {
     const a = mine[c.id][i], id = `x-${c.id}-${i}-${q.id}`, key = c.many ? `${c.id}.${i}.${q.id}` : `${c.id}.${q.id}`
-    const name = t(`extra.${q.id}`), about = () => S.text[`extra.${q.id}${q.kind === 'choice' ? `.${a[q.id]}` : ''}.about`] ?? ''
+    const own = (k) => S.text[`extra.${c.id}.${k}`] ?? S.text[`extra.${k}`] ?? '' // some components say it their way
+    const name = own(q.id), about = () => own(`${q.id}${q.kind === 'choice' ? `.${a[q.id]}` : ''}.about`)
     const note = h('div.hint', { id: `${id}-hint`, 'aria-live': 'polite' }, about())
     const say = (p) => {
       note.className = `hint${p ? ' bad' : ''}`
@@ -515,7 +518,7 @@ function parts(adding, changed) {
           a[q.id] = v
           row.style.setProperty('--at', q.choices.indexOf(v))
           say(null); redraw(); changed(); render()
-        } }), h('span', {}, t(`extra.${q.id}.${v}`)))))
+        } }), h('span', {}, own(`${q.id}.${v}`)))))
       row.style.setProperty('--of', q.choices.length)
       row.style.setProperty('--at', q.choices.indexOf(a[q.id]))
       return h('fieldset.field', {}, h('legend', {}, name), row, note)
@@ -577,8 +580,8 @@ function parts(adding, changed) {
     },
   }
 }
-/** What the checks need to know: only the servers to make here take room. */
-const made = () => encodeURIComponent(JSON.stringify(Object.fromEntries(['clickhouse', 'servers'].filter((id) => answers.extras[id]).map((id) => [id, answers.extras[id].map(({ name, where }) => ({ name, where }))]))))
+/** What the checks need to know: only what is to be made here takes room. */
+const made = () => encodeURIComponent(JSON.stringify(Object.fromEntries(['clickhouse', 'servers', 'scripts'].filter((id) => answers.extras[id]).map((id) => [id, answers.extras[id].map(({ name, where }) => ({ name, where }))]))))
 
 let adding = false // components, to an installation that is there
 const add = () => { adding = true; answers.password = ''; run &&= { ...run, seen: true }; render() }
@@ -666,7 +669,7 @@ const views = {
   },
 
   add() {
-    answers.extras ??= S.status.open ? structuredClone(S.options.extras ?? {}) : {}
+    answers.extras ??= Object.fromEntries(Object.entries(structuredClone(S.options.extras ?? {})).filter(([id]) => S.status.open || pending(id)))
     const list = parts(true, () => {})
     const known = !!keys?.password
     const password = h('input', { id: 'now', type: 'password', value: answers.password, autocomplete: 'current-password', 'aria-describedby': 'now-hint', oninput: () => { answers.password = password.value; wrong(null) } })
@@ -741,7 +744,7 @@ const views = {
     const p = run.end.problem, again = run.action
     const usable = again === 'install' && S.status.phase === 'running' // only the sample data is missing
     const go = button(usable ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
-    const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : S.status.phase === 'partial' && S.status.open && button('plain.wide', null, t('ui.extras_fix'), add))
+    const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && button('plain.wide', null, t('ui.extras_fix'), add))
     return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
       command(`tabularia-installer ${again}${flags()}`)]
   },
@@ -769,9 +772,9 @@ const views = {
       without(), upgrade(), newer && saved(), newer && news(),
       s.samples && h('p', {}, t(`samples.${s.samples}`)),
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
-      h('div.small', {}, t('ui.keys_at'), h('code.path', {}, S.keysFile)), h('p.small', {}, t('ui.facts')), h('p.small', {}, t('ui.more')),
+      h('div.small', {}, t('ui.keys_at'), h('code.path', {}, S.keysFile)), h('p.small', {}, t('ui.facts')), h('p.small', {}, t(connected('scripts') ? 'ui.more_scripts' : 'ui.more')),
       !now && facts(),
-      h('div.row', {}, !s.upgrade && !waking && button('plain', 'plus', t('ui.extras_add'), () => { if (!run?.end?.without) answers.extras = {}; add() }), button('plain', 'power', t('ui.stop'), () => act('stop'))),
+      h('div.row', {}, !s.upgrade && !waking && button('plain', 'plus', t('ui.extras_add'), () => { if (!run?.end?.without) answers.extras = null; add() }), button('plain', 'power', t('ui.stop'), () => act('stop'))),
       company(), removal(),
     ]
   },

@@ -63,6 +63,9 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	for range o.Extras.made() - has.made() { // the ClickHouse servers to come
 		needDisk, wantDisk, freeMem = needDisk+gb, wantDisk+2*gb, freeMem+gb
 	}
+	if o.Extras.has(Scripts) && !has.has(Scripts) { // the first images built take a few GB
+		needDisk, wantDisk, freeMem = needDisk+3*gb, wantDisk+10*gb, freeMem+gb
+	}
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}
 	add := func(id string, l Level, found engine.Msg, p *engine.Problem) {
 		if l == Blocked && there && (id == "cpu" || id == "memory" || id == "network" || id == "disk" && o.Samples == st.Samples) {

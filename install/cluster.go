@@ -85,6 +85,8 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 					ContainerPort: doorPort, HostPort: int32(o.Port), ListenAddress: "127.0.0.1", Protocol: v1alpha4.PortMappingProtocolTCP,
 				}},
 			}},
+			// where to take the images of a registry of ours, or of a company's (trust)
+			ContainerdConfigPatches: []string{trustsRegistry},
 		}),
 		cluster.CreateWithKubeconfigPath(h.Kubeconfig()),
 		cluster.CreateWithDisplayUsage(false), cluster.CreateWithDisplaySalutation(false))

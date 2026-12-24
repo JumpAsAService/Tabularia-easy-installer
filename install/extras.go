@@ -24,12 +24,13 @@ const (
 	Storage    = "storage"    // an object storage of the person's, in the place of the one made here
 	ClickHouse = "clickhouse" // one more engine
 	Servers    = "servers"    // more ClickHouse servers next to it
+	Scripts    = "scripts"    // Python, R, notebooks and statistics: images Tabularia builds, and a registry for them
 	AI         = "ai"
 	Git        = "git"
-	Registry   = "registry"
+	Registry   = "registry" // images of the person's own, for the Container nodes
 )
 
-// Where a ClickHouse server is.
+// Where a ClickHouse server is, or the registry of the scripts.
 const (
 	Here      = "cluster"  // made here. Its address, password and storage are ours: they cannot be wrong
 	Elsewhere = "external" // the person's own
@@ -81,6 +82,13 @@ var Components = []Component{
 	}},
 	{ID: ClickHouse, Fields: append([]Field{where}, server...)},
 	{ID: Servers, Many: 7, Fields: append([]Field{{ID: "name", Kind: "text", Example: "night"}, where}, server...)},
+	{ID: Scripts, Fields: []Field{
+		where,
+		{ID: "repository", Kind: "text", Example: "registry.example.com/tabularia", Only: Elsewhere},
+		{ID: "username", Kind: "text", Optional: true, Only: Elsewhere},
+		{ID: "password", Kind: "secret", Optional: true, Only: Elsewhere},
+		{ID: "ca", Kind: "text", Optional: true, Only: Elsewhere, Extra: true},
+	}},
 	{ID: AI, Fields: []Field{
 		{ID: "kind", Kind: "choice", Choices: []string{"openai_compatible", "anthropic"}, Default: "openai_compatible"},
 		{ID: "baseUrl", Kind: "text", Example: "https://api.example.com/v1", Only: "openai_compatible"},
@@ -228,7 +236,7 @@ func (x Extras) Problems() map[string]*engine.Problem {
 				}
 				names[a["name"]] = true
 			}
-			if a["username"] == "" && a["password"] != "" && id == Registry {
+			if a["username"] == "" && a["password"] != "" && (id == Registry || id == Scripts) {
 				bad[at+"username"] = engine.Fail("extra_missing", nil, "name", at+"username")
 			}
 		}
@@ -271,6 +279,12 @@ var (
 // problem of one answer; the empty one is judged by who knows whether it is needed.
 func (f *Field) problem(of, v string) *engine.Problem {
 	if v == "" {
+		return nil
+	}
+	if f.ID == "ca" {
+		if _, err := certificate(v); err != nil {
+			return engine.Fail("extra_certificate", err)
+		}
 		return nil
 	}
 	if strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r == 0x7f }) || len(v) > 4000 {
@@ -319,6 +333,8 @@ func (f *Field) problem(of, v string) *engine.Problem {
 			return engine.Fail("extra_host", nil, "example", f.Example)
 		}
 		return outside(v)
+	case "repository":
+		return repositoryProblem(v, f.Example)
 	case "name":
 		return wrong(serverName.MatchString(v), "extra_name")
 	case "bucket":
@@ -476,10 +492,17 @@ func (x Extras) merge(now Extras) Extras {
 
 // settle puts together what an installation has and what is asked of it now. Once
 // Tabularia has data in a storage, that is its storage; and the ClickHouse made here
-// stays, because there may be flows that run on it.
-func settle(has, now Extras, open bool) (Extras, *engine.Problem) {
-	if open && now != nil {
-		return now, nil // nothing is in use yet: what is not asked again is not wanted any more
+// stays, because there may be flows that run on it. What is not in use yet is not settled,
+// and when it is not asked again it is not wanted any more.
+func settle(has, now Extras, st *State) (Extras, *engine.Problem) {
+	if st.Open && now != nil {
+		return now, nil
+	}
+	if now != nil {
+		has = maps.Clone(has)
+		for _, id := range st.Pending {
+			delete(has, id)
+		}
 	}
 	if a, b := has.one(Storage), now.one(Storage); b != nil && (a == nil || a["endpoint"] != b["endpoint"] || a["bucket"] != b["bucket"]) {
 		return has, engine.Fail("storage_settled", nil)
@@ -487,7 +510,22 @@ func settle(has, now Extras, open bool) (Extras, *engine.Problem) {
 	if has.Where() == Here && now.Where() == Elsewhere || has.Where() == Elsewhere && now.Where() == Here {
 		return has, engine.Fail("clickhouse_settled", nil)
 	}
+	// the images built so far are in the registry it has
+	if a, b := has.one(Scripts), now.one(Scripts); a != nil && b != nil && (a["where"] != b["where"] || a["repository"] != b["repository"]) {
+		return has, engine.Fail("scripts_settled", nil)
+	}
 	return has.merge(now), nil
+}
+
+// pending are the components that Tabularia is given with its chart and does not have yet:
+// one that was refused must not be what the installation is left with.
+func (st *State) pending(has, now Extras) (out []string) {
+	for _, id := range []string{ClickHouse, Scripts} {
+		if now.has(id) && (!has.has(id) || slices.Contains(st.Pending, id)) {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // kept are the components a new cluster gets again: what was connected in the one before
@@ -548,6 +586,9 @@ func Example(say func(key string) string) string {
 				v = "${" + strings.ToUpper(c.ID+"_"+f.ID) + "}"
 			}
 			what := say("extra." + f.ID)
+			if c.ID == Scripts && f.ID == "where" {
+				what = say("extra.scripts.where")
+			}
 			if len(f.Choices) > 0 {
 				what += ": " + strings.Join(f.Choices, ", ")
 			}

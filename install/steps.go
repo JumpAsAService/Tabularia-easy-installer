@@ -67,7 +67,7 @@ func Steps(o Options, h Home) []engine.Step {
 			renew := false
 			if there { // if the cluster is gone the next one is new, with the same way in
 				if node, err := inspect(ctx, node); err == nil && st.gone(node) {
-					st.Version, st.Since, st.Open, renew = Version, time.Now(), true, true
+					st.Version, st.Since, st.Open, st.Pending, renew = Version, time.Now(), true, nil, true
 					o.Extras = o.Extras.kept()
 				}
 			}
@@ -106,17 +106,40 @@ func Steps(o Options, h Home) []engine.Step {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}
 			}
+			if k.scriptKeys() { // an installation made before there were
+				if err := h.write("keys.json", k); err != nil {
+					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+				}
+			}
+			if o.Extras, err = o.Extras.withCertificate(); err != nil {
+				return engine.Msg{}, err
+			}
+			if has, err := h.Extras(); err == nil && !st.Open {
+				if p := st.pending(has, o.Extras); !slices.Equal(p, st.Pending) {
+					st.Pending = p
+					if err := h.write("state.json", st); err != nil {
+						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+					}
+				}
+			}
 			if err := h.write(extrasFile, o.Extras); err != nil {
 				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 			}
-			if o.Extras.made() > 0 {
+			var docker int64
+			if o.Extras.made() > 0 || o.Extras.has(Scripts) {
 				info, p := askDocker(ctx)
 				if p != nil {
 					return engine.Msg{}, p
 				}
-				memory = clickhouseMemory(info.MemTotal, o.Extras.made())
+				docker, memory = info.MemTotal, clickhouseMemory(info.MemTotal, max(1, o.Extras.made()))
 			}
 			v = values(o, k, zone(), memory)
+			if a := o.Extras.one(Scripts); a != nil {
+				v["extraEnv"] = vals{"SCRIPTS__BUILD_MEMORY": buildMemory(docker)}
+				if a["where"] != Here {
+					v["networkPolicy"].(vals)["userCodePrivateCIDRs"] = private(ctx, a["repository"])
+				}
+			}
 			b, err := valuesFile(v)
 			if err == nil {
 				err = h.writeRaw("values.yaml", b)
@@ -133,7 +156,7 @@ func Steps(o Options, h Home) []engine.Step {
 		{
 			ID: StepCluster, Needs: []string{StepKeys},
 			Ready: func(ctx context.Context) (engine.Msg, bool) {
-				return engine.M("done.cluster", "name", o.Name), clusterThere(ctx, o, h) && base(ctx, h) == nil
+				return engine.M("done.cluster", "name", o.Name), clusterThere(ctx, o, h) && base(ctx, h, o) == nil
 			},
 			Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 				if o.Upgrade { // there is one, with the data in it: it is only not answering
@@ -142,7 +165,7 @@ func Steps(o Options, h Home) []engine.Step {
 				if err := makeCluster(ctx, o, h, r); err != nil {
 					return engine.Msg{}, err
 				}
-				if err := base(ctx, h); err != nil {
+				if err := base(ctx, h, o); err != nil {
 					return engine.Msg{}, engine.Fail("cluster_failed", err)
 				}
 				return engine.M("done.cluster", "name", o.Name), nil
@@ -187,10 +210,10 @@ func Steps(o Options, h Home) []engine.Step {
 				if err != nil {
 					return engine.Msg{}, err
 				}
+				if err := h.close(); err != nil {
+					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+				}
 				if has, given, ok := inUse(h); !ok || has != Version || !sameExtras(given, v) {
-					if err := h.close(); err != nil {
-						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
-					}
 					r.Note(engine.M("note.chart"))
 					if err := installChart(ctx, h, v); err != nil {
 						return engine.Msg{}, engine.Fail("chart_failed", err)
@@ -207,6 +230,15 @@ func Steps(o Options, h Home) []engine.Step {
 				})
 				if err != nil {
 					return engine.Msg{}, err
+				}
+				if a := o.Extras.one(Scripts); a != nil {
+					keys, err := h.Keys()
+					if err != nil {
+						return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+					}
+					if err := letIn(ctx, h, a, keys); err != nil {
+						return engine.Msg{}, engine.Fail("scripts_setup", err)
+					}
 				}
 				if st, err := h.State(); o.Upgrade && err == nil && st != nil {
 					if err := st.version(Version, h); err != nil {
@@ -236,6 +268,11 @@ func Steps(o Options, h Home) []engine.Step {
 		steps[i].Needs = append(steps[i].Needs, ClickHouse)
 		steps = slices.Insert(steps, i, clickhouseStep(o, h, func() int64 { return memory }))
 	}
+	if o.Extras.has(Scripts) {
+		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
+		steps[i].Needs = append(steps[i].Needs, Scripts)
+		steps = slices.Insert(steps, i, scriptsStep(&o, h))
+	}
 	steps = append(steps, connections(o, h, func() int64 { return memory })...)
 	if o.Upgrade { // the sample data stays as it is
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
@@ -252,10 +289,15 @@ func Steps(o Options, h Home) []engine.Step {
 	return steps
 }
 
-func base(ctx context.Context, h Home) error {
+func base(ctx context.Context, h Home, o Options) error {
 	k, err := connect(h)
 	if err != nil {
 		return err
+	}
+	if o.Extras.has(Scripts) {
+		if err := takesRegistries(ctx, h, nodeName(o.Name)); err != nil {
+			return err
+		}
 	}
 	return k.apply(ctx, "base.yaml")
 }

@@ -39,6 +39,7 @@ type Status struct {
 	Backup  string    `json:"backup,omitempty"`  // the last copy of the database
 	Begun   bool      `json:"begun,omitempty"`   // stopped before there was a cluster: the answers may still change
 	Open    bool      `json:"open,omitempty"`    // Tabularia was never in it: the components may still change
+	Pending []string  `json:"pending,omitempty"` // components it was not given yet: they may still change
 	Samples string    `json:"samples,omitempty"` // loading, ready or failed; empty: none here
 }
 
@@ -49,7 +50,7 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 		return s, err
 	}
 	s.URL, s.Email, s.Version, s.Since, s.Files = URL(st.Port), st.Email, st.Version, st.Since, string(h)
-	s.Backup, s.Begun, s.Open = st.Backup, st.NodeID == "", st.Open
+	s.Backup, s.Begun, s.Open, s.Pending = st.Backup, st.NodeID == "", st.Open, st.Pending
 	if st.against() < 0 {
 		s.Upgrade = Version
 	}

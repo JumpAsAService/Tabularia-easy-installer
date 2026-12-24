@@ -1,0 +1,52 @@
+# Where the scripts read what a flow gives them and write what they made: files that last
+# as long as a run. It is a storage of its own, so that the code people write never gets
+# near the one with the data. The installer makes the key they use: it reads, writes and
+# deletes what it can name, and cannot look at what else is there.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: scripts-storage, namespace: tabularia-deps }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 10Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: scripts-storage, namespace: tabularia-deps }
+spec:
+  selector: { app: scripts-storage }
+  ports: [{ port: 9000 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: scripts-storage, namespace: tabularia-deps }
+spec:
+  podSelector: { matchLabels: { app: scripts-storage } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [tabularia, tabularia-scripts, tabularia-scripts-dev] }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: scripts-storage, namespace: tabularia-deps, labels: { app: scripts-storage } }
+spec:
+  selector: { matchLabels: { app: scripts-storage } }
+  strategy: { type: Recreate }
+  template:
+    metadata: { labels: { app: scripts-storage } }
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: minio
+          image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+          args: [server, /data]
+          env:
+            - { name: MINIO_ROOT_USER, value: root }
+            - name: MINIO_ROOT_PASSWORD
+              valueFrom: { secretKeyRef: { name: scripts-storage, key: root-password } }
+          ports: [{ containerPort: 9000 }]
+          resources: { requests: { cpu: 25m, memory: 128Mi }, limits: { memory: 1Gi } }
+          readinessProbe: { httpGet: { path: /minio/health/ready, port: 9000 }, periodSeconds: 3 }
+          volumeMounts: [{ name: data, mountPath: /data }]
+      volumes: [{ name: data, persistentVolumeClaim: { claimName: scripts-storage } }]

@@ -78,6 +78,9 @@ func values(o Options, k *Keys, zone string, memory int64) vals {
 		}
 		v["secrets"].(vals)["clickhousePassword"] = s.password
 	}
+	if a := o.Extras.one(Scripts); a != nil {
+		v["scripts"] = scriptValues(a, o.Port)
+	}
 	if o.Extras.has(Registry) { // its images are run by the Container nodes
 		v["containers"] = vals{"enabled": true}
 	}
@@ -217,7 +220,7 @@ func sameExtras(has, want vals) bool {
 	of := func(v vals) string {
 		services, _ := v["externalServices"].(vals)
 		secrets, _ := v["secrets"].(vals)
-		b, _ := json.Marshal([]any{services["clickhouse"], services["storage"], secrets["clickhousePassword"], secrets["storageAccessKey"], secrets["storageSecretKey"], v["containers"]})
+		b, _ := json.Marshal([]any{services["clickhouse"], services["storage"], secrets["clickhousePassword"], secrets["storageAccessKey"], secrets["storageSecretKey"], v["containers"], v["scripts"]})
 		return string(b)
 	}
 	return of(has) == of(want)

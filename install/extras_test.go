@@ -290,6 +290,10 @@ func TestConnecting(t *testing.T) {
 		"server, refused": {Servers, Answers{"name": "night", "where": Elsewhere, "host": "ch.example.com", "port": "8443", "password": "s3cret"},
 			map[string]string{"POST /admin/clickhouse-servers/night/check": `{"ok":false,"steps":[{"step":"server","ok":false,"detail":"no s3cret"}]}`},
 			[]string{"POST /admin/clickhouse-servers/night/check"}, "server_refused"},
+		"scripts": {Scripts, Answers{"where": Elsewhere, "repository": "r.example.com/x", "username": "me", "password": "s3cret"},
+			map[string]string{"POST /admin/scripting/storage/test": `{"ok":true}`}, []string{"PUT /admin/scripting/storage", "POST /admin/scripting/storage/test"}, ""},
+		"scripts, refused": {Scripts, Answers{"where": Here},
+			map[string]string{"POST /admin/scripting/storage/test": `{"ok":false,"message":"Could not write"}`}, []string{"PUT /admin/scripting/storage", "POST /admin/scripting/storage/test"}, "scripts_refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &pretended{answer: c.answer}
@@ -338,5 +342,43 @@ func TestAChangedPasswordLeavesTheComponentToDo(t *testing.T) {
 	}
 	if x, _ := h.Extras(); len(x.due(AI)) != 1 || len(f.asked) != 0 {
 		t.Error("it is not to be done any more")
+	}
+}
+
+// Refused before Tabularia had it, a component is not what the installation is left with.
+func TestWhatWasRefusedCanChange(t *testing.T) {
+	theirs, here := Answers{"where": Elsewhere, "repository": "a.example.com/x", "host": "ch.example.com"}, Answers{"where": Here}
+	for _, id := range []string{Scripts, ClickHouse} {
+		h := Home(t.TempDir())
+		st := State{Name: "test", Port: 18080, NodeID: "x"}
+		if p := st.pending(Extras{}, Extras{id: {theirs}, AI: {{}}}); !slices.Equal(p, []string{id}) {
+			t.Fatalf("%s: pending %v", id, p)
+		}
+		st.Pending = []string{id}
+		h.write("state.json", st)
+		h.write(extrasFile, Extras{id: {theirs}, Servers: {{"name": "a", outcome: "yes"}}})
+
+		if o, _ := Settled(Options{}, h); o.Extras.one(id)["where"] != Elsewhere {
+			t.Errorf("%s: going on forgot it", id)
+		}
+		if o := (Options{Extras: Extras{id: {here}}}); Refused(o, h) != nil {
+			t.Errorf("%s: it cannot be asked another way", id)
+		} else if o, _ = Settled(o, h); o.Extras.one(id)["where"] != Here || !o.Extras.has(Servers) {
+			t.Errorf("%s: %v", id, o.Extras)
+		} else if p := st.pending(o.Extras, o.Extras); !slices.Equal(p, st.Pending) {
+			t.Errorf("%s: settled before Tabularia had it", id)
+		}
+		if o, _ := Settled(Options{Extras: Extras{AI: {{}}}}, h); o.Extras.has(id) || !o.Extras.has(AI) || !o.Extras.has(Servers) {
+			t.Errorf("%s: still in the way of another component: %v", id, o.Extras)
+		}
+
+		h.close() // Tabularia is given it
+		if Refused(Options{Extras: Extras{id: {here}}}, h) == nil {
+			t.Errorf("%s: it was changed after", id)
+		}
+		has, _ := h.Extras()
+		if now, _ := h.State(); now.pending(has, has) != nil {
+			t.Errorf("%s: pending again", id)
+		}
 	}
 }
