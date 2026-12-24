@@ -108,7 +108,7 @@ Projects, flows, connections and data stay where they are. If something stops it
 
 Go 1.27 or later.
 
-    scripts/chart.sh ../Tabularia 1.5.4      # only to change the version of Tabularia
+    scripts/chart.sh ../Tabularia 1.5.5      # only to change the version of Tabularia
     go build -o dist/tabularia-installer ./cmd/tabularia-installer
     go test ./...
 

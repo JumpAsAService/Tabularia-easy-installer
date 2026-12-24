@@ -59,12 +59,13 @@ func values(o Options, k *Keys, zone string) vals {
 			"resources":    vals{"requests": vals{"cpu": "50m"}},
 			"orchestrator": vals{"replicas": 1, "resources": vals{"requests": vals{"cpu": "50m"}}},
 		},
-		"engineApi":     one("50m", "384Mi"),
-		"worker":        one("100m", "512Mi"),
-		"previewWorker": one("50m", "384Mi"),
-		"frontend":      vals{"replicaCount": 1},
-		"ingress":       vals{"enabled": false}, // assets/door.yaml does its work
-		"networkPolicy": vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
+		"engineApi":       one("50m", "384Mi"),
+		"worker":          one("100m", "512Mi"),
+		"previewWorker":   one("50m", "384Mi"),
+		"documentsWorker": one("50m", "384Mi"),
+		"frontend":        vals{"replicaCount": 1},
+		"ingress":         vals{"enabled": false}, // assets/door.yaml does its work
+		"networkPolicy":   vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
 	}
 }
 
