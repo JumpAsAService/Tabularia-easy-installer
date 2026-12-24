@@ -209,7 +209,7 @@ function steps() {
   }
   const plan = S.plan.filter((p) => !optional.includes(p.id) || wants(p.id))
   const drawn = new Set(plan.map((p) => p.id))
-  return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: up && (!optional.includes(p.id) || p.id === 'samples' || there(p.id)) ? 'done' : 'waiting', quiet: true }))
+  return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: up && (!optional.includes(p.id) || p.id === 'samples' || connected(p.id)) ? 'done' : 'waiting', quiet: true }))
 }
 
 function depth(list) {
@@ -485,7 +485,8 @@ function sizes(changed) {
 const optional = ['samples', 'clickhouse', 'servers', 'ai', 'git', 'registry']
 const asked = (q, a) => !q.only || a.where === q.only || a.kind === q.only
 const empty = (c) => Object.fromEntries(c.fields.filter((q) => q.default).map((q) => [q.id, q.default]))
-const there = (id) => (S.options.extras?.[id] ?? []).some((a) => a.done !== 'no')
+const there = (id) => (S.options.extras?.[id] ?? []).some((a) => a.done !== 'no') // or still to be connected
+const connected = (id) => (S.options.extras?.[id] ?? []).some((a) => a.done === 'yes' || ['storage', 'clickhouse'].includes(id))
 
 function parts(adding, changed) {
   const mine = answers.extras, box = h('div.parts'), marks = new Map()
@@ -561,7 +562,7 @@ function parts(adding, changed) {
     const left = c.many - (S.options.extras?.[c.id]?.length ?? 0) - (mine[c.id]?.length ?? 0)
     const plus = on && c.many && left > 0 && h('button.quiet', { type: 'button', onclick: () => { mine[c.id].push(empty(c)); drawPart(c); changed(); render(); box.querySelector(`#x-${c.id}-${mine[c.id].length - 1}-name`)?.focus() } }, icon('plus'), t('ui.server_more'))
     row.className = `part${on ? ' on' : ''}`
-    row.replaceChildren(h('label.want', {}, tick, icon(looks[c.id][0]), h('b', {}, t(`extra.${c.id}`), adding && there(c.id) && h('em', {}, t('ui.extras_there'))), h('small', { id: `part-${c.id}-about` }, t(`extra.${c.id}.about`))), wrong, ...list, plus || '')
+    row.replaceChildren(h('label.want', {}, tick, icon(looks[c.id][0]), h('b', {}, t(`extra.${c.id}`), adding && connected(c.id) && h('em', {}, t('ui.extras_there'))), h('small', { id: `part-${c.id}-about` }, t(`extra.${c.id}.about`))), wrong, ...list, plus || '')
   }
   for (const c of offered) { drawPart(c); box.append(rows.get(c.id)) }
   return {
@@ -583,10 +584,11 @@ let adding = false // components, to an installation that is there
 const add = () => { adding = true; answers.password = ''; run &&= { ...run, seen: true }; render() }
 /** What could not be connected, and why. */
 function without() {
-  const list = (run?.end?.without ?? []).map((id) => run.steps.get(id)).filter((s) => s?.problem)
+  const all = (run?.end?.without ?? []).map((id) => run.steps.get(id)?.problem).filter(Boolean)
+  const list = all.filter((p, i) => all.findIndex((q) => title(q) === title(p)) === i) // one password stops them all
   if (!list.length) return null
   return h('div.offer.wrong', {}, h('b', {}, icon('triangle-alert'), t('ui.extras_without')),
-    list.map((s) => h('div', {}, h('p', {}, h('strong', {}, title(s.problem)), ' ', remedy(s.problem)), details(s.problem))),
+    list.map((p) => h('div', {}, h('p', {}, h('strong', {}, `${title(p)}.`), ' ', remedy(p)), details(p))),
     h('div.row', {}, button('plain', null, t('ui.extras_fix'), add)))
 }
 
@@ -667,7 +669,10 @@ const views = {
     answers.extras ??= S.status.open ? structuredClone(S.options.extras ?? {}) : {}
     const list = parts(true, () => {})
     const known = !!keys?.password
-    const password = h('input', { id: 'now', type: 'password', value: answers.password, autocomplete: 'current-password', 'aria-describedby': 'now-hint', oninput: () => { answers.password = password.value } })
+    const password = h('input', { id: 'now', type: 'password', value: answers.password, autocomplete: 'current-password', 'aria-describedby': 'now-hint', oninput: () => { answers.password = password.value; wrong(null) } })
+    const hint = h('div.hint', { id: 'now-hint', 'aria-live': 'polite' })
+    const wrong = (p) => { hint.className = `hint${p ? ' bad' : ''}`; hint.textContent = p ? title(p) : t(known ? 'ui.extras_password' : 'ui.extras_password_mine'); password.setAttribute('aria-invalid', !!p) }
+    wrong(null)
     const go = h('button.primary.wide', { type: 'submit' }, t(S.status.open ? 'ui.resume' : 'ui.extras_apply'))
     const back = button('quiet.wide', null, t('ui.extras_back'), () => { adding = false; render() })
     return [heading('plus', t('ui.extras_adding')), h('p.lead', {}, t('ui.extras_about')), h('form', { noValidate: true, onsubmit: async (e) => {
@@ -675,8 +680,11 @@ const views = {
       go.disabled = true
       const r = await act('install', { extras: answers.extras, password: answers.password })
       go.disabled = false
-      if (r.status === 422 && r.data) list.wrong(r.data)
-    } }, list.el, !S.status.open && h('div.field', {}, h('label', { htmlFor: 'now' }, t('ui.password')), password, h('div.hint', { id: 'now-hint' }, t(known ? 'ui.extras_password' : 'ui.extras_password_mine'))), go, back)]
+      if (r.status !== 422 || !r.data) return
+      const seen = list.wrong(r.data)
+      wrong(r.data.password)
+      if (r.data.password && !seen) password.focus()
+    } }, list.el, !S.status.open && h('div.field', {}, h('label', { htmlFor: 'now' }, t('ui.password')), password, hint), go, back)]
   },
 
   working() {
