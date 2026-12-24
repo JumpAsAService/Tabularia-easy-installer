@@ -109,7 +109,7 @@ the builds and the cluster will trust it. The registry does not change afterward
 Either way the installer also makes the storage the scripts exchange files through, apart from the one with
 your data. Then, in Tabularia: **Administration → Scripting environments** to build a Python or R
 environment, **Administration → Statistical models** to turn on a group of models. The first build
-downloads a lot and takes some minutes. The notebooks open at `http://notebooks.localhost`, on the same port.
+downloads a lot: two or three minutes for Python, eight to twelve for R, which compiles its packages, on a laptop. The notebooks open at `http://notebooks.localhost`, on the same port.
 
 ### From a script
 
