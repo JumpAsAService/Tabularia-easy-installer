@@ -197,6 +197,9 @@ func RemoveSteps(name string, h Home) []engine.Step {
 					return engine.Msg{}, engine.Fail("unexpected", err)
 				}
 			}
+			if x, _ := h.Extras(); x.has(Storage) {
+				return engine.M("done.remove_storage", "name", name, "bucket", x.one(Storage)["bucket"]), nil
+			}
 			return engine.M("done.remove", "name", name), nil
 		}},
 		{ID: "files", Needs: []string{"remove"}, Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {

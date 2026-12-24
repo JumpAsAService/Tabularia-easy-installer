@@ -105,6 +105,7 @@ func Main(args []string) int {
 	default:
 		return a.fail(engine.Fail("extra_choice", nil))
 	}
+	a.said.Extras = a.opts.Extras
 	for _, f := range []string{"name", "samples"} {
 		if p := a.opts.Validate()[f]; p != nil {
 			return a.fail(p)
@@ -559,7 +560,11 @@ func (a *app) uninstall(ctx context.Context) int {
 			fmt.Fprintln(os.Stderr, a.w.T("cli.need_yes"))
 			return 2
 		}
-		yes, err := sure(a.w, a.opts.Name)
+		bucket := ""
+		if x, _ := a.home.Extras(); len(x[install.Storage]) > 0 {
+			bucket = x[install.Storage][0]["bucket"]
+		}
+		yes, err := sure(a.w, a.opts.Name, bucket)
 		if err != nil {
 			return a.fail(err)
 		}

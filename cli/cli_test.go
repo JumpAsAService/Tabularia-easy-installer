@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -219,5 +221,22 @@ func TestAddingAsksOnlyForWhatIsMissing(t *testing.T) {
 			}
 			f.sheet = nil
 		}
+	}
+}
+
+// «add» takes its answers from the file too: it asked for the file it had been given.
+func TestAddReadsTheFile(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TABULARIA_INSTALLER_HOME", dir)
+	file := filepath.Join(dir, "components.yaml")
+	os.WriteFile(file, []byte("ai: {kind: anthropic}\n"), 0o600) // the key is missing: it stops there, before Docker
+	os.MkdirAll(filepath.Join(dir, "there"), 0o700)
+	os.WriteFile(filepath.Join(dir, "there", "state.json"), []byte(`{"name":"there","port":8099,"email":"ada@example.com","nodeId":"x"}`), 0o600)
+	args := []string{"add", "--name", "there", "--yes", "--lang", "en"}
+	if code := Main(args); code != 2 {
+		t.Errorf("with nothing to add: %d", code)
+	}
+	if code := Main(append(args, "--components", file)); code != 1 {
+		t.Errorf("with a file that misses an answer: %d", code)
 	}
 }

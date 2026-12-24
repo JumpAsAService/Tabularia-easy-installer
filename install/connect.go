@@ -22,16 +22,20 @@ import (
 // panel, where it can be changed, and this program does not touch it unasked. Each is tried
 // first. One that does not work is told, and Tabularia is there without it.
 
+// between is how long to wait before asking Tabularia again.
+var between = 3 * time.Second
+
 type connector func(ctx context.Context, r *engine.Reporter, t *tabularia, a Answers) (engine.Msg, error)
 
 // connections are the steps for the components still to be connected.
 func connections(o Options, h Home, memory func() int64) []engine.Step {
 	var steps []engine.Step
 	for _, c := range []struct {
-		id string
-		do connector
+		id    string
+		do    connector
+		after func(ctx context.Context, r *engine.Reporter, t *tabularia, a []Answers) error // once, for those that went well
 	}{
-		{Servers, connectServer(o, h, memory)}, {AI, connectAI}, {Git, connectGit}, {Registry, connectRegistry},
+		{Servers, connectServer(o, h, memory), serversKnown}, {AI, connectAI, nil}, {Git, connectGit, nil}, {Registry, connectRegistry, nil},
 	} {
 		due := o.Extras.due(c.id)
 		if len(due) == 0 {
@@ -45,6 +49,7 @@ func connections(o Options, h Home, memory func() int64) []engine.Step {
 			}
 			var done engine.Msg
 			var first error
+			var well []Answers
 			for _, a := range due {
 				m, err := c.do(ctx, r, t, a)
 				if ctx.Err() != nil {
@@ -54,6 +59,8 @@ func connections(o Options, h Home, memory func() int64) []engine.Step {
 					p := engine.AsProblem(err)
 					p.Detail = hidden(p.Detail, secretsOf(c.id, a))
 					first = cmp.Or(first, error(p))
+				} else {
+					well = append(well, a)
 				}
 				if err := h.told(c.id, a, err == nil); err != nil {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
@@ -62,6 +69,11 @@ func connections(o Options, h Home, memory func() int64) []engine.Step {
 			}
 			if len(due) > 1 {
 				done = engine.M("done.servers", "n", len(due))
+			}
+			if c.after != nil && len(well) > 0 {
+				if err := c.after(ctx, r, t, well); err != nil {
+					return engine.Msg{}, cmp.Or(first, err)
+				}
 			}
 			return done, first
 		}})
@@ -145,16 +157,16 @@ func connectRegistry(ctx context.Context, r *engine.Reporter, t *tabularia, a An
 		Name, Host string
 		Username   string
 	}
-	var there []entry
-	if err := t.call(ctx, "GET", "/admin/registries", nil, &there); err != nil {
+	var has struct{ Registries []entry }
+	if err := t.call(ctx, "GET", "/admin/registries", nil, &has); err != nil {
 		return engine.Msg{}, engine.Fail("registry_refused", err)
 	}
 	ask := vals{"name": a["host"], "host": a["host"], "username": a["username"], "password": a["password"], "enabled": true}
 	var it entry
-	i := slices.IndexFunc(there, func(e entry) bool { return e.Host == a["host"] && e.Username == a["username"] })
+	i := slices.IndexFunc(has.Registries, func(e entry) bool { return e.Host == a["host"] && e.Username == a["username"] })
 	if i >= 0 {
-		it = there[i]
-		if err := t.call(ctx, "PATCH", "/admin/registries/"+strconv.Itoa(it.ID), vals{"password": a["password"], "enabled": true}, nil); err != nil {
+		it = has.Registries[i]
+		if err := t.call(ctx, "PUT", "/admin/registries/"+strconv.Itoa(it.ID), vals{"password": a["password"], "enabled": true}, nil); err != nil {
 			return engine.Msg{}, engine.Fail("registry_refused", err)
 		}
 	} else if err := t.call(ctx, "POST", "/admin/registries", ask, &it); err != nil {
@@ -223,10 +235,6 @@ func connectServer(o Options, h Home, memory func() int64) connector {
 		}
 		if err := t.patiently(ctx, "PUT", at, ask, nil); err != nil {
 			return engine.Msg{}, engine.Fail("server_refused", err, "name", name)
-		}
-		r.Note(engine.M("note.server_restart"))
-		if err := t.serverReady(ctx, name, 8*time.Minute); err != nil {
-			return engine.Msg{}, err
 		}
 		return engine.M("done.server", "name", name), nil
 	}
@@ -319,31 +327,57 @@ func (t *tabularia) patiently(ctx context.Context, method, path string, ask, int
 		if !busy || time.Now().After(until) {
 			return err
 		}
-		if err := pause(ctx, 3*time.Second); err != nil {
+		if err := pause(ctx, between); err != nil {
 			return err
 		}
 	}
 }
 
-// serverReady waits for the engine's processes to know the server.
-func (t *tabularia) serverReady(ctx context.Context, name string, limit time.Duration) error {
-	for until := time.Now().Add(limit); ; {
-		var out struct {
-			Servers []struct {
+// serversKnown has Tabularia restart its parts, one at a time, and waits: they read the
+// servers only when they start. It is the «Roll out» of Administration → Settings.
+func serversKnown(ctx context.Context, r *engine.Reporter, t *tabularia, servers []Answers) error {
+	r.Note(engine.M("note.server_restart"))
+	name := servers[0]["name"]
+	asked := false
+	for until := time.Now().Add(10 * time.Minute); ; {
+		var roll struct {
+			Components []struct {
+				Component   string
+				Pending     bool
+				Pods, Ready int
+			}
+		}
+		err := t.call(ctx, "GET", "/admin/settings-rollout", nil, &roll)
+		var old []string
+		up := true
+		for _, c := range roll.Components {
+			if c.Pending {
+				old = append(old, c.Component)
+			}
+			up = up && c.Ready == c.Pods
+		}
+		if err == nil && len(old) > 0 && !asked {
+			err = t.call(ctx, "POST", "/admin/settings-rollout", vals{"components": old}, nil)
+			asked = err == nil
+		} else if err == nil && len(old) == 0 && up {
+			type known struct {
 				Name  string
 				Ready bool
 			}
-		}
-		err := t.call(ctx, "GET", "/admin/clickhouse-servers", nil, &out)
-		for _, s := range out.Servers {
-			if s.Name == name && s.Ready {
+			var out struct{ Servers []known }
+			err = t.call(ctx, "GET", "/admin/clickhouse-servers", nil, &out)
+			i := slices.IndexFunc(servers, func(a Answers) bool {
+				return !slices.Contains(out.Servers, known{a["name"], true})
+			})
+			if err == nil && i < 0 {
 				return nil
 			}
+			name = servers[max(i, 0)]["name"]
 		}
 		if time.Now().After(until) {
 			return engine.Fail("server_slow", err, "name", name)
 		}
-		if err := pause(ctx, 3*time.Second); err != nil {
+		if err := pause(ctx, between); err != nil {
 			return err
 		}
 	}

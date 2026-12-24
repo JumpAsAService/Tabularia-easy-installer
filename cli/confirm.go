@@ -66,12 +66,15 @@ func (m *confirm) View() tea.View {
 	return tea.NewView(s)
 }
 
-func sure(w words, name string) (bool, error) {
+func sure(w words, name, bucket string) (bool, error) {
 	t := textinput.New()
 	t.Prompt = ""
 	t.SetWidth(34)
 	dress(&t, colours(true))
 	m := &confirm{w: w, p: colours(true), name: name, text: w.T("ui.uninstall_sure", "name", name), field: t}
+	if bucket != "" {
+		m.text += " " + w.T("ui.uninstall_storage", "bucket", bucket)
+	}
 	_, err := tea.NewProgram(m).Run()
 	return m.yes, err
 }

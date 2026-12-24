@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 )
@@ -232,6 +233,9 @@ func (f *pretended) serve(t *testing.T) int {
 		if !ok {
 			a = "{}"
 		}
+		if next, ok := f.answer["then "+what]; ok { // from the second time on
+			f.answer[what] = next
+		}
 		if code, rest, no := strings.Cut(a, "!"); no {
 			n, _ := strconv.Atoi(code)
 			w.WriteHeader(n)
@@ -246,6 +250,8 @@ func (f *pretended) serve(t *testing.T) int {
 }
 
 func TestConnecting(t *testing.T) {
+	defer func(d time.Duration) { between = d }(between)
+	between = time.Millisecond
 	for name, c := range map[string]struct {
 		id     string
 		a      Answers
@@ -267,14 +273,20 @@ func TestConnecting(t *testing.T) {
 		"git, refused": {Git, Answers{"url": "https://git.example.com/x.git", "token": "s3cret", "mode": "write"},
 			map[string]string{"POST /admin/git/check": `{"ok":false,"detail":"401 with s3cret"}`}, []string{"POST /admin/git/check"}, "git_refused"},
 		"registry": {Registry, Answers{"host": "r.example.com"},
-			map[string]string{"GET /admin/registries": `[]`, "POST /admin/registries": `{"id":4}`, "POST /admin/registries/4/test": `{"ok":true}`},
+			map[string]string{"GET /admin/registries": `{"registries":[]}`, "POST /admin/registries": `{"id":4}`, "POST /admin/registries/4/test": `{"ok":true}`},
 			[]string{"GET /admin/registries", "POST /admin/registries", "POST /admin/registries/4/test"}, ""},
+		"registry, there already": {Registry, Answers{"host": "r.example.com", "username": "me", "password": "s3cret"},
+			map[string]string{"GET /admin/registries": `{"registries":[{"id":9,"host":"r.example.com","username":"me"}]}`, "POST /admin/registries/9/test": `{"ok":true}`},
+			[]string{"GET /admin/registries", "PUT /admin/registries/9", "POST /admin/registries/9/test"}, ""},
 		"registry, refused": {Registry, Answers{"host": "r.example.com", "username": "me", "password": "s3cret"},
-			map[string]string{"GET /admin/registries": `[]`, "POST /admin/registries": `{"id":4}`, "POST /admin/registries/4/test": `{"ok":false,"message":"no"}`},
+			map[string]string{"GET /admin/registries": `{"registries":[]}`, "POST /admin/registries": `{"id":4}`, "POST /admin/registries/4/test": `{"ok":false,"message":"no"}`},
 			[]string{"GET /admin/registries", "POST /admin/registries", "POST /admin/registries/4/test", "DELETE /admin/registries/4"}, "registry_refused"},
 		"server": {Servers, Answers{"name": "night", "where": Elsewhere, "host": "ch.example.com", "port": "8443", "password": "s3cret"},
-			map[string]string{"POST /admin/clickhouse-servers/night/check": `{"ok":true}`, "GET /admin/clickhouse-servers": `{"servers":[{"name":"night","ready":true}]}`},
-			[]string{"POST /admin/clickhouse-servers/night/check", "PUT /admin/clickhouse-servers/night", "GET /admin/clickhouse-servers"}, ""},
+			map[string]string{"POST /admin/clickhouse-servers/night/check": `{"ok":true}`, "GET /admin/clickhouse-servers": `{"servers":[{"name":"night","ready":true}]}`,
+				"GET /admin/settings-rollout":      `{"components":[{"component":"engine","pending":true,"pods":1,"ready":1},{"component":"gateway","pods":1,"ready":1}]}`,
+				"then GET /admin/settings-rollout": `{"components":[{"component":"engine","pods":1,"ready":1}]}`},
+			[]string{"POST /admin/clickhouse-servers/night/check", "PUT /admin/clickhouse-servers/night",
+				"GET /admin/settings-rollout", "POST /admin/settings-rollout", "GET /admin/settings-rollout", "GET /admin/clickhouse-servers"}, ""},
 		"server, refused": {Servers, Answers{"name": "night", "where": Elsewhere, "host": "ch.example.com", "port": "8443", "password": "s3cret"},
 			map[string]string{"POST /admin/clickhouse-servers/night/check": `{"ok":false,"steps":[{"step":"server","ok":false,"detail":"no s3cret"}]}`},
 			[]string{"POST /admin/clickhouse-servers/night/check"}, "server_refused"},

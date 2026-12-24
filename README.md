@@ -41,7 +41,7 @@ data. To install from a script:
 | `check` | looks at this computer, changes nothing |
 | `status` | says how the installation is |
 | `stop`, `start` | frees the memory and takes it back; the data stays |
-| `uninstall` | removes the cluster **and all its data**, after asking for its name |
+| `uninstall` | removes the cluster **and all its data**, after asking for its name. Files in an S3 storage of yours stay |
 
 `--plain` writes simple lines, `--json` one event per line, `--lang en|it` chooses the
 language, `--name` keeps a second installation apart from the first.

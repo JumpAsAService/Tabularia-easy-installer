@@ -798,7 +798,7 @@ function removal() {
   const open = () => {
     const go = h('button.danger', { type: 'button', disabled: true, onclick: () => act('uninstall', { name }) }, t('ui.remove_all'))
     const input = h('input', { id: 'sure', autocomplete: 'off', spellcheck: false, oninput: () => { go.disabled = input.value !== name }, onkeydown: (e) => { if (e.key === 'Enter' && !go.disabled) go.click(); if (e.key === 'Escape') { closed(); box.firstChild.focus() } } })
-    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure', { name })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
+    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure', { name })), S.options.extras?.storage && h('p', {}, t('ui.uninstall_storage', { bucket: S.options.extras.storage[0].bucket })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
     input.focus()
   }
   closed()
