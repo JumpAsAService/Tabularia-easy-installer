@@ -50,6 +50,8 @@ type form struct {
 	looking bool
 	frame   int
 	width   int
+	height  int
+	tight   bool // the terminal is low: what can be done without is left out
 	yes     bool
 	over    bool
 }
@@ -182,7 +184,7 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		f.dress()
 		return f, nil
 	case tea.WindowSizeMsg:
-		f.width = msg.Width
+		f.width, f.height, f.tight = msg.Width, msg.Height, false
 		return f, nil
 	case frameMsg:
 		f.frame++
@@ -273,15 +275,31 @@ func (f *form) View() tea.View {
 	if f.sheet != nil && !f.over {
 		return tea.NewView(f.sheet.view(width))
 	}
+	s := f.draw(width)
+	if !f.tight && f.height > 0 && lipgloss.Height(s) > f.height { // the top would go out of sight
+		f.tight = true
+		s = f.draw(width)
+	}
+	return tea.NewView(s)
+}
+
+func (f *form) draw(width int) string {
 	w, p := f.w, f.p
+	blank := "\n"
+	if f.tight {
+		blank = ""
+	}
 	var b strings.Builder
 	title, tagline := w.T("ui.setup_title"), w.T("ui.tagline", "version", install.Version)
 	if f.adding {
 		title, tagline = w.T("ui.extras_adding"), w.T("ui.extras_about")
 	}
 	b.WriteString("\n" + indent(header(p, title), 2) + "\n")
-	b.WriteString(indent(ink(p.muted, wrap(tagline, width-7)), 7) + "\n\n")
-	b.WriteString(indent(checksText(w, p, f.checks, f.looking, f.frame, width-2), 2) + "\n\n")
+	if !f.tight {
+		b.WriteString(indent(ink(p.muted, wrap(tagline, width-7)), 7) + "\n")
+	}
+	b.WriteString("\n")
+	b.WriteString(indent(checksText(w, p, f.checks, f.looking, f.tight && f.at != f.rows[0], f.frame, width-2), 2) + "\n\n")
 
 	labels := []string{w.T("ui.email"), w.T("ui.password"), w.T("ui.port"), w.T("ui.samples"), w.T("ui.extras")}
 	hints := []string{w.T("ui.email_hint"), w.T("ui.password_hint", "min", install.MinPassword), w.T("ui.port_hint", "url", install.URL(f.options().Port)), "", ""}
@@ -307,7 +325,7 @@ func (f *form) View() tea.View {
 		for _, l := range i18n.Languages {
 			names = append(names, i18n.Load(l).T("ui.language_name"))
 		}
-		row(fLang, w.T("ui.language"), f.choice(names, slices.Index(i18n.Languages, w.Lang), f.at == fLang, width-col-8)+"\n")
+		row(fLang, w.T("ui.language"), f.choice(names, slices.Index(i18n.Languages, w.Lang), f.at == fLang, width-col-8)+blank)
 	}
 	for _, i := range f.rows {
 		if i >= len(labels) {
@@ -335,19 +353,19 @@ func (f *form) View() tea.View {
 		case f.over:
 		case i < fSamples && f.touched[i] && f.problem(i) != nil:
 			title, fix := w.Problem(f.problem(i))
-			b.WriteString(strings.Repeat(" ", col+6) + ink(p.bad, cut(title+". "+fix, width-col-8)) + "\n")
+			b.WriteString(indent(ink(p.bad, wrap(title+". "+fix, width-col-8)), col+6) + "\n")
 		case here && i == fSamples:
 			b.WriteString(ink(p.muted, indent(f.sizeAbout(width-col-8), col+6)) + "\n")
 		case here && i == fExtras:
 			b.WriteString(ink(p.muted, indent(f.extrasAbout(width-col-8), col+6)) + "\n")
 		case here:
-			b.WriteString(strings.Repeat(" ", col+6) + ink(p.muted, cut(hints[i], width-col-8)) + "\n")
+			b.WriteString(indent(ink(p.muted, wrap(hints[i], width-col-8)), col+6) + "\n")
 		default:
-			b.WriteString("\n")
+			b.WriteString(blank)
 		}
 	}
 	if f.over {
-		return tea.NewView(b.String())
+		return b.String()
 	}
 	label := w.T("ui.install")
 	if f.adding {
@@ -370,7 +388,7 @@ func (f *form) View() tea.View {
 		keys = w.T("cli.keys_extras")
 	}
 	b.WriteString("\n" + indent(ink(p.muted, wrap(keys, width-4)), 2) + "\n")
-	return tea.NewView(b.String())
+	return b.String()
 }
 
 func (f *form) sizeRow(here bool, width int) string {
@@ -446,7 +464,9 @@ func (f *form) settled(i int) string {
 	return v
 }
 
-func checksText(w words, p palette, checks []install.Check, looking bool, frame, width int) string {
+// checksText says what was found. In short, what only warns keeps to its title: what to do
+// was read already.
+func checksText(w words, p palette, checks []install.Check, looking, short bool, frame, width int) string {
 	if looking && len(checks) == 0 {
 		return ink(p.accent, spinner[frame/2%len(spinner)]) + " " + ink(p.muted, w.T("ui.checking"))
 	}
@@ -465,7 +485,11 @@ func checksText(w words, p palette, checks []install.Check, looking bool, frame,
 		if c.ID != "cluster" && c.ID != "port" && c.ID != "docker" { // the title has said it
 			found = "  " + ink(p.muted, w.Msg(c.Found))
 		}
-		rest = append(rest, cut(ink(col, mark)+" "+strong(col, title)+found, width)+"\n"+indent(wrap(fix, width-2), 2))
+		line := cut(ink(col, mark)+" "+strong(col, title)+found, width)
+		if !short || c.Level == install.Blocked {
+			line += "\n" + indent(wrap(fix, width-2), 2)
+		}
+		rest = append(rest, line)
 	}
 	var out []string
 	if len(fine) > 0 {

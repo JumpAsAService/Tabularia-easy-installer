@@ -15,7 +15,12 @@ type words = *i18n.Catalog
 
 const measure = 76 // the longest line of prose
 
-func wrap(s string, width int) string { return ansi.Wordwrap(s, max(20, min(width, measure)), "") }
+// wrap breaks between words, and not at a hyphen: a command or a path in two pieces cannot
+// be copied.
+func wrap(s string, width int) string {
+	const hold = "\u2011" // a hyphen that does not break
+	return strings.ReplaceAll(ansi.Wordwrap(strings.ReplaceAll(s, "-", hold), max(20, min(width, measure)), ""), hold, "-")
+}
 
 func indent(s string, n int) string {
 	pad := strings.Repeat(" ", n)

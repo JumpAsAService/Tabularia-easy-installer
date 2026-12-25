@@ -56,11 +56,69 @@ func TestTheRailFitsEveryTerminal(t *testing.T) {
 			}
 		}
 	}
+	// in 80 columns the words are whole
+	it, run := i18n.Load("it"), middle()
+	for note, want := range map[string]string{"note.image": "arrivano i programmi", "note.node_image": "circa 400 MB", install.NoteQuiet: "controlla la connessione"} {
+		run.take(engine.Event{Kind: engine.Note, Step: "images", Msg: msg(note)})
+		for _, now := range []time.Time{t0, t0.Add(20 * time.Second)} { // with no guess yet of the time, and with one
+			if note != install.NoteQuiet && now != t0 {
+				want = "100 di 400 MB  ancora circa 1 min"
+			}
+			if out := ansi.Strip(run.draw(colours(true), it, 78, 0, now)); !strings.Contains(out, want) || strings.Contains(out, "…") {
+				t.Errorf("%s:\n%s", note, out)
+			}
+		}
+	}
 	plain := ansi.Strip(middle().draw(colours(true), i18n.Load("en"), 100, 0, t0.Add(20*time.Second)))
 	for _, want := range []string{"100 of 400 MB", "about 1 min left", "├──", "31s", markFailed} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("%q is not there:\n%s", want, plain)
 		}
+	}
+}
+
+// A command cut in two cannot be copied.
+func TestAHyphenDoesNotBreak(t *testing.T) {
+	if got := wrap("Per continuare, scrivi /opt/tabularia-installer install", 32); got != "Per continuare, scrivi\n/opt/tabularia-installer install" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestTheHelpFits(t *testing.T) {
+	for _, lang := range i18n.Languages {
+		_, out := main(t, "help", "--lang", lang) // no terminal: 80 columns
+		for _, l := range strings.Split(out, "\n") {
+			if lipgloss.Width(l) > 80 {
+				t.Errorf("a line of %d: %s", lipgloss.Width(l), l)
+			}
+		}
+	}
+}
+
+// All of the form is in sight in the 24 rows a terminal opens with, also in Italian and with
+// something to say about this computer.
+func TestTheFormFitsALowTerminal(t *testing.T) {
+	f := newForm(t.Context(), i18n.Load("it"), install.Options{Name: "form-test", Port: 18080}, install.Home(t.TempDir()))
+	f.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	f.Update(checkedMsg{{ID: "docker", Level: install.Fine, Found: engine.M("found.docker", "version", "1")},
+		{ID: "memory", Level: install.Warning, Found: engine.M("found.memory", "bytes", int64(5<<30)), Problem: engine.Fail("little_memory", nil, "want", int64(8<<30))},
+		{ID: "network", Level: install.Warning, Found: engine.M("found.network_none"), Problem: engine.Fail("no_network", nil)}})
+	for range f.rows {
+		v := ansi.Strip(f.View().Content)
+		if n := lipgloss.Height(v); n > 24 {
+			t.Errorf("%d rows at field %d:\n%s", n, f.at, v)
+		}
+		if f.at == fLang && !strings.Contains(v, "sottodomini") {
+			t.Errorf("what to do about the network is not said:\n%s", v)
+		}
+		if f.at == fPort && !strings.Contains(v, "http://localhost:18080") {
+			t.Errorf("the address is cut:\n%s", v)
+		}
+		f.Update(tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	f.Update(tea.WindowSizeMsg{Width: 80, Height: 50})
+	if v := f.View().Content; !strings.Contains(ansi.Strip(v), f.w.T("ui.setup_title")) || lipgloss.Height(v) < 25 {
+		t.Errorf("with room for it, it is still small:\n%s", v)
 	}
 }
 

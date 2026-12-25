@@ -296,7 +296,7 @@ func (a *app) help() {
 	list := func(title string, rows [][2]string) {
 		a.say("\n  %s\n", bold(title))
 		for _, r := range rows {
-			a.say("    %s  %s\n", ink(p.accent, pad(r[0], 12)), r[1])
+			a.say("    %s  %s\n", ink(p.accent, pad(r[0], 12)), strings.TrimSpace(indent(wrap(r[1], a.width()-20), 18)))
 		}
 	}
 	list(w.T("cli.commands"), [][2]string{
@@ -330,7 +330,7 @@ func (a *app) check(ctx context.Context) int {
 		return code
 	}
 	p := a.palette()
-	a.say("\n%s\n\n%s\n\n", indent(header(p, a.w.T("ui.checks_title")), 2), indent(checksText(a.w, p, checks, false, 0, a.width()-2), 2))
+	a.say("\n%s\n\n%s\n\n", indent(header(p, a.w.T("ui.checks_title")), 2), indent(checksText(a.w, p, checks, false, false, 0, a.width()-2), 2))
 	return code
 }
 

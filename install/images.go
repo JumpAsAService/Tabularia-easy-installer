@@ -99,8 +99,11 @@ func (o Options) images(v vals) ([]string, error) {
 	return slices.Compact(refs), nil
 }
 
-// quiet is how long nothing may arrive before it is told.
-const quiet = 30 * time.Second
+// quiet is how long nothing may arrive before it is told, with NoteQuiet.
+const (
+	quiet     = 30 * time.Second
+	NoteQuiet = "note.image_quiet"
+)
 
 // download is a run of the images step. The node takes them itself: through this computer's
 // Docker each would be on the disk twice.
@@ -161,7 +164,7 @@ func pullImages(ctx context.Context, node, arch string, refs []string, r *engine
 	watch := make(chan struct{})
 	go func() {
 		defer close(watch)
-		moved, before := time.Now(), int64(0)
+		moved, before, told := time.Now(), int64(0), false
 		for pause(ctx, 400*time.Millisecond) == nil {
 			got, now := arrived(ctx, node), int64(0)
 			d.mu.Lock()
@@ -176,10 +179,13 @@ func pullImages(ctx context.Context, node, arch string, refs []string, r *engine
 			// the node gives a silent connection minutes before it tries another: meanwhile
 			// somebody should know that it is the network
 			if now != before || d.host.Load() {
-				moved, before = time.Now(), now
+				if moved, before = time.Now(), now; told {
+					r.Note(engine.M("note.image"))
+				}
+				told = false
 			} else if time.Since(moved) > quiet {
-				r.Note(engine.M("note.image_quiet"))
-				moved = time.Now()
+				r.Note(engine.M(NoteQuiet))
+				moved, told = time.Now(), true
 			}
 		}
 	}()

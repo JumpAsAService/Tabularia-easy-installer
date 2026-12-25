@@ -207,15 +207,25 @@ func (p palette) says(l *lane, w words, width int, now time.Time) string {
 		}
 		tail := count
 		if d, ok := l.left(now); ok {
-			tail += "  " + w.T("ui.left", "time", about(d))
+			tail += "  " + w.T("cli.time_left", "time", about(d))
 		} else if note != "" {
 			tail += "  " + note
 		}
-		size := min(28, width-lipgloss.Width(count)-2)
-		if size < 8 {
-			return cut(count, width)
+		size := 28
+		if width < 72 { // in the usual 80 columns the words need the room
+			size = 12
 		}
-		return p.bar(size, l.shown) + "  " + ink(p.muted, cut(tail, width-size-2))
+		switch room := width - size - 2; {
+		case l.msg != nil && l.msg.Key == install.NoteQuiet:
+			return ink(p.warn, cut(note, width))
+		case lipgloss.Width(tail) <= room:
+			return p.bar(size, l.shown) + "  " + ink(p.muted, tail)
+		case lipgloss.Width(tail) <= width:
+			return ink(p.muted, tail)
+		case lipgloss.Width(count) <= room:
+			return p.bar(size, l.shown) + "  " + ink(p.muted, count)
+		}
+		return ink(p.muted, cut(count, width))
 	}
 	return ""
 }
