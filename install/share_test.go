@@ -37,10 +37,12 @@ case "$1 $4" in
 "inspect test-control-plane") cat node 2>/dev/null || none "$4";;
 "inspect test-network") cat network 2>/dev/null || none "$4";;
 "info "*) echo '{"ServerVersion":"29.0","OSType":"linux"}';;
-"context "*) echo unix:///nowhere.sock;;
+"context "*) echo npipe:////./pipe/x;;
 "ps "*) echo test-control-plane;;
 "rm "*) case "$*" in *net) rm network;; esac;;
-"image "*|"stop "*) :;;
+"pull "*) touch image;;
+"image "*) [ -f image ] || { echo "Error response from daemon: No such image: x" >&2; exit 1; }; [ "$2" = inspect ] || rm image;;
+"stop "*) :;;
 "run "*)
   printf '%s\0' "$@" >run
   for p in $(cat busy 2>/dev/null); do case "$*" in *"0.0.0.0:$p:8080"*) echo "Bind for 0.0.0.0:$p failed: port is already allocated" >&2; exit 125;; esac; done;;
@@ -286,6 +288,7 @@ func TestTheWayInAtTheEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.ran()
+	n.said()
 	engine.Run(t.Context(), StopSteps("test", h), func(engine.Event) {})
 	if strings.Contains(n.said(), "rm ") {
 		t.Error("stopping took it away")
@@ -301,6 +304,20 @@ func TestTheWayInAtTheEnd(t *testing.T) {
 	first, node := strings.Index(said, "rm --force net"), strings.Index(said, "rm -f")
 	if first < 0 || node < first || !strings.Contains(said, "image rm "+shareImage()) {
 		t.Errorf("%d %d:\n%s", first, node, said)
+	}
+
+	n = withNeighbour(t, awake) // of a person who had that image already
+	n.put("image", "")
+	h = remember(t, State{NodeID: "abc"})
+	if _, err := shareIt(t, h); err != nil {
+		t.Fatal(err)
+	}
+	n.ran()
+	if err := engine.Run(t.Context(), RemoveSteps("test", h), func(engine.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if said := n.said(); strings.Contains(said, "image rm "+shareImage()) {
+		t.Errorf("theirs was taken away:\n%s", said)
 	}
 }
 

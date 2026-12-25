@@ -167,8 +167,15 @@ func share(ctx context.Context, name string, h Home, r *engine.Reporter) (int, e
 	}
 	// before anything is taken away: without the image the old one goes on working
 	r.Note(engine.M("note.service"))
+	theirs := onHost(ctx, image)
 	if err := fetch(ctx, image, r); err != nil {
 		return 0, err
+	}
+	if !theirs { // uninstalling takes it away again
+		st.Image = image
+		if err := h.write("state.json", st); err != nil {
+			return 0, engine.Fail("cannot_write", err, "dir", string(h))
+		}
 	}
 	if err := unshare(ctx, name); err != nil {
 		return 0, err

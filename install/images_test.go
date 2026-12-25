@@ -87,6 +87,7 @@ func TestTheImagesOnADifficultNetwork(t *testing.T) {
 	host := func(pull, image string) string {
 		return `pull) ` + pull + `;; save) echo "image $2";; image) case "$2" in inspect) ` + image + `;; esac;; context) echo npipe:////./pipe/x;; `
 	}
+	const no = `echo "No such image: x" >&2; exit 1`
 	const twice = `*"crictl pull"*) echo . >>"$0.tries"; [ $(wc -l <"$0.tries") -gt 4 ] || { echo "no route to host" >&2; exit 1; };; `
 	for name, c := range map[string]struct {
 		sizes             error
@@ -95,15 +96,16 @@ func TestTheImagesOnADifficultNetwork(t *testing.T) {
 		code, unit        string
 		host, gone, asked bool
 	}{
-		"the node can":                    {nil, "", "exit 1", "exit 1", "", "bytes", false, false, true},
-		"a bad moment":                    {nil, twice, "exit 1", "exit 1", "", "bytes", false, false, true},
-		"somebody inspects the traffic":   {nil, pull(noCertificate), ":", "exit 1", "", "bytes", true, true, true},
-		"the node does not get out":       {nil, pull("i/o timeout"), ":", "exit 1", "", "bytes", true, true, true},
-		"nor do we":                       {errors.New("i/o timeout"), pull("i/o timeout"), ":", "exit 1", "", "items", true, true, false},
+		"the node can":                    {nil, "", "exit 1", no, "", "bytes", false, false, true},
+		"a bad moment":                    {nil, twice, "exit 1", no, "", "bytes", false, false, true},
+		"somebody inspects the traffic":   {nil, pull(noCertificate), ":", no, "", "bytes", true, true, true},
+		"the node does not get out":       {nil, pull("i/o timeout"), ":", no, "", "bytes", true, true, true},
+		"nor do we":                       {errors.New("i/o timeout"), pull("i/o timeout"), ":", no, "", "items", true, true, false},
 		"it was on this computer already": {nil, pull("i/o timeout"), ":", ":", "", "bytes", true, false, true},
-		"Docker does not trust it either": {nil, pull(noCertificate), `echo "` + noCertificate + `" >&2; exit 1`, "exit 1", "pull_certificate", "bytes", false, true, true},
-		"Docker does not get out either":  {nil, pull("i/o timeout"), `echo "i/o timeout" >&2; exit 1`, "exit 1", "pull_failed", "bytes", false, true, true},
-		"Docker Hub has had enough of us": {nil, pull("toomanyrequests"), ":", "exit 1", "pull_limit", "bytes", false, false, true},
+		"Docker does not say if it was":   {nil, pull("i/o timeout"), ":", `[ -f "$0.said" ] || { touch "$0.said"; echo timeout >&2; exit 1; }`, "", "bytes", true, false, true},
+		"Docker does not trust it either": {nil, pull(noCertificate), `echo "` + noCertificate + `" >&2; exit 1`, no, "pull_certificate", "bytes", false, true, true},
+		"Docker does not get out either":  {nil, pull("i/o timeout"), `echo "i/o timeout" >&2; exit 1`, no, "pull_failed", "bytes", false, true, true},
+		"Docker Hub has had enough of us": {nil, pull("toomanyrequests"), ":", no, "pull_limit", "bytes", false, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			weighed(t, c.sizes)
@@ -131,6 +133,31 @@ func TestTheImagesOnADifficultNetwork(t *testing.T) {
 				t.Errorf("the node was asked, or not:\n%s", did)
 			}
 		})
+	}
+}
+
+// What is handed over again is not downloaded again, and goes away once. Who stops before
+// Docker said anything loses nothing.
+func TestTheImageGoesOnlyThroughHere(t *testing.T) {
+	weighed(t, nil)
+	run := func(ctx context.Context) string {
+		log := pretend(t, by(`exec) cat >/dev/null; [ -f "$0.tried" ] || { touch "$0.tried"; echo "unexpected EOF" >&2; exit 1; };; `, `save) echo x;; `, `context) echo npipe:////./pipe/x;; `, `pull) touch "$0.image";; `,
+			`image) [ -f "$0.image" ] || { echo "No such image: x" >&2; exit 1; }; [ "$2" = inspect ] || rm "$0.image";; `))
+		d := &download{node: "x", r: engine.NewReporter("x", func(engine.Event) {})}
+		d.host.Store(true)
+		if err := d.bring(ctx, "x/a:1.0"); (err == nil) != (ctx.Err() == nil) {
+			t.Error(err)
+		}
+		b, _ := os.ReadFile(log)
+		return string(b)
+	}
+	if did := run(t.Context()); strings.Count(did, "pull ") != 1 || strings.Count(did, "image rm ") != 1 || strings.Count(did, "exec ") != 2 {
+		t.Errorf("%s", did)
+	}
+	over, stop := context.WithCancel(t.Context())
+	stop()
+	if did := run(over); strings.Contains(did, "image rm ") {
+		t.Errorf("%s", did)
 	}
 }
 

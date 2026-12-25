@@ -244,23 +244,25 @@ func (d *download) bring(ctx context.Context, ref string) error {
 		d.r.Log(fmt.Sprintf("%s: %v; this computer's Docker tries", short(ref), err))
 		d.host.Store(true)
 	}
-	return insist(ctx, ref, d.r, func() error { return d.throughHost(ctx, ref) })
+	return d.throughHost(ctx, ref)
 }
 
 // throughHost downloads with this computer's Docker and hands the image over. It does not
 // stay in both, unless it was there before.
 func (d *download) throughHost(ctx context.Context, ref string) error {
-	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref); err != nil {
+	if !onHost(ctx, ref) {
 		defer func() {
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer cancel()
 			docker(ctx, "image", "rm", ref)
 		}()
 	}
-	if err := pullOnHost(ctx, ref, d.hear); err != nil {
-		return err
-	}
-	return handOver(ctx, d.node, ref)
+	return insist(ctx, ref, d.r, func() error {
+		if err := pullOnHost(ctx, ref, d.hear); err != nil {
+			return err
+		}
+		return handOver(ctx, d.node, ref)
+	})
 }
 
 func short(ref string) string { return ref[strings.LastIndex(ref, "/")+1:] }

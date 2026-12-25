@@ -146,6 +146,13 @@ func askDocker(ctx context.Context) (dockerInfo, *engine.Problem) {
 	return d, nil
 }
 
+// onHost says whether this computer's Docker has an image. A Docker that does not say is
+// taken to have it: only what is surely not the person's is taken away later.
+func onHost(ctx context.Context, ref string) bool {
+	_, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+	return err == nil || !strings.Contains(strings.ToLower(err.Error()), "no such image")
+}
+
 // pullOnHost downloads an image into this computer's Docker, telling the bytes of its
 // layers where Docker tells them.
 func pullOnHost(ctx context.Context, ref string, tell func(*tally)) error {

@@ -267,8 +267,8 @@ func RemoveSteps(name string, h Home) []engine.Step {
 				if err := unshare(ctx, name); err != nil {
 					return engine.Msg{}, err
 				}
-				if st.Network != 0 {
-					docker(ctx, "image", "rm", shareImage())
+				if st.Image != "" {
+					docker(ctx, "image", "rm", st.Image)
 				}
 			}
 			if st != nil && node != nil {

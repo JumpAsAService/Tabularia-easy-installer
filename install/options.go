@@ -154,6 +154,7 @@ type State struct {
 	Pending []string  `json:"pending,omitempty"` // components asked for later, that Tabularia was not given yet
 	Making  int       `json:"making,omitempty"`  // the port of the cluster being created; 0: none is
 	Network int       `json:"network,omitempty"` // the port the colleagues come in by, once they did
+	Image   string    `json:"image,omitempty"`   // downloaded for them into this computer's Docker, which did not have it
 	Since   time.Time `json:"since"`
 }
 

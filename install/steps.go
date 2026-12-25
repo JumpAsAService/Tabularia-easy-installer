@@ -100,7 +100,7 @@ func Steps(o Options, h Home) []engine.Step {
 				}
 				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Open: true, Since: time.Now()}
 				if st != nil {
-					now.Making, now.Backup, now.Network = st.Making, st.Backup, st.Network
+					now.Making, now.Backup, now.Network, now.Image = st.Making, st.Backup, st.Network, st.Image
 				}
 				st = &now
 				if err := errors.Join(h.write("keys.json", k), h.write("state.json", st)); err != nil {
