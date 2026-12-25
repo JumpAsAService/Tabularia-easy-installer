@@ -479,6 +479,7 @@
   "ui.running_now": "Tabularia è attiva",
   "ui.asleep": "Tabularia è ferma",
   "ui.waking": "Tabularia si sta avviando",
+  "ui.waking_wait": "Ci vuole un paio di minuti. Questa pagina si aggiorna da sola.",
   "ui.silent": "Tabularia non risponde",
   "ui.silent_fix": "Premi Ferma, poi Avvia: i dati restano.",
   "ui.partial": "L'installazione non è finita",

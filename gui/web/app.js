@@ -189,7 +189,7 @@ async function look(quiet) {
   const mine = ++looked
   if (!quiet) { checks = null; render() }
   answers.extras ??= structuredClone(S.options.extras ?? {})
-  const { data } = await call(`/api/checks?samples=${answers.samples}&extras=${made()}`)
+  const { data } = await call(`/api/checks?samples=${answers.samples}&port=${answers.port}&extras=${made()}`)
   if (mine !== looked) return // the answer to an earlier question
   checks = data
   render()
@@ -701,6 +701,7 @@ const views = {
     const terminal = () => { const wanted = Object.keys(answers.extras); cmd.textContent = `${S.program} install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port} --samples ${answers.samples}${!wanted.length ? '' : wanted.join() === 'clickhouse' && answers.extras.clickhouse[0].where === 'cluster' ? ' --clickhouse cluster' : ' --components FILE'}${flags()}` }
     terminal()
     const again = () => { terminal(); look(true) }
+    f.port.input.addEventListener('change', again)
     const data = samples(again), optionals = parts(false, again)
     const extra = h('details.more', { open: more || Object.keys(answers.extras).length > 0, ontoggle: () => { more = extra.open } }, h('summary', {}, t('ui.advanced')),
       f.port.el, data.much,
@@ -709,7 +710,7 @@ const views = {
       h('section', {}, h('h2', {}, t('ui.checks_title')), found), company())
     const stuck = () => checks?.some((c) => c.level === 'fail' && c.id !== 'port')
     tick = () => {
-      const was = list.dataset.of, is = checks ? checks.map((c) => c.id + c.level).join() + S.lang : ''
+      const was = list.dataset.of, is = checks ? JSON.stringify(checks) + S.lang : ''
       if (was !== is) {
         list.dataset.of = is; list.replaceChildren(checksList()); data.tell()
         found.textContent = (checks ?? []).map((c) => say(c.found)).join(' · ')
@@ -728,7 +729,7 @@ const views = {
         if (optionals.wrong(r.data) || r.data.port) extra.open = true
         Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
       }
-    } }, f.email.el, f.password.el, data.want, extra, go)
+    } }, f.email.el, f.password.el, data.want, extra, h('div.go', {}, go))
     const gone = run?.action === 'uninstall' && run.end
     return [gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', { tabIndex: -1 }, t('ui.setup_title')), tongues()), list, form]
   },
@@ -749,7 +750,7 @@ const views = {
       const seen = list.wrong(r.data)
       mine.wrong(r.data.password)
       if (r.data.password && !seen) mine.input.focus()
-    } }, list.el, !S.status.open && mine.el, go, back)]
+    } }, list.el, !S.status.open && mine.el, h('div.go', {}, go, back))]
   },
 
   working() {
@@ -851,8 +852,9 @@ const views = {
     const now = run?.action === 'install' && run.end, wasThere = run?.wasThere, newer = run?.action === 'upgrade' && run.end
     return [
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now && wasThere ? 'ui.running_now' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
-      ...access(), whatNext(), team(),
+      ...access(), waking && h('p', {}, t('ui.waking_wait')),
       without(), upgrade(), newer && saved(), newer && news(),
+      !waking && whatNext(), team(),
       s.samples === 'failed' && h('p', {}, t('samples.failed')),
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
       !s.samples && !waking && !s.upgrade && button('plain', 'table-properties', t('ui.samples_add'), () => act('install', { samples: S.sizes[0].id })),

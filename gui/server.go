@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -270,6 +271,9 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 	o := s.options()
 	o.Samples = r.URL.Query().Get("samples") // chosen on the page and not yet ordered
+	if port, err := strconv.Atoi(r.URL.Query().Get("port")); err == nil {
+		o.Port = port
+	}
 	if said := r.URL.Query().Get("extras"); said != "" {
 		var x install.Extras // only what is to be made here: it is what takes memory and disk
 		if json.Unmarshal([]byte(said), &x) == nil {

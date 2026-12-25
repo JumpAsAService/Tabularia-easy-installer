@@ -479,6 +479,7 @@
   "ui.running_now": "Tabularia is running",
   "ui.asleep": "Tabularia is stopped",
   "ui.waking": "Tabularia is starting",
+  "ui.waking_wait": "It takes a couple of minutes. This page looks by itself.",
   "ui.silent": "Tabularia does not answer",
   "ui.silent_fix": "Press Stop, then Start: the data stays.",
   "ui.partial": "The installation is not finished",

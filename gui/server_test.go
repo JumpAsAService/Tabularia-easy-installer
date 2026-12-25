@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -304,6 +306,28 @@ func TestState(t *testing.T) {
 				t.Errorf("%s%s is not written", k, p.ID)
 			}
 		}
+	}
+}
+
+// The port written in the form is the one that is looked at.
+func TestThePortOfTheForm(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script")
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\ncase \"$1\" in info) echo '{\"NCPU\":8,\"MemTotal\":33000000000,\"ServerVersion\":\"29.0\",\"DockerRootDir\":\"/\",\"OSType\":\"linux\"}';; *) echo \"Error: No such container: x\" >&2; exit 1;; esac\n"), 0o755)
+	t.Setenv("PATH", dir)
+	t.Setenv("DOCKER_HOST", "")
+	_, c, at := serve(t)
+	res, err := c.Get(at + "/api/checks?port=" + at[strings.LastIndex(at, ":")+1:]) // its own, which is taken
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var got []install.Check
+	json.NewDecoder(res.Body).Decode(&got)
+	if !slices.ContainsFunc(got, func(c install.Check) bool { return c.ID == "port" && c.Level == install.Blocked }) {
+		t.Errorf("%+v", got)
 	}
 }
 
