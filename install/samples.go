@@ -78,8 +78,8 @@ func samplesStep(o Options, h Home) engine.Step {
 			if err := k.apply(ctx, "samples.yaml"); err != nil {
 				return engine.Msg{}, err
 			}
-			if err := k.waitFor(ctx, depsNS, "app in (sampledb-postgres, sampledb-clickhouse)", 10*time.Minute, func(int, int, []string) {}); err != nil {
-				return engine.Msg{}, err
+			if err := k.waitFor(ctx, depsNS, "app in (sampledb-postgres, sampledb-clickhouse)", 5*time.Minute, func(int, int, []string) {}); err != nil {
+				return engine.Msg{}, onlySamples(err)
 			}
 			if err := k.beginSamples(ctx, o, h); err != nil {
 				return engine.Msg{}, err
@@ -95,6 +95,15 @@ func samplesStep(o Options, h Home) engine.Step {
 		k.CoreV1().Secrets(depsNS).Delete(ctx, "sampledb-admin", metav1.DeleteOptions{})
 		return engine.M("done.samples"), nil
 	}}
+}
+
+// onlySamples: when their databases do not start, Tabularia is there all the same, and it is
+// the first thing to say. The rest is among the details.
+func onlySamples(err error) error {
+	if p := (*engine.Problem)(nil); errors.As(err, &p) && (p.Code == "slow_start" || p.Code == "pod_crash") {
+		return engine.Fail("samples_failed", err)
+	}
+	return err
 }
 
 // samplesJob is nil when there is none.

@@ -1,6 +1,8 @@
 package install
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -76,6 +78,19 @@ func TestTheJobIsOfThisVersion(t *testing.T) {
 }
 
 // The lines are those the sample data of Tabularia 1.5.4 wrote on a real cluster.
+// Their databases may not start: Tabularia works all the same, and that is what is said.
+func TestWithoutTheirDatabases(t *testing.T) {
+	for code, want := range map[string]string{"slow_start": "samples_failed", "pod_crash": "samples_failed", "docker_stopped": "docker_stopped"} {
+		p := engine.AsProblem(onlySamples(engine.Fail(code, errors.New("sampledb-clickhouse"))))
+		if p.Code != want || !strings.Contains(p.Detail, "sampledb-clickhouse") {
+			t.Errorf("%s: %+v", code, p)
+		}
+	}
+	if err := onlySamples(context.Canceled); err != context.Canceled {
+		t.Error(err)
+	}
+}
+
 func TestTheLogBecomesAStory(t *testing.T) {
 	var last string
 	var cur, tot int64

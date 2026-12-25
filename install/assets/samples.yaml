@@ -83,6 +83,8 @@ spec:
             - { name: CLICKHOUSE_USER, value: analytics }
             - { name: CLICKHOUSE_PASSWORD, value: analytics }
             - { name: CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT, value: "1" }
+            # its database is made at the first start, and if that is interrupted never again: so at every start
+            - { name: CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS, value: "1" }
           ports: [{ containerPort: 8123 }]
           resources: { requests: { cpu: 50m, memory: 512Mi }, limits: { memory: 2Gi } }
           readinessProbe: { httpGet: { path: /ping, port: 8123 }, periodSeconds: 3 }
