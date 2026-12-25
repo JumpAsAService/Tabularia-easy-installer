@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
@@ -25,7 +26,9 @@ type Catalog struct {
 }
 
 // Load gives the catalog of lang, or English.
-func Load(lang string) *Catalog {
+func Load(lang string) *Catalog { return load(lang, runtime.GOOS) }
+
+func load(lang, system string) *Catalog {
 	b, err := files.ReadFile(lang + ".json")
 	if err != nil {
 		lang = Languages[0]
@@ -34,6 +37,13 @@ func Load(lang string) *Catalog {
 	c := &Catalog{Lang: lang}
 	if err := json.Unmarshal(b, &c.Text); err != nil {
 		panic(err) // the catalogs are compiled in: a test reads them
+	}
+	for k, v := range c.Text { // on a server Docker is not a program to open
+		if key, ok := strings.CutSuffix(k, ".linux"); ok {
+			if delete(c.Text, k); system == "linux" {
+				c.Text[key] = v
+			}
+		}
 	}
 	return c
 }

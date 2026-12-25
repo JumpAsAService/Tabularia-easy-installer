@@ -155,6 +155,15 @@ func TestTheClusterIsGone(t *testing.T) {
 	}
 }
 
+// Who may not use Docker is told that, and not that Docker does not answer.
+func TestDockerIsNotForThisUser(t *testing.T) {
+	home(t, "")
+	docker(t, `info) echo "permission denied while trying to connect to the Docker daemon socket" >&2; exit 1;; `)
+	if code, out := main(t, "check", "--lang", "en", "--plain"); code != 1 || !strings.Contains(out, "may not use Docker") || strings.Contains(out, "does not answer") {
+		t.Errorf("%d %s", code, out)
+	}
+}
+
 // What not to do while it is stopped is said, also when there is a newer version to tell of.
 func TestStoppedAndOlder(t *testing.T) {
 	home(t, finished)

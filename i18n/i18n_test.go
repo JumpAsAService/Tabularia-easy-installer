@@ -19,9 +19,9 @@ func slots(s string) []string {
 }
 
 func TestTheLanguagesSayTheSameThings(t *testing.T) {
-	en := Load("en")
+	en := load("en", "")
 	for _, lang := range Languages[1:] {
-		other := Load(lang)
+		other := load(lang, "")
 		for k, v := range en.Text {
 			w, ok := other.Text[k]
 			if !ok {
@@ -76,8 +76,8 @@ func TestPlainWordsOnTheWay(t *testing.T) {
 	hard := regexp.MustCompile(`(?i)\b(clusters?|kind (cluster|node)|nod[eoi]s?|charts?|registry|S3|TLS|Valkey|containers?|contenitor[ei]|Kubernetes|PostgreSQL)\b`)
 	parts := regexp.MustCompile(`^(extra|cli)\.|^(step|about|brief|found|note|done|problem)\.(clickhouse|servers?|scripts|scripting|ai|git|registry|storage_\w+|extras?_\w+)\b|^problem\.(clickhouse|scripts|registry)_|^note\.registry_`)
 	said := []string{"ui.company", "problem.docker_windows_containers.fix"} // our offer, and what a menu of Docker says
-	for _, lang := range Languages {
-		for k, v := range Load(lang).Text {
+	for i, lang := range append(Languages, Languages...) {
+		for k, v := range load(lang, []string{"linux", "windows"}[i/len(Languages)]).Text {
 			v = regexp.MustCompile(`\{\w+\}`).ReplaceAllString(v, "")
 			if w := hard.FindString(v); w != "" && !parts.MatchString(k) && !slices.Contains(said, k) {
 				t.Errorf("%s: %s says «%s»: %s", lang, k, w, v)
@@ -99,6 +99,18 @@ func TestWhichLanguage(t *testing.T) {
 	}
 	if t.Setenv("LANG", "C"); Detect() != "" {
 		t.Error("a computer that does not say it was taken for an English one")
+	}
+}
+
+func TestOnAServer(t *testing.T) {
+	for _, lang := range Languages {
+		for _, code := range []string{"docker_missing", "docker_stopped", "docker_podman"} {
+			for system, want := range map[string]bool{"linux": true, "windows": false, "darwin": false} {
+				if _, fix := load(lang, system).Problem(engine.Fail(code, nil)); strings.Contains(fix, "systemctl") != want {
+					t.Errorf("%s, %s: %s", lang, system, fix)
+				}
+			}
+		}
 	}
 }
 
