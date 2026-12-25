@@ -174,10 +174,15 @@ func TestTheCommandsCanBeWritten(t *testing.T) {
 	t.Setenv("PATH", bin)
 	was := os.Args[0]
 	t.Cleanup(func() { os.Args[0] = was })
-	for typed, want := range map[string]string{"./tabularia-installer": "./tabularia-installer start", "/My Files/tabularia-installer": `"/My Files/tabularia-installer" start`} {
-		os.Args[0] = typed
-		if got := (&app{opts: install.Options{Name: install.DefaultName}}).command("start"); got != want {
-			t.Errorf("%s, want %s", got, want)
+	os.Args[0] = "./tabularia-installer"
+	if got := (&app{opts: install.Options{Name: install.DefaultName}}).command("start"); got != "./tabularia-installer start" {
+		t.Error(got)
+	}
+	for path, want := range map[string][2]string{
+		`/My Files/x`: {"linux", `"/My Files/x"`}, `C:\Users\Marta Rossi\x.exe`: {"windows", `& "C:\Users\Marta Rossi\x.exe"`}, `C:\Users\Marta\x.exe`: {"windows", `C:\Users\Marta\x.exe`},
+	} {
+		if got := typed(path, want[0]); got != want[1] {
+			t.Errorf("%s, want %s", got, want[1])
 		}
 	}
 	other := filepath.Join(bin, program)

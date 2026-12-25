@@ -224,10 +224,19 @@ func self() string {
 			return program
 		}
 	}
-	if strings.Contains(os.Args[0], " ") {
-		return `"` + os.Args[0] + `"`
+	return typed(os.Args[0], runtime.GOOS)
+}
+
+// typed is a path as the terminal takes it. The one Windows opens is PowerShell, which only
+// repeats what is between quotes: & has it run.
+func typed(path, system string) string {
+	switch {
+	case !strings.Contains(path, " "):
+		return path
+	case system == "windows":
+		return `& "` + path + `"`
 	}
-	return os.Args[0]
+	return `"` + path + `"`
 }
 
 func (a *app) command(c string) string {
