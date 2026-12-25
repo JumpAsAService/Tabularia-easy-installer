@@ -150,13 +150,12 @@ form { display: grid; gap: 14px; }
 .field input[aria-invalid="true"] { border-color: var(--danger); }
 .field .hint { font-size: 12.5px; color: var(--muted); min-height: 19px; }
 .field .hint.bad { color: var(--danger); }
-#samples-hint { min-height: 38px; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: 5px; font-weight: 500; font-size: 12.5px; color: var(--muted); }
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.top .choice { width: 156px; } .top .choice span { min-height: 26px; }
+.top .choice { width: 146px; } .top .choice span { min-height: 26px; }
 
-/* the sizes of the sample data: one track, and the choice slides along it */
+/* a question with a few answers: one track, and the choice slides along it */
 .choice { position: relative; display: grid; grid-template-columns: repeat(var(--of), minmax(0, 1fr)); padding: 3px; background: var(--bg-soft); border: 1px solid var(--control-border); border-radius: 8px; }
 .choice i { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / var(--of)); border-radius: 6px; background: var(--grad-accent); transform: translateX(calc(100% * var(--at))); transition: transform var(--dur-3) var(--ease-out); }
 .choice label { position: relative; display: grid; cursor: pointer; }
@@ -169,7 +168,9 @@ legend { padding: 0; margin-bottom: 5px; font-weight: 500; font-size: 12.5px; co
 .with { position: relative; } .with input { padding-right: 42px; } .with button { position: absolute; right: 4px; top: 3px; }
 
 /* the optional components: ticked, one opens on its questions */
-.parts { display: grid; margin-top: 10px; } .more > .small { margin-top: 6px; }
+.parts { display: grid; margin-top: 10px; }
+.more[open] { padding-bottom: 4px; } .more > * + * { margin-top: 16px; } .more section { display: grid; gap: 6px; } .more .cmd { margin: 0; }
+.more h2 { font-size: 12.5px; font-weight: 500; color: var(--muted); }
 .part { border-top: 1px solid var(--border-soft); padding: 11px 0; }
 .want { display: grid; grid-template-columns: 18px 16px minmax(0, 1fr); gap: 2px 9px; align-items: center; cursor: pointer; }
 .want input { margin: 0; }

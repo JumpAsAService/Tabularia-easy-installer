@@ -37,8 +37,8 @@ On a server you reach with SSH there is no browser to open: `tabularia-installer
 `install`. Put it first where the terminal finds it: `sudo install tabularia-installer /usr/local/bin/`.
 Otherwise write `./tabularia-installer`, from the folder it is in.
 
-It asks for your e-mail, a password (or makes one), a port and whether you want sample
-data. To install from a script:
+It asks for your e-mail, a password (or makes one), a port and how much sample data you want.
+To install from a script:
 
     TABULARIA_ADMIN_PASSWORD=… tabularia-installer install --email ada@example.com --yes
 
@@ -93,7 +93,8 @@ Docker, stays when Tabularia is stopped, to say so to whoever comes, and goes aw
 
 An invented pasta and bakery company, with its order system on PostgreSQL and its CRM on
 ClickHouse, and a folder `Sample` in Tabularia with tables, flows, reports and a dashboard.
-There is none unless you ask, in the form or with `--samples`:
+The page and the form propose the small one, and you can choose none. With `--yes` there is none unless
+`--samples` asks for it:
 
 | Size | Orders | CRM contacts | Time | Free disk, on top |
 |---|---|---|---|---|
@@ -103,11 +104,12 @@ There is none unless you ask, in the form or with `--samples`:
 | `massive` | 12 million | 1 billion | a couple of hours | 50 GB |
 
 Tabularia can be used while they arrive, and they keep arriving if you close the installer.
-To add them to an installation that has none: `tabularia-installer install --samples small`.
+To add them to an installation that has none: «Add the sample data» in the page, or
+`tabularia-installer install --samples small`.
 
 ## Optional components
 
-Everything works without them. In the page they are under «Optional components»; in the terminal
+Everything works without them. In the page they are under «Advanced options»; in the terminal
 the form asks about each one. All but the storage can also be added later: «Add a component» in
 the page, or
 

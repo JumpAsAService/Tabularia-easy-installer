@@ -458,24 +458,32 @@ function copy(what, text) {
 const flags = () => (S.options.name === 'tabularia' ? '' : ` --name ${S.options.name}`)
 const button = (cls, name, text, onclick) => h(`button.${cls}`, { type: 'button', onclick }, name && icon(name), text)
 
+/** One line when all is well: what is written is what there is to know. */
 function checksList() {
-  if (!checks) return h('ul.checks', { 'aria-label': t('ui.checking') }, [70, 48, 60, 54].map((w) => { const b = h('div.bone'); b.style.width = `${w}%`; return h('li', {}, h('span'), b) }))
-  const how = { ok: ['check', 'ok'], warn: ['triangle-alert', 'warn'], fail: ['circle-x', 'bad'] }
-  return h('ul.checks', {}, checks.map((c) => h('li', {}, h(`span.${how[c.level][1]}`, {}, icon(how[c.level][0])),
-    c.problem ? h('div', {}, h('b', {}, title(c.problem)), h('p', {}, remedy(c.problem))) : h('span', {}, say(c.found)))))
+  const line = (cls, name, ...what) => h('li', {}, h(`span.${cls}`, {}, icon(name)), h('div', {}, ...what))
+  if (!checks) return h('ul.checks', { 'aria-label': t('ui.checking') }, h('li', {}, h('span'), h('div.bone')))
+  const rest = checks.filter((c) => c.problem)
+  return h('ul.checks', {}, rest.length ? rest.map((c) => line(c.level === 'fail' ? 'bad' : 'warn', c.level === 'fail' ? 'circle-x' : 'triangle-alert', h('b', {}, title(c.problem)), h('p', {}, remedy(c.problem)))) : line('ok', 'check', t('ui.fine')))
 }
 
 // the answers, kept while the page changes around them
 const answers = { email: '', password: '', port: '', samples: '', extras: null }
-let more = false // the optional settings are open
+let more = false // the advanced options are open
 
-/** How much sample data: none, or one of the sizes, each with what it brings and takes. */
+/** One question with its few answers in a row: the choice slides along it. */
+function track(name, all, chosen, pick, about) {
+  const to = (id) => row.style.setProperty('--at', all.findIndex(([x]) => x === id))
+  const row = h('div.choice', {}, h('i'), all.map(([id, text, lang]) => h('label', {},
+    h('input', { type: 'radio', name, id: `${name}-${id}`, value: id, checked: id === chosen, 'aria-describedby': about, onchange: () => { to(id); pick(id) } }), h('span', { lang }, text))))
+  row.style.setProperty('--of', all.length)
+  to(chosen)
+  return row
+}
+
 function tongues() {
-  const row = h('div.choice', { role: 'radiogroup', 'aria-label': t('ui.language') }, h('i'), S.languages.map((l) => h('label', {},
-    h('input', { type: 'radio', name: 'lang', id: `lang-${l.id}`, value: l.id, checked: l.id === S.lang, onchange: () => speak(l.id) }),
-    h('span', { lang: l.id }, l.name))))
-  row.style.setProperty('--of', S.languages.length)
-  row.style.setProperty('--at', S.languages.findIndex((l) => l.id === S.lang))
+  const row = track('lang', S.languages.map((l) => [l.id, l.name, l.id]), S.lang, speak)
+  row.setAttribute('role', 'radiogroup')
+  row.setAttribute('aria-label', t('ui.language'))
   return row
 }
 async function speak(lang) {
@@ -484,23 +492,24 @@ async function speak(lang) {
   $(`lang-${lang}`)?.focus() // the panel is drawn again
 }
 
-function sizes(changed) {
-  const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' })
-  const all = [{ id: 'none' }, ...S.sizes]
+/** The sample data: yes or no, and among the advanced options how much of it. */
+function samples(changed) {
+  let size = answers.samples === 'none' ? S.sizes[0].id : answers.samples
+  const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' }), about = h('div.hint', { id: 'size-hint', 'aria-live': 'polite' })
+  const set = (id) => { answers.samples = id; tell(); changed(); render() }
+  const much = h('fieldset.field', {}, h('legend', {}, t('ui.samples_much')), track('size', S.sizes.map((s) => [s.id, t(`size.${s.id}`)]), size, (id) => { size = id; set(id) }, about.id), about)
   const tell = () => {
-    const s = all.find((x) => x.id === answers.samples)
+    const s = S.sizes.find((x) => x.id === size), none = answers.samples === 'none'
+    hint.textContent = none ? t('size.none_about') : t('ui.samples_about', { time: t(`size.${size}_time`) })
+    much.hidden = none
     // said here too: the checks may be out of sight
     const wrong = checks?.find((c) => c.level === 'fail' && c.problem.code === 'little_disk_samples')?.problem
-    hint.className = `hint${wrong ? ' bad' : ''}`
-    hint.textContent = wrong ? `${title(wrong)}. ${fix(wrong)}` : s.id === 'none' ? t('size.none_about') : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
-    row.style.setProperty('--at', all.indexOf(s))
+    about.className = `hint${wrong ? ' bad' : ''}`
+    about.textContent = wrong ? `${title(wrong)}. ${fix(wrong)}` : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
   }
-  const row = h('div.choice', {}, h('i'), all.map((s) => h('label', {},
-    h('input', { type: 'radio', name: 'samples', value: s.id, checked: s.id === answers.samples, 'aria-describedby': 'samples-hint', onchange: () => { answers.samples = s.id; tell(); changed(); render() } }),
-    h('span', {}, t(`size.${s.id}`)))))
-  row.style.setProperty('--of', all.length)
   tell()
-  return { el: h('fieldset.field', {}, h('legend', {}, t('ui.samples')), row, hint), tell }
+  const want = track('samples', [['yes', t('ui.samples_yes')], ['none', t('ui.samples_no')]], answers.samples === 'none' ? 'none' : 'yes', (id) => set(id === 'none' ? id : size), hint.id)
+  return { want: h('fieldset.field', {}, h('legend', {}, t('ui.samples')), want, hint), much, tell }
 }
 
 // ── the optional components ──
@@ -537,14 +546,7 @@ function parts(adding, changed) {
       return h('div.field', {}, h('label.tick', {}, h('input', { type: 'checkbox', id, checked: a[q.id] === 'true', onchange: (e) => { a[q.id] = String(e.target.checked) } }), name), note)
     }
     if (q.kind === 'choice') {
-      const row = h('div.choice', {}, h('i'), q.choices.map((v) => h('label', {},
-        h('input', { type: 'radio', name: id, value: v, checked: a[q.id] === v, 'aria-describedby': `${id}-hint`, onchange: () => {
-          a[q.id] = v
-          row.style.setProperty('--at', q.choices.indexOf(v))
-          say(null); redraw(); changed(); render()
-        } }), h('span', {}, own(`${q.id}.${v}`)))))
-      row.style.setProperty('--of', q.choices.length)
-      row.style.setProperty('--at', q.choices.indexOf(a[q.id]))
+      const row = track(id, q.choices.map((v) => [v, own(`${q.id}.${v}`)]), a[q.id], (v) => { a[q.id] = v; say(null); redraw(); changed(); render() }, note.id)
       return h('fieldset.field', {}, h('legend', {}, name), row, note)
     }
     const secret = q.kind === 'secret'
@@ -657,8 +659,8 @@ function team() {
 
 const views = {
   setup() {
-    answers.email ||= S.options.email; answers.port ||= S.options.port; answers.samples ||= S.options.samples || 'none'; answers.extras ??= structuredClone(S.options.extras ?? {})
-    const list = h('div')
+    answers.email ||= S.options.email; answers.port ||= S.options.port; answers.samples ||= S.options.samples || S.sizes[0].id; answers.extras ??= structuredClone(S.options.extras ?? {})
+    const list = h('div'), found = h('p.small')
     const field = (id, type, hint, more = {}) => {
       const input = h('input', { id, name: id, type, value: answers[id], autocomplete: 'off', spellcheck: false, 'aria-describedby': `${id}-hint`, ...more })
       const note = h('div.hint', { id: `${id}-hint` }, hint())
@@ -679,15 +681,23 @@ const views = {
     const wrap = h('div.with'); f.password.input.replaceWith(wrap); wrap.append(f.password.input, eye)
     const go = h('button.primary.wide', { type: 'submit' }, t('ui.install'))
     const cmd = h('code')
-    const terminal = () => { const wanted = Object.keys(answers.extras); cmd.textContent = `${S.program} install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${answers.samples === 'none' ? '' : ` --samples ${answers.samples}`}${!wanted.length ? '' : wanted.join() === 'clickhouse' && answers.extras.clickhouse[0].where === 'cluster' ? ' --clickhouse cluster' : ' --components FILE'}${flags()}` }
+    const terminal = () => { const wanted = Object.keys(answers.extras); cmd.textContent = `${S.program} install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port} --samples ${answers.samples}${!wanted.length ? '' : wanted.join() === 'clickhouse' && answers.extras.clickhouse[0].where === 'cluster' ? ' --clickhouse cluster' : ' --components FILE'}${flags()}` }
     terminal()
-    const size = sizes(() => { terminal(); look(true) })
-    const optionals = parts(false, () => { terminal(); look(true) })
-    const extra = h('details.more', { open: more || Object.keys(answers.extras).length > 0, ontoggle: () => { more = extra.open } }, h('summary', {}, t('ui.extras')), h('p.small', {}, t('ui.extras_about')), optionals.el)
+    const again = () => { terminal(); look(true) }
+    const data = samples(again), optionals = parts(false, again)
+    const extra = h('details.more', { open: more || Object.keys(answers.extras).length > 0, ontoggle: () => { more = extra.open } }, h('summary', {}, t('ui.advanced')),
+      f.port.el, data.much,
+      h('section', {}, h('h2', {}, t('ui.extras')), h('p.small', {}, t('ui.extras_about')), optionals.el),
+      h('section', {}, h('h2', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent))),
+      h('section', {}, h('h2', {}, t('ui.checks_title')), found), company())
     const stuck = () => checks?.some((c) => c.level === 'fail' && c.id !== 'port')
     tick = () => {
       const was = list.dataset.of, is = checks ? checks.map((c) => c.id + c.level).join() + S.lang : ''
-      if (was !== is) { list.dataset.of = is; list.replaceChildren(checksList()); size.tell() }
+      if (was !== is) {
+        list.dataset.of = is; list.replaceChildren(checksList()); data.tell()
+        found.textContent = (checks ?? []).map((c) => say(c.found)).join(' · ')
+        if (checks?.some((c) => c.level === 'fail' && c.id === 'port')) extra.open = true // where it is changed
+      }
       go.textContent = stuck() ? t('ui.recheck') : t('ui.install')
     }
     const form = h('form', { noValidate: true, onsubmit: async (e) => {
@@ -698,17 +708,12 @@ const views = {
       go.disabled = false
       if (r.status === 422) {
         for (const [id, x] of Object.entries(f)) x.wrong(r.data[id])
-        if (optionals.wrong(r.data)) extra.open = true
+        if (optionals.wrong(r.data) || r.data.port) extra.open = true
         Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
       }
-    } }, f.email.el, f.password.el, f.port.el, size.el, extra, go)
+    } }, f.email.el, f.password.el, data.want, extra, go)
     const gone = run?.action === 'uninstall' && run.end
-    return [
-      gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', { tabIndex: -1 }, t('ui.setup_title', { version: S.version })), tongues()),
-      list, form,
-      h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent))),
-      company(),
-    ]
+    return [gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', { tabIndex: -1 }, t('ui.setup_title')), tongues()), list, form]
   },
 
   add() {
@@ -826,7 +831,7 @@ const views = {
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now && wasThere ? 'ui.running_now' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
       ...access(), team(),
       without(), upgrade(), newer && saved(), newer && news(),
-      s.samples && h('p', {}, t(`samples.${s.samples}`)),
+      s.samples ? h('p', {}, t(`samples.${s.samples}`)) : !waking && !s.upgrade && button('plain', 'table-properties', t('ui.samples_add'), () => act('install', { samples: S.sizes[0].id })),
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
       h('p.small', {}, t('ui.facts', { node: S.node })), h('p.small', {}, t(connected('scripts') ? 'ui.more_scripts' : 'ui.more')),
       !now && facts(),

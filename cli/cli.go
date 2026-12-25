@@ -368,7 +368,7 @@ func (a *app) install(ctx context.Context) int {
 		return a.fail(p)
 	}
 	a.opts = o
-	return a.operate(ctx, a.w.T("ui.setup_title", "version", install.Version), install.Steps(o, a.home), a.ready)
+	return a.operate(ctx, a.w.T("ui.setup_title"), install.Steps(o, a.home), a.ready)
 }
 
 // add connects components to an installation that is there.
@@ -495,7 +495,7 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 		}
 		if pr.Code == "older_here" {
 			a.say("  %s\n\n", a.w.T("cli.upgrade_with", "version", install.Version, "command", a.command("upgrade")))
-		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.setup_title", "version", install.Version) {
+		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.setup_title") {
 			// when only the sample data is missing Tabularia is there, and whoever installed it
 			// needs to know where, and how to sign in
 			if k, err := a.home.Keys(); err == nil && st.NodeID != "" {

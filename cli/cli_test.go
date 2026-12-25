@@ -120,10 +120,14 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 		t.Fatal("a wrong address was let through")
 	}
 	press(f, "@", "x", ".", "i", "o", "enter", "enter", "enter")
-	if f.at != fSamples || f.options().Samples != install.NoSamples {
-		t.Fatalf("field %d, samples %q: none is what one gets without choosing", f.at, f.options().Samples)
+	if f.at != fSamples || f.options().Samples != "small" {
+		t.Fatalf("field %d, samples %q: who does not choose finds something to look at", f.at, f.options().Samples)
 	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft}) // nothing before the first
+	if f.options().Samples != install.NoSamples {
+		t.Fatalf("samples %q: they can be left out", f.options().Samples)
+	}
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	if v := ansi.Strip(f.View().Content); f.options().Samples != "small" || !strings.Contains(v, "30,000 orders and 60,000 contacts") {
 		t.Fatalf("chose %q:\n%s", f.options().Samples, v)

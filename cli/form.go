@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strconv"
@@ -72,7 +73,8 @@ func newForm(ctx context.Context, w words, o install.Options, h install.Home) *f
 	f.speak(w.Lang)
 	f.fields[fPort].SetValue(strconv.Itoa(o.Port))
 	f.fields[fPort].CharLimit = 5
-	f.size = max(0, slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == o.Samples }))
+	// the small ones, unless something else is said: who looks at Tabularia needs something to see
+	f.size = max(0, slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == cmp.Or(o.Samples, install.Sizes[0].ID) }))
 	f.dress()
 	return f
 }
@@ -272,7 +274,7 @@ func (f *form) View() tea.View {
 	}
 	w, p := f.w, f.p
 	var b strings.Builder
-	title, tagline := w.T("ui.setup_title", "version", install.Version), w.T("ui.tagline", "version", install.Version)
+	title, tagline := w.T("ui.setup_title"), w.T("ui.tagline", "version", install.Version)
 	if f.adding {
 		title, tagline = w.T("ui.extras_adding"), w.T("ui.extras_about")
 	}
