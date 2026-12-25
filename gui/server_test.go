@@ -102,6 +102,20 @@ func TestNobodyElseGetsIn(t *testing.T) {
 	}
 }
 
+// The password is shown to who forgot it, also when they chose it.
+func TestThePasswordIsShown(t *testing.T) {
+	s, c, at := serve(t)
+	os.WriteFile(filepath.Join(string(s.home), "keys.json"), []byte(`{"encryptionKey":"x","administratorPassword":"chosen by a person"}`), 0o600)
+	res, err := c.Get(at + "/api/keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if b, _ := io.ReadAll(res.Body); strings.TrimSpace(string(b)) != `{"password":"chosen by a person"}` {
+		t.Errorf("%s", b)
+	}
+}
+
 func TestRefusedOrders(t *testing.T) {
 	s, c, at := serve(t)
 	for body, want := range map[string]int{

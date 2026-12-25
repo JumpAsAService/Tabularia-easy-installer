@@ -609,6 +609,7 @@ function access() {
   return [
     h('a.url', { href: s.url, target: '_blank', rel: 'noopener' }, s.url),
     h('dl.pass', {}, rows),
+    keys?.password && run?.action !== 'install' && h('p.small', {}, t('ui.password_now')),
     h('button.primary.wide', { type: 'button', disabled: s.phase === 'starting', onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
   ]
 }

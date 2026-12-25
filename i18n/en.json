@@ -395,6 +395,7 @@
   "ui.show": "Show",
   "ui.hide": "Hide",
   "ui.your_password": "the password you chose",
+  "ui.password_now": "If you changed it in Tabularia, the new one counts.",
   "ui.facts": "It answers only on this computer, without TLS, and your data has no other copy: export what matters. In Docker it is called «{node}»: all your work is in it, do not delete it.",
   "ui.more": "Python and R scripts, statistical models, notebooks and data APIs are part of Tabularia and off at the start. Each guide says how to switch it on.",
   "ui.more_scripts": "To run Python and R, make an environment in Administration → Scripting environments. Statistical models and data APIs are part of Tabularia and off at the start: each guide says how to switch them on.",

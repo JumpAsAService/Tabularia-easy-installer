@@ -242,19 +242,15 @@ func (s *Server) checks(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, install.Checks(r.Context(), o, s.home))
 }
 
-// keys gives the administrator's password when the installer made it: the person has
-// never seen it. One they chose is not sent back.
+// keys gives the administrator's password, made here or chosen: whoever is at this page can
+// open the file it is in, and who forgot it has nowhere else to look.
 func (s *Server) keys(w http.ResponseWriter, _ *http.Request) {
 	k, err := s.home.Keys()
 	if err != nil {
 		reply(w, http.StatusNotFound, nil)
 		return
 	}
-	out := map[string]any{"made": k.AdminMade}
-	if k.AdminMade {
-		out["password"] = k.AdminPassword
-	}
-	reply(w, http.StatusOK, out)
+	reply(w, http.StatusOK, map[string]string{"password": k.AdminPassword})
 }
 
 type order struct {
