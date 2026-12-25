@@ -182,7 +182,9 @@ function watch() {
 }
 async function recheck() {
   await refresh()
-  if (['docker', 'setup'].includes(view()) && !S.problem) look(true)
+  if (!['docker', 'setup'].includes(view()) || S.problem) return
+  clearTimeout(next) // the checks can take longer than that: asked again meanwhile, no answer would ever count
+  look(true)
 }
 let looked = 0
 async function look(quiet) {

@@ -59,7 +59,11 @@ async function open(is) {
     fetch: async (path, ask) => {
       const answer = (status, x) => ({ ok: status < 400, status, text: async () => (x === undefined ? '' : JSON.stringify(x)) })
       if (ask?.method === 'POST') { const body = JSON.parse(ask.body); server.posted.push([path, body]); const no = server.refuse(path, body); return answer(...(no ? [].concat(no) : [202, {}])) }
-      if (path.startsWith('/api/checks')) return answer(200, server.checks)
+      if (path.startsWith('/api/checks')) {
+        const found = server.checks
+        if (server.slow) await new Promise((done) => setTimeout(done, server.slow))
+        return answer(200, found)
+      }
       if (path.startsWith('/api/keys')) return answer(200, { password: 'the-first-one' })
       return answer(200, { ...state, desktop: '', ...server.state, options: { ...state.options, ...server.options }, status: server.status })
     },
@@ -96,6 +100,14 @@ const stories = {
     p.server.checks = []
     await p.pass(3000)
     assert(p.find('#email') && document.activeElement === p.find('#email'), p.panel.seen)
+  },
+  async 'it goes on also where a check takes ten seconds'() { // the network drops what goes straight to Docker Hub
+    const p = await open({ slow: 10e3, checks: [{ id: 'docker', level: 'fail', found: { key: 'found.docker_none' }, problem: { code: 'docker_stopped' } }] })
+    await p.pass(10e3)
+    assert(p.sees(T['problem.docker_stopped.title']), p.panel.seen)
+    p.server.checks = []
+    await p.pass(30e3)
+    assert(p.find('#email') && !p.sees(T['problem.docker_stopped.title']), p.panel.seen)
   },
   async 'the day after, with Docker closed'() {
     const p = await open({ state: { problem: { code: 'docker_stopped' } }, status: { phase: 'unknown' } })
