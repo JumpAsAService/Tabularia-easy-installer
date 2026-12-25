@@ -1,103 +1,208 @@
 # tabularia-installer
 
-Installs [Tabularia](https://github.com/JumpAsAService/Tabularia) on your computer: one
-program, in a window of your browser or in the terminal.
+Puts [Tabularia](https://github.com/JumpAsAService/Tabularia) on your computer, to try it yourself, or on a
+server, to try it with your colleagues. It is one program: open it, and a page in your browser does the rest
+with you.
 
-It creates a small Kubernetes of its own inside Docker (with [kind](https://kind.sigs.k8s.io)),
-installs PostgreSQL, Valkey, an S3 storage and Tabularia in it, and gives you the address
-and how to sign in. It never touches a cluster it did not create.
+## What computer do you have?
 
-## What you need
+| | Download | Then |
+|---|---|---|
+| **Windows** 10 or 11 | `tabularia-installer-windows.exe` | open it with a double click |
+| **Mac**, Apple or Intel | `tabularia-installer-mac.zip` | open it, then open the file that comes out |
+| **Linux** | `tabularia-installer-linux-amd64.tar.gz` | [follow these steps](#on-a-linux-server) |
 
-- Docker, running on this computer: Docker Engine on Linux, Docker Desktop on macOS and
-  Windows. The page has the link to download Docker Desktop. In companies with more than 250 employees, or more
-  than 10 million dollars of revenue, Docker Desktop has to be paid for. Podman and a Docker on another computer
-  are recognised and refused
-- 8 GB of memory, 16 for ten or fifteen people. Tabularia uses about 2 GB at rest; the rest is
-  for your flows, and what does not fit goes to the disk
-- 15 GB of free disk
-- a connection to Docker Hub, for about 1.1 GB. On a company network that means `docker.io` and
-  `docker.com`, with all their subdomains. Where only Docker gets out, through a proxy or with
-  certificates of the company, the images come through it
+**[The files are here][files].** The computer needs 20 GB of free disk and 16 GB of memory. With 8 of memory it
+works, but large files are slow.
 
-Nothing else: kind, Helm and the rest are inside the installer. It looks at all this
-first, and says what is missing and what to do, before it changes anything.
+### The first time, Windows stops you
 
-## In the browser
+It says «Windows protected your PC», because it does not know this program yet.
 
-Open the program with a double click: the page comes up in your browser. From a terminal it is
-`tabularia-installer`, or `tabularia-installer ui`. Keep the program open, and the computer on, until the
-installation is over; the tab can be closed.
+1. If the browser holds the file back, open the menu next to it and choose **Keep**.
+2. Open the file. On the blue window press **More info**, then **Run anyway**.
 
-Afterwards both can be closed: Tabularia stays on, at the same address. After a restart of the computer it
-comes back with Docker. On Windows and on a Mac, open Docker Desktop first and give it a couple of minutes.
+If there is no «Run anyway», this computer opens only the programs it knows: ask your IT.
+
+### The first time, the Mac stops you
+
+It says that it cannot verify `tabularia-installer.command`.
+
+1. Press **Done**, not «Move to Trash».
+2. Open the Apple menu, **System Settings**, **Privacy & Security**, and go down to **Security**.
+3. Press **Open Anyway** and give the password of the Mac. The button is there for about an hour: if you do
+   not see it, open the file again first.
+
+### What happens then
+
+1. A window with a few lines opens, and the page in your browser. Leave the window open until the installation
+   is over. The page can be closed.
+2. Tabularia works inside another program, Docker Desktop. If you do not have it, the page gives you the button
+   to download it, and goes on by itself as soon as it is ready. In companies with more than 250 employees, or
+   more than 10 million dollars of revenue, Docker Desktop has to be paid for: ask your IT.
+3. The page asks for your e-mail, a password and whether you want sample data. Say yes: they come with a guided
+   tour.
+4. Press **Install**. It usually takes about ten minutes, almost all of them to download 1.4 GB. If Docker is not
+   there yet, keep an hour free.
+
+At the end there are the address, how to sign in, and the button **Open Tabularia**.
+
+## Let your colleagues try it
+
+From your own computer it is a switch: **Let your colleagues in**, on the page of the installer. It gives you
+the address to send them, and works as long as your computer is on, awake and on the company's network. For more
+than an afternoon a server is better.
+
+### On a Linux server
+
+You need Ubuntu 22.04, Debian 11, Red Hat 9 or later, on a computer or a virtual machine, with 16 GB of memory for
+ten or fifteen people and 20 GB of free disk. If you have a Windows Server, make a Linux virtual machine: Docker
+Desktop does not run on Windows Server.
+
+1. Install Docker Engine, as [Docker explains](https://docs.docker.com/engine/install/) for each Linux. Then have it
+   start with the server, and let your user use it:
+
+       sudo systemctl enable --now docker
+       sudo usermod -aG docker $USER
+
+   Sign out and in again.
+
+2. Copy the [file for Linux][files] to the server, and there:
+
+       tar -xzf tabularia-installer-linux-amd64.tar.gz
+       sudo install tabularia-installer /usr/local/bin/
+
+   If the server has an ARM processor, the file is `tabularia-installer-linux-arm64.tar.gz`.
+
+3. Install Tabularia. It asks for your e-mail, a password, a port and the sample data:
+
+       tabularia-installer install
+
+   If the connection to the server falls, write the same again: it goes on from where it was.
+
+4. Let your colleagues in. It gives you the address to send them, with the first free port from 8081 on:
+
+       tabularia-installer share
+
+   Use that address yourself too: the links you share begin with it. `tabularia-installer unshare` closes it again.
+
+### Give them access
+
+A new user of Tabularia sees no folder until you say so.
+
+1. **Administration → Users**: create a user for each of them.
+2. **Administration → Groups**: create a group and add them to it.
+3. **Explore**, the folder to show (for example `Sample`), **Folder settings**: under **Permissions** choose the
+   group and «view», then **Grant**.
+
+Try the address from another computer or from a phone. If it does not open, its port has to be allowed in the
+firewall. The connection is not encrypted: use it only on the company's network or through a VPN. On Linux,
+whoever comes from a public address is refused.
+
+## Tomorrow
+
+- Tabularia stays on when you close the page and the program. Save its address among your favourites.
+- After a restart of the computer, on Windows and on a Mac open Docker Desktop and give it a couple of minutes. On
+  Linux it comes back with Docker.
+- Open the installer again to see your password, or to stop Tabularia and free its memory. It recognises what is
+  there. On a server the commands are `status`, `stop` and `start`.
+- **Your work has no other copy.** It is all in one container of Docker, `tabularia-control-plane`. Export what
+  matters, do not delete that container, and do not clean Docker up while Tabularia is stopped.
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| The installation has stopped | Press **Try again** or **Go on**. If the page is closed, open the program again. What was done is kept |
+| Docker is not running | Open Docker Desktop: the page goes on by itself |
+| Tabularia does not open | Open Docker Desktop and wait a couple of minutes. Then open the installer: it says how Tabularia is, and what to press |
+| You forgot the password | Open the installer. If you changed it in Tabularia, only you know the new one |
+| A download stops, on the company's network | Ask your IT to allow `docker.io` and `docker.com`, with all their subdomains |
+| Your colleagues cannot come in | The computer must be on and awake, on the same network, with the port allowed in the firewall |
+| Tabularia is no longer in Docker | Its container was deleted, and the work in it is lost. The page lets you start again from empty |
+
+If it is not enough, the page has **Details**, with a button to copy them for your IT.
+
+## Upgrade
+
+Each installer brings one version of Tabularia. Download [the new one][files] and open it: the page offers the
+upgrade. On a server, put it in the place of the old one as in step 2, then:
+
+    tabularia-installer upgrade
+
+Projects, flows, connections and data stay where they are. It is better when nobody is at work: for a few minutes
+Tabularia may not answer, and the flows that are running are interrupted.
+
+## Remove
+
+Open the installer and press **Uninstall**, at the bottom of the page. On a server:
+
+    tabularia-installer uninstall
+
+It asks for the name of the installation, because **it deletes all that you and your colleagues have done**. Then
+throw away the program too. Docker stays: remove it as any other program, if you do not need it.
+
+---
+
+The rest is for whoever looks after computers.
 
 ## In the terminal
 
-    tabularia-installer install
-
-On a server you reach with SSH there is no browser to open: `tabularia-installer` alone does the same as
-`install`. Put it first where the terminal finds it: `sudo install tabularia-installer /usr/local/bin/`.
-Otherwise write `./tabularia-installer`, from the folder it is in.
-
-It asks for your e-mail, a password (or makes one), a port and how much sample data you want.
-To install from a script:
+Without a command it opens the page, or asks its questions in the terminal where there is no browser, as through
+SSH. To install from a script:
 
     TABULARIA_ADMIN_PASSWORD=… tabularia-installer install --email ada@example.com --yes
 
 | Command | What it does |
 |---|---|
-| `install` | installs, or completes an installation that was interrupted |
+| `install` | installs, or goes on from where it stopped |
 | `ui` | the same, in the browser |
-| `add` | connects optional components to an installation that is there |
-| `components` | writes an example of the file for `--components` |
-| `upgrade` | takes an installation to the version this installer carries; the data stays |
 | `check` | looks at this computer, changes nothing |
 | `status` | says how the installation is |
-| `stop`, `start` | frees the memory and takes it back; the data stays. Stopped, it stays so after a restart of the computer |
-| `share`, `unshare` | lets your colleagues in from the company's network, and keeps Tabularia to this computer again |
-| `uninstall` | removes the cluster **and all its data**, after asking for its name. Files in an S3 storage of yours stay |
+| `stop`, `start` | frees the memory and takes it back. Stopped, it stays so after a restart of the computer |
+| `share`, `unshare` | lets your colleagues in, and keeps them out again |
+| `add` | connects optional components to an installation that is there |
+| `components` | writes an example of the file for `--components` |
+| `upgrade` | takes an installation to the version this installer carries |
+| `uninstall` | removes the installation and its data. Files in an S3 storage of yours stay |
 
-`--plain` writes simple lines, `--json` one event per line, `--lang en|it` chooses the
-language, `--name` keeps a second installation apart from the first.
+`--plain` writes simple lines, `--json` one event per line, `--lang en|it` chooses the language, `--name` keeps a
+second installation apart from the first.
 
-## Let your colleagues in
+## What it does
 
-Tabularia opens on this computer only, until you want otherwise: the switch «Let your colleagues in» in
-the page, or
+It creates a small Kubernetes of its own inside Docker, with [kind](https://kind.sigs.k8s.io), and installs
+PostgreSQL, Valkey, an S3 storage and Tabularia in it. kind and Helm are inside the program. It never touches a
+cluster it did not create. Podman, and a Docker on another computer, are recognised and refused.
 
-    tabularia-installer share
+- The images come from Docker Hub: 1.1 GB, and 0.3 for the sample data. Where only Docker gets out, through a proxy
+  or with certificates of the company, they come through it.
+- Tabularia uses about 2 GB of memory at rest. Its workers share three quarters of what Docker has, and what does not
+  fit goes to the disk.
+- It answers on `127.0.0.1` only, without TLS. `share` adds a container next to the cluster, `tabularia-network`, with
+  no data in it. It comes back with Docker, stays when Tabularia is stopped, to say so to whoever comes, and goes
+  away with `uninstall`. The port stays the same for the next time.
+- On Linux Docker opens its ports before the firewall of the computer has a say: this is why `tabularia-network`
+  refuses public addresses. With Docker Desktop it cannot tell them apart.
+- The passwords and the encryption key are in `keys.json`, which only you can read, in the folder that `status` shows.
+- The administrator and the port are chosen once. To change them, make a second installation with `--name`.
+- `docker container prune` deletes a Tabularia that is stopped. If Docker loses the container, the installer starts
+  again from empty only when asked: a button of its own, or `install --yes`.
+- To be sure that a file is ours, compare it with `SHA256SUMS`, which is with the others: `sha256sum` on Linux,
+  `shasum -a 256` on a Mac, `Get-FileHash` in PowerShell.
 
-It gives the address to send them, `http://` and the one of this computer in the network, with the first free
-port from 8081 on. Use it yourself too: the links you share begin with it. To close it again, at any time:
-`tabularia-installer unshare`. The port stays the same for the next time.
-
-Then, in Tabularia, give them access. A new user sees no folder until you say so:
-
-1. **Administration → Users**: create a user for each of them.
-2. **Administration → Groups**: create a group and add them to it.
-3. **Explore**, the folder to show (`Sample`, for example), **Folder settings**: under **Permissions** choose
-   the group and «view», then **Grant**.
-
-Know that:
-
-- This computer must stay on. On a laptop that is closed, nobody comes in.
-- The connection is not encrypted: use it only on the company's network, or through a VPN. On Linux whoever comes
-  from a public address is refused, because there Docker opens its ports before the firewall of the computer has
-  a say.
-- Try it from another computer or a phone. If it does not open, the port has to be allowed in the
-  firewall of this computer or of the network.
-- The notebooks open on this computer only, from `http://localhost` and the port of the installation.
-
-It is one more small container next to the cluster, `tabularia-network`, with no data in it. It comes back with
-Docker, stays when Tabularia is stopped, to say so to whoever comes, and goes away with `uninstall`.
+The upgrade downloads the new images while Tabularia works, then saves a copy of the database in the installation's
+folder, under `backups`, and reads it to the end. Only then does it move to the new version. If something stops it, run
+`upgrade` again: it goes on from there and keeps the first copy. The copy has projects, flows, connections and users,
+not the data of the datasources, which the upgrade does not touch.
+[Putting it back](https://github.com/JumpAsAService/Tabularia/blob/main/docs/deploy/upgrading.md#when-something-goes-wrong)
+takes a technical person. There is no way back to an older version, and `uninstall` removes the copies too.
 
 ## Sample data
 
-An invented pasta and bakery company, with its order system on PostgreSQL and its CRM on
-ClickHouse, and a folder `Sample` in Tabularia with tables, flows, reports and a dashboard.
-The page and the form propose the small one, and you can choose none. With `--yes` there is none unless
-`--samples` asks for it:
+An invented pasta and bakery company, with its order system on PostgreSQL and its CRM on ClickHouse, and a folder
+`Sample` in Tabularia with tables, flows, reports and a dashboard. The page and the form propose the small one. With
+`--yes` there is none unless `--samples` asks for it:
 
 | Size | Orders | CRM contacts | Time | Free disk, on top |
 |---|---|---|---|---|
@@ -106,15 +211,13 @@ The page and the form propose the small one, and you can choose none. With `--ye
 | `robust` | 12 million | 60 million | about an hour | 20 GB |
 | `massive` | 12 million | 1 billion | a couple of hours | 50 GB |
 
-Tabularia can be used while they arrive, and they keep arriving if you close the installer.
-To add them to an installation that has none: «Add the sample data» in the page, or
-`tabularia-installer install --samples small`.
+Tabularia can be used while they arrive, and they keep arriving if you close the installer. To add them to an
+installation that has none: **Add the sample data** in the page, or `tabularia-installer install --samples small`.
 
 ## Optional components
 
-Everything works without them. In the page they are under «Advanced options»; in the terminal
-the form asks about each one. All but the storage can also be added later: «Add a component» in
-the page, or
+Everything works without them. In the page they are under **Advanced options**, in the terminal the form asks about
+each one. All but the storage can also be added later: **Add a component** in the page, under **For your IT**, or
 
     tabularia-installer add
 
@@ -128,103 +231,50 @@ the page, or
 | Git | published flows are written to a branch, or come from it |
 | images for the Container nodes | a Docker registry of yours, whose images the flows can run, each in its own container |
 
-Each one is really tried, with Tabularia's own code, from inside the cluster: the storage is written and
-read, a ClickHouse server must read a file from the storage by itself. A registry of yours for the scripts
-must take a push. Without the storage, the engine or that registry the installation stops there, before Tabularia has any data, and lets you change the answers. If one of the others
-does not answer, Tabularia works all the same, and the installer says what was not connected and why.
+Each one is really tried, with Tabularia's own code, from inside the cluster: the storage is written and read, a
+ClickHouse server must read a file from the storage by itself, a registry of yours for the scripts must take a push.
+Without the storage, the engine or that registry the installation stops there, before Tabularia has any data, and lets
+you change the answers. If one of the others does not answer, Tabularia works all the same, and the installer says what
+was not connected and why.
 
-### ClickHouse: made here, or yours
+**ClickHouse made here** has nothing to fill in: a user that can do only its work, the keys of the storage kept by the
+server in a named collection, limits that make a large query spill to disk. It takes about 1 GB of memory more at rest,
+and up to a quarter of Docker's memory when it works. In a script: `--clickhouse cluster`. **A server you have** reads
+the storage by itself, and cannot see one that lives in this computer's cluster: it needs your own S3 storage too, one
+that both can reach. ClickHouse is not taken away afterwards: there may be flows that run on it.
 
-**Made here** there is nothing to fill in: a user that can do only its work, the keys of the storage kept
-by the server in a named collection, limits that make a large query spill to disk. It takes about 1 GB of
-memory more at rest, and up to a quarter of Docker's memory when it works, shared if there are more.
-In a script: `--clickhouse cluster`.
+**The registry of the scripts made here** has a password of its own, only the builds of Tabularia push to it, and the
+cluster is told to trust it. **A registry you have** needs its path (`registry.example.com/tabularia`, or
+`docker.io/your-name`) and a user that can push. If its certificate is signed by your company's authority, give that
+certificate too. The registry does not change afterwards: the images are in it.
 
-**A server you have** reads the storage by itself, and cannot see one that lives in this computer's
-cluster: it needs your own S3 storage too, one that both can reach. The installer asks for both.
+Then, in Tabularia: **Administration → Scripting environments** to build a Python or R environment,
+**Administration → Statistical models** to turn on a group of models. The first build downloads a lot: two or three
+minutes for Python, eight to twelve for R, on a laptop. The notebooks open on this computer only, at
+`http://notebooks.localhost` and the port of the installation.
 
-ClickHouse is not taken away afterwards: there may be flows that run on it.
-
-### Scripts and statistics: the registry
-
-**Made here** there is nothing to fill in. The registry has a password of its own, only the builds of
-Tabularia push to it, and the cluster is told to trust it.
-
-**A registry you have** needs its path (`registry.example.com/tabularia`, or `docker.io/your-name`) and a
-user that can push. If its certificate is signed by your company's authority, give that certificate too:
-the builds and the cluster will trust it. The registry does not change afterwards: the images are in it.
-
-Either way the installer also makes the storage the scripts exchange files through, apart from the one with
-your data. Then, in Tabularia: **Administration → Scripting environments** to build a Python or R
-environment, **Administration → Statistical models** to turn on a group of models. The first build
-downloads a lot: two or three minutes for Python, eight to twelve for R, which compiles its packages, on a laptop. The notebooks open at `http://notebooks.localhost`, on the same port.
-
-### From a script
+From a script:
 
     tabularia-installer components > components.yaml      # every question, with an example
     AI_APIKEY=… tabularia-installer install --email ada@example.com --yes --components components.yaml
 
-`${NAME}` in the file is read from the environment, so that no key has to be written in it. The keys of what
-was connected afterwards (AI, Git, registry, more servers) are kept by Tabularia, encrypted, and the installer
-forgets them.
+`${NAME}` in the file is read from the environment, so that no key has to be written in it. The keys of what was
+connected afterwards (AI, Git, registry, more servers) are kept by Tabularia, encrypted, and the installer forgets them.
 
-## If something stops it
+## On a cluster of your own
 
-Run `install` again, or open the page and press «Go on»: it recognises what is already there
-and goes on, with the answers you gave.
+This installer makes its own cluster, and nothing else. For the one of your company follow
+[the guides](https://github.com/JumpAsAService/Tabularia/tree/main/docs), which also say how to turn on Python and R,
+the statistical models, the notebooks and the data API: they are part of Tabularia, and start switched off.
 
-- One installer at a time works on an installation: a second one says so and does nothing. If the
-  page was closed, `ui` again goes back to it, with the work that is going on.
-- The administrator and the port are chosen once. Until the cluster exists the page lets you
-  change them; after that the way is a second installation with `--name`, or `uninstall`, which
-  deletes the data too.
-- If Docker loses the cluster, its data goes with it. The installer says so, and starts again
-  from empty, with the same way in, only when asked: a button of its own, or `install --yes`.
+## Make the files
 
-## Upgrade
+On Linux, with Go 1.27 or later:
 
-Each version of the installer carries one version of Tabularia. To upgrade, download the new
-one: the page offers the upgrade, and in the terminal it is
-
-    tabularia-installer upgrade
-
-1. It downloads the new images while Tabularia goes on working.
-2. It saves a copy of the database in the installation's folder, under `backups`, and reads it
-   to the end. If the copy fails, nothing has been changed.
-3. It upgrades Tabularia, waits until every part of the new version answers, and removes the
-   old images.
-
-Projects, flows, connections and data stay where they are. If something stops it, run
-`upgrade` again: it goes on from there, and keeps the first copy.
-
-- The copy is of the database: projects, flows, connections, users. It is a PostgreSQL archive,
-  for `pg_restore`: [how to put it back](https://github.com/JumpAsAService/Tabularia/blob/main/docs/deploy/upgrading.md#when-something-goes-wrong)
-  takes a technical person. The data of the datasources is not in it, and the upgrade does not touch it.
-- It never goes back: an older installer refuses a newer installation.
-- It upgrades only what it installed.
-- `uninstall` removes the copies too.
-- Let the flows that are running finish first: the upgrade restarts what runs them.
-
-## Good to know
-
-- Tabularia answers on this computer only (`127.0.0.1`), until you [let your colleagues in](#let-your-colleagues-in).
-  In both cases without TLS.
-- All your work is in one Docker container, `tabularia-control-plane`, and there is no other copy:
-  export what matters. Do not delete it, and do not clean Docker up while Tabularia is stopped:
-  `docker container prune` takes it away.
-- The passwords and the encryption key are in `keys.json`, which only you can read, in the
-  folder that `status` shows.
-- Python and R scripts, statistical models, notebooks and the data API are part of Tabularia
-  and start switched off. [The guides](https://github.com/JumpAsAService/Tabularia/tree/main/docs)
-  say how to turn them on, and how to install Tabularia on a cluster of your own.
-
-## Build it
-
-Go 1.27 or later.
-
-    scripts/chart.sh ../Tabularia 1.5.5      # only to change the version of Tabularia
-    go build -o dist/tabularia-installer ./cmd/tabularia-installer
+    scripts/release.sh 1.5.5                 # the files to download, in dist/
+    CGO_ENABLED=0 go build -o dist/tabularia-installer ./cmd/tabularia-installer      # one for this computer
     go test ./...
+    scripts/chart.sh ../Tabularia 1.5.5      # only to change the version of Tabularia
 
 | Folder | What is in it |
 |---|---|
@@ -235,5 +285,8 @@ Go 1.27 or later.
 
 ## Licence
 
-[AGPL-3.0](LICENSE), as Tabularia. Contributions from outside need a written agreement first:
-open an issue before you write code.
+[AGPL-3.0](LICENSE), as Tabularia. Contributions from outside need a written agreement first: open an issue before you
+write code.
+
+<!-- Where the files are to be downloaded from: the one address to change when they are published. -->
+[files]: #make-the-files
