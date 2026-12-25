@@ -819,7 +819,7 @@ const views = {
       if (r.status === 422 && mine) mine.wrong(r.data?.password)
     })
     mine?.input.addEventListener('keydown', (e) => e.key === 'Enter' && go.click())
-    const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && button('plain.wide', null, t('ui.extras_fix'), add))
+    const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && Object.keys(S.options.extras ?? {}).length > 0 && button('plain.wide', null, t('ui.extras_fix'), add)) // of the components: there are no others to change
     return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)),
       again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), mine?.el, go, other, ...(mine ? [link(S.status.url)] : usable ? access() : []), // the password kept here is the old one
       again === 'upgrade' && saved(), details(p),

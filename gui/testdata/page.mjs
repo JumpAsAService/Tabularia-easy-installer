@@ -181,6 +181,13 @@ const stories = {
     await p.button(T['ui.show']).do('click')
     assert(p.sees('the-first-one'), p.panel.seen)
   },
+  async 'the answers to change are those of the components, when there are'() {
+    for (const extras of [undefined, { git: [{ kind: 'github' }] }]) {
+      const p = await open({ state: { failed: true, action: 'install' }, status: { phase: 'partial', open: true }, options: { extras } })
+      await p.tell(plan, { kind: 'start', step: 'images' }, { kind: 'failed', step: 'images', problem: { code: 'no_network' } }, { kind: 'finish', problem: { code: 'no_network' } })
+      assert.equal(!!p.button(T['ui.extras_fix']), !!extras, p.panel.seen)
+    }
+  },
   async 'once it is removed there is nothing left to do'() {
     const p = await open({ status: running })
     await p.button(T['ui.uninstall']).do('click')
