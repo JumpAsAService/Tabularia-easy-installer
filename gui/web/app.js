@@ -428,15 +428,14 @@ function drawPanel() {
   const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${(S.problem ?? undocked())?.code}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
   const box = $('panel')
   if (id !== shown) {
-    const same = shown.split('/')[0] === v, here = [document.body, null].includes(document.activeElement) || box.contains(document.activeElement)
+    const same = shown.split('/')[0] === v, at = document.activeElement
+    const here = at?.tagName === 'H1' || (!same && (!at || at === document.body || box.contains(at)))
     shown = id
     box.classList.toggle('still', same)
     tick = null
     box.replaceChildren(...views[v]().filter(Boolean))
-    if (!same) {
-      box.scrollTop = 0
-      if (here) (box.querySelector('[autofocus]') ?? box.querySelector('h1')).focus({ preventScroll: true }) // who uses the keyboard goes on from here
-    }
+    if (!same) box.scrollTop = 0
+    if (here) (box.querySelector('[autofocus]') ?? box.querySelector('h1')).focus({ preventScroll: true }) // who uses the keyboard goes on from here
   }
   tick?.()
 }
