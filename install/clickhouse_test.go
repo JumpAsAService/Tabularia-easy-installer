@@ -16,7 +16,7 @@ func withClickHouse() Options {
 
 func TestTheChartIsToldOfClickHouse(t *testing.T) {
 	k := NewKeys("")
-	m, err := render(values(withClickHouse(), k, "UTC", 4*gb))
+	m, err := render(values(withClickHouse(), k, "UTC", 16*gb))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestClickHouseIsSetUpAsTheChartIsTold(t *testing.T) {
 
 func TestClickHouseMemory(t *testing.T) {
 	for docker, want := range map[int64]int64{4 * gb: 2 * gb, 16 * gb: 4 * gb, 256 * gb: 16 * gb} {
-		if got := clickhouseMemory(docker, 1); got != want {
+		if got := withClickHouse().clickhouseMemory(docker); got != want {
 			t.Errorf("of %d: %d, want %d", docker, got, want)
 		}
 	}
@@ -101,7 +101,7 @@ func TestClickHouseCanComeLaterAndStays(t *testing.T) {
 		t.Error("another took its place")
 	}
 
-	a, b := values(opts(), old, "UTC", 0), values(withClickHouse(), old, "UTC", 4*gb)
+	a, b := values(opts(), old, "UTC", 0), values(withClickHouse(), old, "UTC", 16*gb)
 	asRead := vals{"externalServices": vals{"clickhouse": vals{}, "storage": b["externalServices"].(vals)["storage"]}, "secrets": b["secrets"]}
 	for k, v := range b["externalServices"].(vals)["clickhouse"].(vals) {
 		if n, ok := v.(int64); ok {

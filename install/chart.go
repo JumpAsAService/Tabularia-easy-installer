@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,11 +38,25 @@ func loadChart() (chart.Charter, error) {
 
 type vals = map[string]any
 
+// workerMemory is the limit of one of the three workers, given the chart's own in GiB. Those
+// (18 GB in all) are for a cluster: here, with everybody at work, they would take the
+// computer down. All together they get three quarters of what Docker has. Each process of
+// theirs keeps to its part of the limit, and what does not fit goes to the disk.
+func workerMemory(chart, docker int64) int64 {
+	return min(max(docker/18*3/4*chart, gb), chart*gb)
+}
+
 // values are the chart's settings for one computer: one copy of everything, and small
-// CPU requests, which here would only keep pods waiting for a core that is free.
-func values(o Options, k *Keys, zone string, memory int64) vals {
+// CPU requests, which here would only keep pods waiting for a core that is free. docker is
+// the memory it has.
+func values(o Options, k *Keys, zone string, docker int64) vals {
 	one := func(cpu, mem string) vals {
 		return vals{"replicaCount": 1, "resources": vals{"requests": vals{"cpu": cpu, "memory": mem}}}
+	}
+	worker := func(cpu, mem string, chart int64) vals {
+		v := one(cpu, mem)
+		v["resources"].(vals)["limits"] = vals{"memory": strconv.FormatInt(workerMemory(chart, docker)>>20, 10) + "Mi"}
+		return v
 	}
 	s3 := o.storage(k)
 	v := vals{
@@ -62,15 +77,15 @@ func values(o Options, k *Keys, zone string, memory int64) vals {
 			"orchestrator": vals{"replicas": 1, "resources": vals{"requests": vals{"cpu": "50m"}}},
 		},
 		"engineApi":       one("50m", "384Mi"),
-		"worker":          one("100m", "512Mi"),
-		"previewWorker":   one("50m", "384Mi"),
-		"documentsWorker": one("50m", "384Mi"),
+		"worker":          worker("100m", "512Mi", 8),
+		"documentsWorker": worker("50m", "384Mi", 6),
+		"previewWorker":   worker("50m", "384Mi", 4),
 		"frontend":        vals{"replicaCount": 1},
 		"ingress":         vals{"enabled": false}, // assets/door.yaml does its work
 		"networkPolicy":   vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
 	}
 	if a := o.Extras.one(ClickHouse); a != nil {
-		s := serverOf(a, ClickHouse, s3, k, memory)
+		s := serverOf(a, ClickHouse, s3, k, o.clickhouseMemory(docker))
 		v["externalServices"].(vals)["clickhouse"] = vals{
 			"enabled": true, "host": s.host, "port": s.port, "secure": s.secure, "database": s.database, "username": s.username,
 			"transport": "s3", "s3Endpoint": s.s3, "s3NamedCollection": s.collection,

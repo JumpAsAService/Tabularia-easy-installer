@@ -3,13 +3,17 @@ package install
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"helm.sh/helm/v4/pkg/chart"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 )
@@ -59,6 +63,50 @@ func TestTheReleasedChartTakesOurValues(t *testing.T) {
 	slices.Sort(want)
 	if !slices.Equal(refs, want) {
 		t.Errorf("images %v, want %v", refs, want)
+	}
+}
+
+// The chart lets the three workers take 18 GB: on a computer they get a part of what is
+// there, and still enough to work.
+func TestTheWorkersLeaveRoomForTheRest(t *testing.T) {
+	theirs := map[string]int64{"worker": 8 * gb, "documentsWorker": 6 * gb, "previewWorker": 4 * gb}
+	for _, docker := range []int64{4 * gb, 8*gb - 300<<20, 16 * gb, 64 * gb} {
+		v, all := values(opts(), NewKeys(""), "UTC", docker), int64(0)
+		for w, chart := range theirs {
+			limit := v[w].(vals)["resources"].(vals)["limits"].(vals)["memory"].(string)
+			mib, err := strconv.ParseInt(strings.TrimSuffix(limit, "Mi"), 10, 64)
+			if n := mib << 20; err != nil || n < gb || n > chart {
+				t.Errorf("of %d MiB, %s gets %s", docker>>20, w, limit)
+			}
+			all += mib << 20
+		}
+		if docker > 7*gb && all > docker*3/4 {
+			t.Errorf("of %d MiB, together they take %d", docker>>20, all>>20)
+		}
+	}
+	c, err := chart.NewAccessor(must(loadChart()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for w, want := range theirs { // what the numbers above were worked out from
+		if got, _ := c.Values()[w].(vals)["resources"].(vals)["limits"].(vals)["memory"].(string); got != fmt.Sprintf("%dGi", want/gb) {
+			t.Errorf("the chart gives %s to %s", got, w)
+		}
+	}
+}
+
+// What cannot be changed afterwards: the node is made once.
+func TestTheClusterThatIsMade(t *testing.T) {
+	c := clusterOn(18080)
+	// Windows gives its programs the ports from 49152 on, and keeps some for itself
+	if p := c.Networking.APIServerPort; p < apiPort || p >= 32768 {
+		t.Errorf("the way into the cluster is on %d", p)
+	}
+	if m := c.Nodes[0].ExtraPortMappings[0]; m.HostPort != 18080 || m.ListenAddress != "127.0.0.1" {
+		t.Errorf("%+v", m)
+	}
+	if !strings.Contains(strings.Join(c.KubeadmConfigPatches, "\n"), "failCgroupV1: false") {
+		t.Error("it would not start on an older Linux")
 	}
 }
 
@@ -127,6 +175,7 @@ func keysStep(t *testing.T, o Options, h Home) error {
 }
 
 func TestKeysOfAClusterAreNeverMadeAgain(t *testing.T) {
+	pretend(t, by(goodInfo, noNode))
 	h := Home(t.TempDir())
 	if err := keysStep(t, opts(), h); err != nil {
 		t.Fatal(err)

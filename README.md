@@ -11,7 +11,8 @@ and how to sign in. It never touches a cluster it did not create.
 
 - Docker, running on this computer: Docker Engine on Linux, Docker Desktop on macOS and
   Windows. Podman and a Docker on another computer are recognised and refused
-- 8 GB of memory. Tabularia uses about 2 GB at rest; the rest is for your flows
+- 8 GB of memory, 16 for ten or fifteen people. Tabularia uses about 2 GB at rest; the rest is
+  for your flows, and what does not fit goes to the disk
 - 15 GB of free disk
 - a connection to Docker Hub, for about 1.1 GB. On a company network that means `docker.io` and
   `docker.com`, with all their subdomains. Where only Docker gets out, through a proxy or with

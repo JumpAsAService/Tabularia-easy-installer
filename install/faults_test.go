@@ -379,6 +379,7 @@ func TestPasswordsTabulariaRefuses(t *testing.T) {
 }
 
 func TestAnswersAreRemembered(t *testing.T) {
+	pretend(t, by(goodInfo, noNode))
 	h := Home(t.TempDir())
 	o := opts()
 	o.Password, o.Samples, o.Lang = "chosen by a person", "small", "it"

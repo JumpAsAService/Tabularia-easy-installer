@@ -125,17 +125,14 @@ func Steps(o Options, h Home) []engine.Step {
 			if err := h.write(extrasFile, o.Extras); err != nil {
 				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 			}
-			var docker int64
-			if o.Extras.made() > 0 || o.Extras.has(Scripts) {
-				info, p := askDocker(ctx)
-				if p != nil {
-					return engine.Msg{}, p
-				}
-				docker, memory = info.MemTotal, clickhouseMemory(info.MemTotal, max(1, o.Extras.made()))
+			info, p := askDocker(ctx)
+			if p != nil {
+				return engine.Msg{}, p
 			}
-			v = values(o, k, zone(), memory)
+			memory = o.clickhouseMemory(info.MemTotal)
+			v = values(o, k, zone(), info.MemTotal)
 			if a := o.Extras.one(Scripts); a != nil {
-				v["extraEnv"] = vals{"SCRIPTS__BUILD_MEMORY": buildMemory(docker)}
+				v["extraEnv"] = vals{"SCRIPTS__BUILD_MEMORY": buildMemory(info.MemTotal)}
 				if a["where"] != Here {
 					v["networkPolicy"].(vals)["userCodePrivateCIDRs"] = private(ctx, a["repository"])
 				}

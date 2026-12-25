@@ -39,6 +39,7 @@ func TestSampleDataIsAskedFor(t *testing.T) {
 
 // Who said no can add them later, and who goes on without saying anything keeps the answer.
 func TestSampleDataLater(t *testing.T) {
+	pretend(t, by(goodInfo, noNode))
 	h := Home(t.TempDir())
 	if err := keysStep(t, opts(), h); err != nil {
 		t.Fatal(err)

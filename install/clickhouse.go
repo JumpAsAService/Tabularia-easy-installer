@@ -42,10 +42,11 @@ func (x Extras) made() (n int) {
 	return n
 }
 
-// clickhouseMemory is what each of n servers may take: a quarter of what Docker has when it
-// is one, less than half all together, and never so little that it does not work or so much
-// that this computer does nothing else.
-func clickhouseMemory(docker int64, n int) int64 {
+// clickhouseMemory is what each of the servers made here may take: a quarter of what Docker
+// has when it is one, less than half all together, and never so little that it does not work
+// or so much that this computer does nothing else.
+func (o Options) clickhouseMemory(docker int64) int64 {
+	n := max(1, o.Extras.made())
 	return min(max(docker/int64(2+2*n), 2*gb), 16*gb) >> 20 << 20
 }
 
