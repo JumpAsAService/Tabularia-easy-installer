@@ -211,7 +211,7 @@ const looks = {
   images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
   storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'], clickhouse: ['database', '#f59e0b'],
   servers: ['server', '#f59e0b'], ai: ['sparkles', '#a78bfa'], git: ['git-branch', '#f59e0b'], registry: ['container', '#38bdf8'], scripts: ['file-code', '#a78bfa'], scripting: ['file-code', '#a78bfa'],
-  stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
+  share: ['users', '#38bdf8'], stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
 const nodes = new Map()
 
@@ -614,12 +614,13 @@ let adding = false // components, to an installation that is there
 const add = () => { adding = true; answers.password = ''; run &&= { ...run, seen: true }; render() }
 /** What could not be connected, and why. */
 function without() {
-  const all = (run?.end?.without ?? []).map((id) => run.steps.get(id)?.problem).filter(Boolean)
+  const ids = (run?.end?.without ?? []).filter((id) => id !== 'share' || !way), out = ids.includes('share') // once it was tried again, the switch says it
+  const all = ids.map((id) => run.steps.get(id)?.problem).filter(Boolean)
   const list = all.filter((p, i) => all.findIndex((q) => title(q) === title(p)) === i) // one password stops them all
   if (!list.length) return null
   return h('div.offer.wrong', {}, h('b', {}, icon('triangle-alert'), t('ui.extras_without')),
     list.map((p) => h('div', {}, h('p', {}, h('strong', {}, `${title(p)}.`), ' ', remedy(p)), details(p))),
-    h('div.row', {}, button('plain', null, t('ui.extras_fix'), add)))
+    h('div.row', {}, out && button('plain', null, t('ui.share_again'), () => act('share')), ids.some((id) => id !== 'share') && button('plain', null, t('ui.extras_fix'), add)))
 }
 
 const link = (url) => h('a.url', { href: url, target: '_blank', rel: 'noopener' }, url)

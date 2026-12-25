@@ -148,6 +148,17 @@ const stories = {
     assert(p.sees(T['problem.short_password.title'].replace('{min}', 12)) && p.find('#now').value === 'short', p.panel.seen)
     assert.equal(p.server.posted.at(-1)[1].password, 'short')
   },
+  async 'an upgrade that left the colleagues out says it'() {
+    const p = await open({ status: { ...running, version: '1.0.0', upgrade: state.version } })
+    await p.button(T['ui.upgrade'].replace('{version}', state.version)).do('click')
+    p.server.status = running
+    await p.tell({ ...plan, steps: [...state.plan, { id: 'share', needs: ['open'], optional: true }] }, { kind: 'start', step: 'share' },
+      { kind: 'failed', step: 'share', problem: { code: 'share_closed', detail: 'port 8099' } }, { kind: 'finish', without: ['share'] })
+    assert(p.sees(T['problem.share_closed.title']) && !p.sees(T['ui.extras_fix']), p.panel.seen)
+    await p.button(T['ui.share_again']).do('click')
+    assert.equal(p.server.posted.at(-1)[1].action, 'share')
+    assert(!p.sees(T['problem.share_closed.title']), p.panel.seen)
+  },
   async 'an empty Tabularia can still have the sample data'() {
     const p = await open({ status: running, options: { samples: 'none' } })
     assert(p.sees(T['ui.tomorrow_engine']) && p.sees(T['ui.this_page_closes']), p.panel.seen)

@@ -518,14 +518,19 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 		return 1
 	}
 	after(p)
+	parts := 0
 	for _, pr := range without {
 		a.failed(p, pr)
+		if pr.Code == "share_closed" {
+			a.say("  %s\n\n", ink(p.muted, a.w.T("cli.share_again", "command", a.command("share"))))
+		} else {
+			parts++
+		}
 	}
-	if len(without) > 0 {
+	if parts > 0 {
 		a.say("  %s\n\n", ink(p.muted, a.w.T("cli.add_with", "command", a.command("add"))))
-		return 1
 	}
-	return 0
+	return min(len(without), 1)
 }
 
 // ready is what a person needs now: the address and how to sign in.

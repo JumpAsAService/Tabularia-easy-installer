@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -214,16 +215,23 @@ func TestTheUpgradeKeepsTheWayIn(t *testing.T) {
 	n := withNeighbour(t, awake)
 	h, o := remember(t, State{NodeID: "abc", Network: 8099}), opts()
 	o.Port, _ = strconv.Atoi(srv.URL[strings.LastIndex(srv.URL, ":")+1:])
-	open := func(upgrade bool) {
-		o.Upgrade = upgrade
+	o.Upgrade = true
+	open := func() (end engine.Event) {
+		t.Helper()
 		all := Steps(o, h)
-		last := all[slices.IndexFunc(all, func(s engine.Step) bool { return s.ID == StepOpen })]
-		last.Needs = nil
-		if err := engine.Run(t.Context(), []engine.Step{last}, func(engine.Event) {}); err != nil {
+		last := all[slices.IndexFunc(all, func(s engine.Step) bool { return s.ID == StepOpen }):]
+		last[0].Needs = nil
+		if err := engine.Run(t.Context(), last, func(e engine.Event) {
+			if e.Kind == engine.Finish || e.Kind == engine.Failed {
+				end.Without = e.Without
+				end.Problem = cmp.Or(end.Problem, e.Problem)
+			}
+		}); err != nil {
 			t.Fatal(err)
 		}
+		return
 	}
-	if open(true); strings.Contains(n.said(), "run ") {
+	if open(); strings.Contains(n.said(), "run ") {
 		t.Error("nobody was in, and now they are")
 	}
 	if _, err := shareIt(t, h); err != nil {
@@ -232,9 +240,20 @@ func TestTheUpgradeKeepsTheWayIn(t *testing.T) {
 	n.ran()
 	was, _ := os.ReadFile(filepath.Join(n.dir, "network"))
 	n.put("network", strings.Replace(string(was), shareImage(), "caddy:2.0", 1))
-	open(true)
+	open()
 	if words := n.ran(); !slices.Contains(words, shareImage()) || !slices.Contains(words, "0.0.0.0:8099:8080") {
 		t.Errorf("%q", words)
+	}
+
+	// their port was taken in the moment between the old one and the new one: Tabularia is
+	// upgraded, and it is said that they are out
+	n.put("network", strings.Replace(string(was), shareImage(), "caddy:2.0", 1))
+	n.put("busy", "8099")
+	if end := open(); !slices.Equal(end.Without, []string{StepShare}) || end.Problem == nil || end.Problem.Code != "share_closed" || !strings.Contains(end.Problem.Detail, "8099 failed") {
+		t.Errorf("%+v", end)
+	}
+	if shared(t.Context(), "test") != nil {
+		t.Error("they are in")
 	}
 }
 

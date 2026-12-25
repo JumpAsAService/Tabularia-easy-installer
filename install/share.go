@@ -112,6 +112,27 @@ func ShareSteps(name string, h Home) []engine.Step {
 	}
 }
 
+// reshareStep gives the colleagues the way in of the new version, if they could come in: it may
+// have another image, or other words. Without it Tabularia is upgraded all the same, and
+// somebody has to know that they are out.
+func reshareStep(o Options, h Home) engine.Step {
+	return engine.Step{ID: StepShare, Needs: []string{StepOpen}, Optional: true, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+		if shared(ctx, o.Name) == nil {
+			return engine.M("done.unshare"), nil
+		}
+		port, err := share(ctx, o.Name, h, r)
+		if err != nil {
+			old := shared(ctx, o.Name)
+			if old == nil {
+				return engine.Msg{}, engine.Fail("share_closed", err)
+			}
+			r.Log(err.Error()) // the one of before goes on working
+			port = old.Port
+		}
+		return engine.M("done.share", "port", port), nil
+	}}
+}
+
 // UnshareSteps keeps them out again. The port stays theirs, for the next time.
 func UnshareSteps(name string, h Home) []engine.Step {
 	return []engine.Step{{ID: StepUnshare, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {

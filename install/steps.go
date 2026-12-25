@@ -249,11 +249,6 @@ func Steps(o Options, h Home) []engine.Step {
 			if refs, err := chartImages(v); o.Upgrade && err == nil {
 				sweep(ctx, node, refs)
 			}
-			if o.Upgrade && shared(ctx, o.Name) != nil { // their way in may be another too
-				if _, err := share(ctx, o.Name, h, r); err != nil {
-					r.Log(err.Error())
-				}
-			}
 			return engine.M("done.open", "url", URL(o.Port)), nil
 		}},
 	}
@@ -275,6 +270,9 @@ func Steps(o Options, h Home) []engine.Step {
 	if o.Upgrade { // the sample data stays as it is
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
 		steps[i].Needs = append(steps[i].Needs, StepBackup)
+		if st, err := h.State(); err == nil && st != nil && st.Network != 0 {
+			steps = append(steps, reshareStep(o, h))
+		}
 		return slices.Insert(steps, i, backupStep(h))
 	}
 	if o.size().ID != "" {

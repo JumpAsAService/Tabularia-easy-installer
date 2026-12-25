@@ -53,15 +53,22 @@ func home(t *testing.T, state string) string {
 
 func main(t *testing.T, args ...string) (code int, out string) {
 	t.Helper()
+	out = said(t, func() { code = Main(args) })
+	return code, out
+}
+
+// said is all that was written to the terminal meanwhile.
+func said(t *testing.T, do func()) string {
+	t.Helper()
 	r, w, _ := os.Pipe()
 	was, wasErr := os.Stdout, os.Stderr
 	os.Stdout, os.Stderr = w, w
 	defer func() { os.Stdout, os.Stderr = was, wasErr }()
-	said := make(chan string)
-	go func() { b, _ := io.ReadAll(r); said <- string(b) }()
-	code = Main(args)
+	all := make(chan string)
+	go func() { b, _ := io.ReadAll(r); all <- string(b) }()
+	do()
 	w.Close()
-	return code, <-said
+	return <-all
 }
 
 const finished = `{"name":"tabularia","port":18080,"email":"ada@example.com","version":"1.0.0","nodeId":"abc"}`
@@ -300,6 +307,24 @@ func TestWhereTheColleaguesComeIn(t *testing.T) {
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
 	if code, out := main(t, "share", "--lang", "en", "--plain"); code != 1 || !strings.Contains(out, "Tabularia is stopped") {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+// Upgraded, and the colleagues are out: it is not a component, and what lets them in again is
+// not «add».
+func TestTheUpgradeLeftThemOut(t *testing.T) {
+	home(t, finished)
+	step := engine.Step{ID: install.StepShare, Optional: true, Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {
+		return engine.Msg{}, engine.Fail("share_closed", nil)
+	}}
+	out := said(t, func() {
+		a := &app{w: i18n.Load("en"), opts: install.Options{Name: install.DefaultName}, home: must(install.HomeOf(install.DefaultName)), out: os.Stdout, plain: true}
+		if code := a.operate(t.Context(), "", []engine.Step{step}, func(palette) {}); code != 1 {
+			t.Errorf("ended with %d", code)
+		}
+	})
+	if !strings.Contains(out, "cannot come in now") || !strings.Contains(out, " share\n") || strings.Contains(out, " add\n") {
+		t.Error(out)
 	}
 }
 
