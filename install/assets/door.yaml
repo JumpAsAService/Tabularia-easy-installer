@@ -10,6 +10,12 @@ data:
       admin off
       auto_https off
       persist_config off
+      # who comes in through the container for the colleagues has their address written by it.
+      # Without this the gateway sees one address for all of them, and the wrong passwords of
+      # one keep the others out
+      servers {
+        trusted_proxies static private_ranges
+      }
     }
     # the notebooks run the code people write: at an address of their own, where the
     # browser keeps it away from Tabularia's session. Only what serves them answers there.
@@ -54,7 +60,7 @@ metadata: { name: door, namespace: tabularia-deps, labels: { app: door } }
 spec:
   selector: { matchLabels: { app: door } }
   template:
-    metadata: { labels: { app: door }, annotations: { config: "2" } } # another when the file above changes: Caddy reads it at the start
+    metadata: { labels: { app: door }, annotations: { config: "3" } } # another when the file above changes: Caddy reads it at the start
     spec:
       automountServiceAccountToken: false
       containers:
