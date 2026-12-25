@@ -38,19 +38,28 @@ func Load(lang string) *Catalog {
 	return c
 }
 
-// Detect finds the person's language as the other programs of the terminal do.
+// Detect finds the person's language as the other programs of the terminal do. Empty: this
+// computer does not say.
 func Detect() string {
 	for _, v := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
 		if s := os.Getenv(v); s != "" {
-			for _, l := range Languages {
-				if strings.HasPrefix(strings.ToLower(s), l) {
-					return l
-				}
-			}
-			break
+			return First(s)
 		}
 	}
-	return Languages[0]
+	return First(system())
+}
+
+// First is the first language of a list that is known here, or empty. The list is written
+// as a browser sends it, or a system: «it-IT,it;q=0.9,en;q=0.8», «it_IT.UTF-8».
+func First(list string) string {
+	for s := range strings.SplitSeq(strings.ToLower(list), ",") {
+		for _, l := range Languages {
+			if strings.HasPrefix(strings.TrimSpace(s), l) {
+				return l
+			}
+		}
+	}
+	return ""
 }
 
 var slot = regexp.MustCompile(`\{(\w+)(\|\w+)?\}`)

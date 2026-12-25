@@ -37,6 +37,7 @@ type app struct {
 	w     words
 	opts  install.Options
 	home  install.Home
+	lang  string // as somebody said it, or this computer; empty: nobody did
 	yes   bool
 	plain bool
 	json  bool
@@ -71,7 +72,8 @@ func Main(args []string) int {
 	fs.BoolVar(&help, "help", false, "") // named here, so that the options after it are read too
 	fs.BoolVar(&help, "h", false, "")
 	words, err := parse(fs, args)
-	a.speak(cmp.Or(*lang, i18n.Detect()))
+	a.lang = cmp.Or(*lang, i18n.Detect())
+	a.speak(a.lang)
 	a.opts.Password = os.Getenv("TABULARIA_ADMIN_PASSWORD")
 	a.said = a.opts
 	if !term.IsTerminal(os.Stdout.Fd()) || !term.IsTerminal(os.Stdin.Fd()) || os.Getenv("TERM") == "dumb" {
@@ -121,7 +123,8 @@ func Main(args []string) int {
 		a.opts.Port = install.FreePort()
 	}
 	if st, err := a.home.State(); *lang == "" && err == nil && st != nil && st.Lang != "" {
-		a.speak(st.Lang)
+		a.lang = st.Lang
+		a.speak(a.lang)
 	}
 
 	switch command {
@@ -742,7 +745,7 @@ func (a *app) ui(ctx context.Context) int {
 	defer cancel()
 	o := a.opts
 	o.Password = a.said.Password // one remembered is not one given: the form says what an empty one means
-	s, err := gui.Listen(o, a.home, a.w.Lang, Build)
+	s, err := gui.Listen(o, a.home, a.lang, Build)
 	if err != nil {
 		return a.fail(err)
 	}

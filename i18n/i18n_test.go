@@ -70,6 +70,22 @@ func TestKeysAndCodeMatch(t *testing.T) {
 	}
 }
 
+func TestWhichLanguage(t *testing.T) {
+	for list, want := range map[string]string{
+		"it-IT,it;q=0.9,en-US;q=0.8,en;q=0.7": "it", "fr-FR, fr;q=0.9, it;q=0.8, en;q=0.7": "it", "it_IT.UTF-8": "it", "C.UTF-8": "", "fr-FR": "", "": "",
+	} {
+		if got := First(list); got != want {
+			t.Errorf("%q: %q, want %q", list, got, want)
+		}
+	}
+	for _, v := range []string{"LC_ALL", "LC_MESSAGES"} {
+		t.Setenv(v, "")
+	}
+	if t.Setenv("LANG", "C"); Detect() != "" {
+		t.Error("a computer that does not say it was taken for an English one")
+	}
+}
+
 func TestSentences(t *testing.T) {
 	it := Load("it")
 	for m, want := range map[*engine.Msg]string{

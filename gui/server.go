@@ -33,7 +33,7 @@ type Server struct {
 
 	opts  install.Options // under mu: a run settles them
 	home  install.Home
-	lang  string
+	lang  string // empty: the browser says it
 	given string // the administrator's password, when the program was started with one
 	build string
 	l     net.Listener
@@ -203,13 +203,15 @@ func reply(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// words are in the language chosen on the page, or else said to the program, or else the
+// browser's.
+func (s *Server) words(r *http.Request) *i18n.Catalog {
+	return i18n.Load(cmp.Or(r.URL.Query().Get("lang"), s.lang, i18n.First(r.Header.Get("Accept-Language"))))
+}
+
 // state is all the page needs to draw itself, at the start and after a run.
 func (s *Server) state(w http.ResponseWriter, r *http.Request) {
-	lang := r.URL.Query().Get("lang")
-	if lang == "" {
-		lang = s.lang
-	}
-	cat := i18n.Load(lang)
+	cat := s.words(r)
 	o, _ := install.Settled(s.options(), s.home)
 	st, err := install.StatusOf(r.Context(), o.Name, s.home)
 	var problem *engine.Problem

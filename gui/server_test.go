@@ -250,6 +250,26 @@ func TestState(t *testing.T) {
 	}
 }
 
+// Where neither the person nor the computer has said a language, as on many a server, the
+// page has the browser's.
+func TestTheLanguageOfTheBrowser(t *testing.T) {
+	s, c, at := serve(t)
+	for said, want := range map[string]string{"": "it", "en": "en"} {
+		s.lang = said
+		req, _ := http.NewRequest(http.MethodGet, at+"/api/state", nil)
+		req.Header.Set("Accept-Language", "it-IT,it;q=0.9,en;q=0.8")
+		res, err := c.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Lang string }
+		json.NewDecoder(res.Body).Decode(&got)
+		if res.Body.Close(); got.Lang != want {
+			t.Errorf("said %q: the page speaks %q", said, got.Lang)
+		}
+	}
+}
+
 // The page draws its questions from what the server says, and each wrong answer comes back
 // under its own question; a secret never comes back at all.
 func TestTheOptionalComponents(t *testing.T) {
