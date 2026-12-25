@@ -22,7 +22,7 @@ import (
 // panel, where it can be changed, and this program does not touch it unasked. Each is tried
 // first. One that does not work is told, and Tabularia is there without it.
 
-// between is how long to wait before asking Tabularia again.
+// between is how long to wait before asking Tabularia, or for a download, again.
 var between = 3 * time.Second
 
 type connector func(ctx context.Context, r *engine.Reporter, t *tabularia, a Answers) (engine.Msg, error)

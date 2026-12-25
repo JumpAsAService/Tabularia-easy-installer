@@ -60,7 +60,7 @@ func (st *State) version(v string, h Home) error {
 // Going on after an interruption keeps the first copy: by then the database may be half way
 // between the two versions.
 func backupStep(h Home) engine.Step {
-	return engine.Step{ID: StepBackup, Needs: []string{StepImages, StepDatabase}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+	return engine.Step{ID: StepBackup, Needs: []string{StepDatabase}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 		st, err := h.State()
 		if err != nil || st == nil {
 			return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))

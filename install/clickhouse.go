@@ -14,13 +14,12 @@ import (
 )
 
 const (
-	clickhouseImage = "clickhouse/clickhouse-server:24.8"
-	clickhouseUser  = "tabularia"
-	clickhouseDB    = "tabularia"
-	collection      = "tabularia_s3" // where ClickHouse keeps the keys of the storage
-	storageURL      = "http://minio." + depsNS + ".svc.cluster.local:9000"
-	storageUser     = "root"
-	storageBucket   = "tabularia"
+	clickhouseUser = "tabularia"
+	clickhouseDB   = "tabularia"
+	collection     = "tabularia_s3" // where ClickHouse keeps the keys of the storage
+	storageURL     = "http://minio." + depsNS + ".svc.cluster.local:9000"
+	storageUser    = "root"
+	storageBucket  = "tabularia"
 )
 
 // storage of the installation: the person's, or the one made here.

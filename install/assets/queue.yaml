@@ -17,7 +17,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: valkey
-          image: valkey/valkey:8-alpine
+          image: valkey/valkey:8.1.13-alpine3.25
           ports: [{ containerPort: 6379 }]
           resources: { requests: { cpu: 25m, memory: 64Mi }, limits: { memory: 512Mi } }
           readinessProbe: { exec: { command: [valkey-cli, ping] }, periodSeconds: 3 }

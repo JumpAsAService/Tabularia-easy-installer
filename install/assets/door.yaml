@@ -59,7 +59,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: caddy
-          image: caddy:2.11-alpine
+          image: caddy:2.11.9-alpine
           ports: [{ containerPort: 8080 }]
           resources: { requests: { cpu: 25m, memory: 32Mi }, limits: { memory: 256Mi } }
           readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 3 }

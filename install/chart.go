@@ -172,14 +172,15 @@ func chartImages(v vals) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var refs []string
-	for _, f := range imageLine.FindAllStringSubmatch(m, -1) {
-		if !slices.Contains(refs, f[1]) {
-			refs = append(refs, f[1])
-		}
+	return imagesOf(m), nil
+}
+
+func imagesOf(manifests string) (refs []string) {
+	for _, f := range imageLine.FindAllStringSubmatch(manifests, -1) {
+		refs = append(refs, f[1])
 	}
 	slices.Sort(refs)
-	return refs, nil
+	return slices.Compact(refs)
 }
 
 // deployed says whether the release is there and whole, and with which version.

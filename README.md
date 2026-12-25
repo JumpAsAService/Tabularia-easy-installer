@@ -13,7 +13,9 @@ and how to sign in. It never touches a cluster it did not create.
   Windows. Podman and a Docker on another computer are recognised and refused
 - 8 GB of memory. Tabularia uses about 2 GB at rest; the rest is for your flows
 - 15 GB of free disk
-- a connection to Docker Hub, for about 470 MB of images and the image of the node
+- a connection to Docker Hub, for about 1.1 GB. On a company network that means `docker.io` and
+  `docker.com`, with all their subdomains. Where only Docker gets out, through a proxy or with
+  certificates of the company, the images come through it
 
 Nothing else: kind, Helm and the rest are inside the installer. It looks at all this
 first, and says what is missing and what to do, before it changes anything.

@@ -54,10 +54,6 @@ const samplesJob = "sampledb-init"
 // draws the run can say so. Before, stopping leaves the sample data out.
 const NoteAlone = "note.samples_alone"
 
-func samplesImages() []string {
-	return []string{clickhouseImage, "jumpasaservice/tabularia-sampledb:" + Version}
-}
-
 // samplesStep loads the sample data. A Job in the cluster does the work, and this step
 // watches it: who stops watching does not stop the Job.
 func samplesStep(o Options, h Home) engine.Step {

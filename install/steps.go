@@ -31,7 +31,7 @@ const (
 func URL(port int) string { return fmt.Sprintf("http://localhost:%d", port) }
 
 // Steps is the installation as a graph. What does not depend on each other goes on
-// together: the images download while the database starts.
+// together: the database, the queue and the storage start at the same time.
 func Steps(o Options, h Home) []engine.Step {
 	node := nodeName(o.Name)
 	var v vals       // the chart's values, known once the keys are
@@ -173,15 +173,9 @@ func Steps(o Options, h Home) []engine.Step {
 		},
 
 		{ID: StepImages, Needs: []string{StepCluster}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
-			refs, err := chartImages(v)
+			refs, err := o.images(v)
 			if err != nil {
 				return engine.Msg{}, err
-			}
-			if o.size().ID != "" {
-				refs = append(refs, samplesImages()...)
-			}
-			if o.Extras.made() > 0 && !slices.Contains(refs, clickhouseImage) {
-				refs = append(refs, clickhouseImage)
 			}
 			miss, err := missingImages(ctx, node, refs)
 			if err != nil {
@@ -192,7 +186,7 @@ func Steps(o Options, h Home) []engine.Step {
 				if p != nil {
 					return engine.Msg{}, p
 				}
-				if err := pullInNode(ctx, node, info.arch(), miss, r); err != nil {
+				if err := pullImages(ctx, node, info.arch(), miss, r); err != nil {
 					return engine.Msg{}, err
 				}
 			}
@@ -204,7 +198,7 @@ func Steps(o Options, h Home) []engine.Step {
 		service(h, StepStorage, "minio", "S3", func(k *Keys) (string, string, string) { return "minio", "root-password", k.Storage }),
 		service(h, StepDoor, "door", URL(o.Port), nil),
 
-		{ID: StepApp, Needs: []string{StepImages, StepDatabase, StepQueue, StepStorage},
+		{ID: StepApp, Needs: []string{StepDatabase, StepQueue, StepStorage},
 			Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 				k, err := connect(h)
 				if err != nil {
@@ -254,7 +248,7 @@ func Steps(o Options, h Home) []engine.Step {
 				return engine.Msg{}, engine.Fail("no_answer", err, "url", URL(o.Port))
 			}
 			if refs, err := chartImages(v); o.Upgrade && err == nil {
-				sweep(ctx, node, append(refs, samplesImages()...))
+				sweep(ctx, node, refs)
 			}
 			return engine.M("done.open", "url", URL(o.Port)), nil
 		}},
@@ -304,7 +298,7 @@ func base(ctx context.Context, h Home, o Options) error {
 
 // service is a step that brings up one of the things Tabularia needs next to it.
 func service(h Home, id, app, what string, secret func(*Keys) (name, key, value string)) engine.Step {
-	return engine.Step{ID: id, Needs: []string{StepCluster}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+	return engine.Step{ID: id, Needs: []string{StepImages}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 		k, err := connect(h)
 		if err != nil {
 			return engine.Msg{}, err

@@ -304,7 +304,7 @@ func (k *clients) gaveUp(ctx context.Context, p *corev1.Pod) *engine.Problem {
 		}
 		switch w.Reason {
 		case "ImagePullBackOff", "InvalidImageName":
-			return engine.AsProblem(pullProblem(c.Image, errors.New(w.Message)))
+			return pullProblem(c.Image, errors.New(w.Message))
 		case "CrashLoopBackOff":
 			// services that wait for each other may fall once or twice at the start
 			if c.RestartCount >= 5 {

@@ -92,15 +92,16 @@ func askDocker(ctx context.Context) (dockerInfo, *engine.Problem) {
 	return d, nil
 }
 
-// pullOnHost downloads an image into this computer's Docker, counting the bytes.
-func pullOnHost(ctx context.Context, ref string, r *engine.Reporter) error {
+// pullOnHost downloads an image into this computer's Docker, telling the bytes of its
+// layers where Docker tells them.
+func pullOnHost(ctx context.Context, ref string, tell func(*tally)) error {
 	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref); err == nil {
 		return nil
 	}
 	sock := dockerSocket(ctx)
 	if sock == "" { // a remote or Windows endpoint: the command knows how to reach it
 		_, err := docker(ctx, "pull", "--quiet", ref)
-		return pullProblem(ref, err)
+		return err
 	}
 	api := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
@@ -111,7 +112,7 @@ func pullOnHost(ctx context.Context, ref string, r *engine.Reporter) error {
 	}
 	res, err := api.Do(req)
 	if err != nil {
-		return pullProblem(ref, err)
+		return err
 	}
 	defer res.Body.Close()
 	var layers tally
@@ -128,7 +129,7 @@ func pullOnHost(ctx context.Context, ref string, r *engine.Reporter) error {
 			break // the end; whether it worked is asked below
 		}
 		if said := m.Error + m.Message; said != "" {
-			return pullProblem(ref, errors.New(said))
+			return errors.New(said)
 		}
 		switch m.Status {
 		case "Downloading":
@@ -138,14 +139,35 @@ func pullOnHost(ctx context.Context, ref string, r *engine.Reporter) error {
 		default:
 			continue
 		}
-		if cur, tot := layers.sum(); tot > 0 {
-			r.Progress(cur, tot, "bytes")
-		}
+		tell(&layers)
 	}
-	if _, err := docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref); err != nil {
-		return pullProblem(ref, err)
+	_, err = docker(ctx, "image", "inspect", "--format", "{{.Id}}", ref)
+	return err
+}
+
+// handOver gives the node an image this computer's Docker has. Not with kind's own way: it
+// asks for every platform of the image, and Docker Desktop has only downloaded one.
+func handOver(ctx context.Context, node, ref string) error {
+	save := exec.CommandContext(ctx, "docker", "save", ref)
+	load := exec.CommandContext(ctx, "docker", "exec", "--interactive", node, "ctr", "--namespace", "k8s.io", "images", "import", "-")
+	var saveSaid, loadSaid bytes.Buffer
+	save.Stderr, load.Stderr = &saveSaid, &loadSaid
+	save.WaitDelay, load.WaitDelay = 2*time.Second, 2*time.Second
+	pipe, err := save.StdoutPipe()
+	if err != nil {
+		return err
 	}
-	return nil
+	load.Stdin = pipe
+	if err := save.Start(); err != nil {
+		return err
+	}
+	loaded := load.Run()
+	pipe.Close() // the first must not wait for a second that has stopped reading
+	saved := save.Wait()
+	if loaded == nil && saved == nil {
+		return nil
+	}
+	return fmt.Errorf("%w\n%s", errors.Join(saved, loaded), strings.TrimSpace(saveSaid.String()+loadSaid.String()))
 }
 
 func dockerSocket(ctx context.Context) string {
@@ -182,18 +204,42 @@ func here(host string) bool {
 	return name == "localhost" || ip != nil && ip.IsLoopback()
 }
 
-func pullProblem(ref string, err error) error {
-	if err == nil {
-		return nil
-	}
+func pullProblem(ref string, err error) *engine.Problem {
 	said := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(said, "toomanyrequests") || strings.Contains(said, "rate limit"):
 		return engine.Fail("pull_limit", err, "image", ref)
 	case strings.Contains(said, "no space left"):
 		return engine.Fail("disk_full", err)
+	case strings.Contains(said, "x509"): // the network answers in the place of Docker Hub
+		return engine.Fail("pull_certificate", err)
 	}
 	return engine.Fail("pull_failed", err, "image", ref)
+}
+
+// insist tries a download again on its own: one of this size meets a bad moment now and
+// then.
+func insist(ctx context.Context, ref string, r *engine.Reporter, pull func() error) error {
+	for try := 1; ; try++ {
+		err := pull()
+		if err == nil {
+			return nil
+		}
+		p := pullProblem(ref, err)
+		if ctx.Err() != nil || p.Code != "pull_failed" {
+			return p
+		}
+		if try == 3 {
+			if _, off := askDocker(ctx); off != nil { // it was not the network
+				return off
+			}
+			return p
+		}
+		r.Log(fmt.Sprintf("%s: %v; trying again", short(ref), err))
+		if err := pause(ctx, time.Duration(try)*between); err != nil {
+			return err
+		}
+	}
 }
 
 // tally counts the bytes of the layers of one or more images. A layer that is done

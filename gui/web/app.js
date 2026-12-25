@@ -222,7 +222,7 @@ function place(list, width, height) {
   const col = depth(list)
   const cols = Math.max(...col.values()) + 1
   const spots = new Map()
-  const gap = Math.min(64, Math.max(26, width * 0.028)) * (cols > 6 ? 0.7 : 1)
+  const gap = Math.min(64, Math.max(26, width * 0.028)) * (cols > 6 ? 0.55 : 1)
   const w = Math.min(190, Math.floor((width - 40 - gap * (cols - 1)) / cols))
   if (w >= 108) { // under this the names do not fit
     const left = (width - w * cols - gap * (cols - 1)) / 2
@@ -231,7 +231,7 @@ function place(list, width, height) {
     const full = Math.max(height, tall * step + 40)
     for (let c = 0; c < cols; c++) {
       const here = list.filter((s) => col.get(s.id) === c)
-      here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H, tight: w < 126 }))
+      here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H, tight: w < 115 }))
     }
     // beside the storage it reads: in the middle, the edges of others would seem to end there
     if (spots.has('clickhouse') && spots.has('storage')) spots.get('clickhouse').y = spots.get('storage').y

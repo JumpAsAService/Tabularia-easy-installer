@@ -87,7 +87,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:24.8
+          image: clickhouse/clickhouse-server:24.8.14.39
           env:
             - { name: CLICKHOUSE_SKIP_USER_SETUP, value: "1" }
             - name: TABULARIA_PASSWORD

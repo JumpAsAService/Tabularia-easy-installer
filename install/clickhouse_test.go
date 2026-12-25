@@ -63,7 +63,7 @@ func TestClickHouseIsSetUpAsTheChartIsTold(t *testing.T) {
 	for _, want := range []string{
 		"<" + clickhouseUser + ">", "<" + collection + ">", "GRANT NAMED COLLECTION ON " + collection + "<",
 		" ON " + clickhouseDB + ".*<", `<access_key_id from_env=`, `<secret_access_key from_env=`, `<password from_env=`,
-		"image: " + clickhouseImage + "\n", `memory: "@memory@"`,
+		`memory: "@memory@"`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("no %s", want)

@@ -83,9 +83,9 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0
 .node .head .state { width: 15px; height: 15px; opacity: 0; transform: scale(.6); transition: opacity var(--dur-2), transform var(--dur-3) var(--ease-out); }
 .node.done .state { opacity: 1; transform: none; color: var(--accent-2); }
 .node.failed .state { opacity: 1; transform: none; color: var(--danger); }
-.node:not(.flat) .head { gap: 6px; padding: 8px; }
+.node:not(.flat) .head { gap: 5px; padding: 8px 6px; }
 .node.tight .head > svg.i:first-child, .node.tight .head > .mark { display: none; } /* the whole name says more */
-.node.tight .body { padding-inline: 8px; }
+.node:not(.flat) .body { padding-inline: 8px; }
 .node .body { padding: 6px 10px 8px; min-height: 31px; font-size: 12px; line-height: 1.4; color: var(--muted); border-top: 1px solid var(--border-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .node.waiting .head span { color: var(--muted); }
 .node.waiting .head > svg.i:first-child, .node.waiting .head > .mark { opacity: .6; }

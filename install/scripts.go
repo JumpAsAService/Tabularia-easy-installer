@@ -214,7 +214,7 @@ func dockerConfig(host, user, password string) string {
 // scriptsStep has the registry and the storage there, and the node able to take images
 // from that registry, before Tabularia is told of them.
 func scriptsStep(o *Options, h Home) engine.Step {
-	return engine.Step{ID: Scripts, Needs: []string{StepCluster}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+	return engine.Step{ID: Scripts, Needs: []string{StepImages}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 		a := o.Extras.one(Scripts)
 		if a == nil { // they were in a cluster that is gone, like all that was connected there
 			return engine.M("done.scripts_gone"), nil

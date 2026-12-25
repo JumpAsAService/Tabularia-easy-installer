@@ -72,13 +72,6 @@ func TestTheJobIsOfThisVersion(t *testing.T) {
 			t.Errorf("%s must be there once", word)
 		}
 	}
-	both, _ := assets.ReadFile("assets/samples.yaml")
-	for _, i := range samplesImages() {
-		name, _, _ := strings.Cut(i, ":")
-		if !strings.Contains(string(b)+string(both), name+":") {
-			t.Errorf("%s is downloaded and never used", i)
-		}
-	}
 }
 
 // The lines are those the sample data of Tabularia 1.5.4 wrote on a real cluster.

@@ -53,7 +53,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: postgres
-          image: postgres:16-alpine
+          image: postgres:16.16-alpine3.25
           env:
             - { name: POSTGRES_DB, value: shop }
             - { name: POSTGRES_USER, value: shop }
@@ -77,7 +77,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: clickhouse
-          image: clickhouse/clickhouse-server:24.8
+          image: clickhouse/clickhouse-server:24.8.14.39
           env:
             - { name: CLICKHOUSE_DB, value: analytics }
             - { name: CLICKHOUSE_USER, value: analytics }
