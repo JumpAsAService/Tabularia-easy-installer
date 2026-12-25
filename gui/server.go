@@ -303,6 +303,8 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			o.Email, o.Password, o.Port = strings.TrimSpace(ask.Email), cmp.Or(ask.Password, s.given), ask.Port
 			if o.Email == "" { // «go on» says nothing again
 				o = install.Remembered(o, s.home)
+			} else if o.Extras == nil { // «try again» says the rest and not the components, the form always all
+				o.Extras, _ = s.home.Extras()
 			}
 		} else {
 			o.Password = cmp.Or(ask.Password, s.given) // the one of now, for what signs in to Tabularia

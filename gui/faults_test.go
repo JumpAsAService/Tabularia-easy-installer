@@ -6,6 +6,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -85,5 +86,33 @@ func TestGoingOnFromThePage(t *testing.T) {
 	}
 	if o := s.options(); o.Email != "ada@example.com" || o.Samples != "small" || o.Password != "chosen by a person" {
 		t.Errorf("the answers were lost: %+v", o)
+	}
+}
+
+// «Try again» sends the answers of the form but not the components: with none said they
+// are still those of before, and with an empty list there are none.
+func TestTryingAgainKeepsTheComponents(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	for name, x := range map[string]struct {
+		says string
+		want bool
+	}{"not said": {"", true}, "none": {`,"extras":{}`, false}} {
+		s, c, at := serve(t)
+		os.WriteFile(filepath.Join(string(s.home), "state.json"), []byte(`{"name":"gui-test","port":18099,"email":"ada@example.com"}`), 0o600)
+		os.WriteFile(filepath.Join(string(s.home), "components.json"), []byte(`{"clickhouse":[{"where":"cluster"}]}`), 0o600)
+		_, b := post(t, c, at+"/api/run", at, `{"action":"install","email":"ada@example.com","password":"chosen by a person","port":18099`+x.says+`}`)
+		if !strings.Contains(b, "install") {
+			t.Fatal(name, b)
+		}
+		s.mu.Lock()
+		end := s.over
+		s.mu.Unlock()
+		<-end
+		s.mu.Lock()
+		has := slices.ContainsFunc(s.events[0].Steps, func(p engine.StepInfo) bool { return p.ID == install.ClickHouse })
+		s.mu.Unlock()
+		if has != x.want {
+			t.Errorf("%s: the engine is in the plan: %v", name, has)
+		}
 	}
 }
