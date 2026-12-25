@@ -328,10 +328,14 @@ func service(h Home, id, app, what string, secret func(*Keys) (name, key, value 
 
 // answers: the page and the API, both through the door.
 func answers(ctx context.Context, port int, limit time.Duration) error {
+	return answersAt(ctx, http.DefaultClient, URL(port), limit)
+}
+
+func answersAt(ctx context.Context, c *http.Client, url string, limit time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	for {
-		err := errors.Join(get(ctx, URL(port)+"/api/health"), get(ctx, URL(port)+"/"))
+		err := errors.Join(get(ctx, c, url+"/api/health"), get(ctx, c, url+"/"))
 		if err == nil {
 			return nil
 		}
@@ -341,14 +345,14 @@ func answers(ctx context.Context, port int, limit time.Duration) error {
 	}
 }
 
-func get(ctx context.Context, url string) error {
+func get(ctx context.Context, c *http.Client, url string) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	res, err := http.DefaultClient.Do(req)
+	res, err := c.Do(req)
 	if err != nil {
 		return err
 	}

@@ -77,9 +77,8 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 		s.Phase = Partial
 		return s, nil
 	}
-	if s.Shared = shared(ctx, name); s.Shared != nil {
-		s.URL = cmp.Or(s.Shared.URL, s.URL)
-	}
+	s.Shared = shared(ctx, name)
+	s.URL = cmp.Or(s.Shared.opens(), s.URL)
 	if !node.State.Running {
 		s.Phase = Asleep
 		return s, nil
@@ -284,7 +283,7 @@ func RemoveSteps(name string, h Home) []engine.Step {
 			return engine.M("done.remove", "name", name), nil
 		}},
 		{ID: "files", Needs: []string{"remove"}, Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {
-			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", extrasFile, "state.json"} {
+			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", extrasFile, httpsFile, "state.json"} {
 				if err := os.Remove(h.file(f)); err != nil && !os.IsNotExist(err) {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}

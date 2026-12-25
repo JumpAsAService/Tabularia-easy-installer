@@ -202,7 +202,7 @@ async function act(action, more = {}) {
   const r = await call('/api/run', { action, lang: S.lang, ...more })
   if (r.ok) { redo = adding = false; follow(action) }
   else if (r.status === 409) { await refresh(); if (S.running) follow(S.action) } // begun from another tab
-  else if (r.status === 422 && !['setup', 'add'].includes(view()) && !r.data?.password) { run = null; redo = true; await refresh(); look() }
+  else if (r.status === 422 && !['setup', 'add'].includes(view()) && !r.data?.password && !r.data?.https) { run = null; redo = true; await refresh(); look() }
   return r
 }
 
@@ -654,23 +654,71 @@ function whatNext() {
     .filter(Boolean).map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how, { url: local() }))]).flat())
 }
 
+let secure = null // how the colleagues' connection is to be, while it is chosen; null: as it is
+let choosing = false // and it is open
+
+const questions = {
+  certificate: ['ui.https_certificate', 'ui.https_certificate_about'], key: ['ui.https_key', 'ui.https_key_about'], address: ['ui.https_address', 'ui.https_address_about'],
+}
+
+/** Their connection: encrypted or not, and with whose certificate. */
+function connection(on) {
+  const { kind, name = '' } = S.options.https, had = kind === 'company'
+  const d = secure ?? { on: kind !== 'off', company: had, certificate: '', key: '', address: name }
+  const set = (more) => { secure = Object.assign(d, more); draw() }
+  const marks = {}
+  function field(id, props, kept) {
+    const [name, hints] = questions[id], about = kept ? 'ui.https_kept' : hints
+    const input = h('input', { id: `https-${id}`, 'aria-describedby': `https-${id}-hint`, ...props }), hint = h('div.hint', { id: `https-${id}-hint`, 'aria-live': 'polite' })
+    marks[id] = (p) => { hint.className = `hint${p ? ' bad' : ''}`; hint.textContent = p ? `${title(p)}. ${fix(p)}` : t(about); input.setAttribute('aria-invalid', !!p); if (p) input.focus() }
+    marks[id](null)
+    return h('div.field', {}, h('label', { htmlFor: `https-${id}` }, t(name)), input, hint)
+  }
+  const file = (id) => field(id, { type: 'file', accept: '.pem,.crt,.cer,.key', onchange: async (e) => {
+    const f = e.target.files[0]
+    secure = Object.assign(d, { [id]: !f ? '' : f.size > 1e5 ? '-' : await f.text() }) // nothing so long is one
+    marks[id]?.(null)
+  } }, had)
+  const hint = h('div.hint', { id: 'https-hint', 'aria-live': 'polite' }), more = h('div.asks', {}), theirs = h('div.asks', {})
+  const own = h('div.field', {}, h('label.tick', {}, h('input', { type: 'checkbox', id: 'https-company', checked: d.company, onchange: (e) => set({ company: e.target.checked }) }), t('ui.https_company')))
+  theirs.append(file('certificate'), file('key'), field('address', { type: 'text', value: d.address, autocomplete: 'off', spellcheck: false, oninput: (e) => { secure = Object.assign(d, { address: e.target.value }); marks.address(null) } }))
+  more.append(own, theirs)
+  const draw = () => { more.hidden = !d.on; theirs.hidden = !d.company; hint.textContent = t(!d.on ? 'ui.https_off_about' : d.company ? 'ui.https_company_about' : 'ui.https_on_about') }
+  draw()
+  async function apply() {
+    const how = d.on && d.company ? { kind: 'company', certificate: d.certificate, key: d.key, address: d.address } : { kind: d.on ? 'on' : 'off' }
+    const r = await act('share', { https: how }), p = r.data?.https
+    if (r.ok) { secure = null; choosing = false }
+    if (!p) return
+    box.open = true
+    marks[{ https_key: 'key', https_no_key: 'key', https_locked: 'key', https_address: 'address', https_which: 'address' }[p.code] ?? 'certificate'](p)
+  }
+  const box = h('details', { open: choosing, ontoggle: () => { choosing = box.open } }, h('summary', {}, t('ui.https')), h('div.asks', {},
+    h('fieldset.field', {}, track('https', [['off', t('ui.https_off')], ['on', t('ui.https_on')]], d.on ? 'on' : 'off', (id) => set({ on: id === 'on' }), hint.id), hint), more,
+    h('button.plain', { type: 'button', onclick: apply }, t(on ? 'ui.https_apply' : 'ui.https_apply_open'))))
+  return { box, apply }
+}
+
 /** The colleagues: a switch, and when it is on what they are told, what to do and what to know. */
 function team() {
   const s = S.status, on = !!s.shared, busy = way && !way.seen, wrong = way?.end?.problem
-  const args = { url: s.shared?.url, port: s.shared?.port }
-  const flip = h('input', { type: 'checkbox', role: 'switch', id: 'team', checked: busy ? !on : on, disabled: busy || s.phase === 'starting', 'aria-describedby': 'team-about',
-    onchange: () => { flip.disabled = true; act(on ? 'unshare' : 'share') } })
+  const args = { url: s.shared?.url, port: s.shared?.port, ip: s.shared?.ip, name: s.shared?.name, until: s.shared?.until && new Date(s.shared.until).toLocaleDateString(S.lang, { dateStyle: 'long' }) }
+  const how = connection(on)
+  const flip = h('input', { type: 'checkbox', role: 'switch', id: 'team', checked: busy ? way.action === 'share' : on, disabled: busy || s.phase === 'starting', 'aria-describedby': 'team-about',
+    onchange: async () => { flip.disabled = true; await (on ? act('unshare') : how.apply()); if (!way || way.seen) { flip.disabled = false; flip.checked = on } } }) // what was chosen for the connection was refused
   const tell = h('p.small', { id: 'team-about' }, on ? t(s.shared.url ? 'ui.share_on' : 'ui.share_lost', args) : t('ui.unshared'))
   if (busy) tick = () => { const now = [...way.steps.values()].find((x) => x.state === 'running'); if (now) tell.textContent = says(now) }
   return h('section.team', {}, h('label', { htmlFor: 'team' }, icon('users'), h('b', {}, t('ui.share')), flip), tell,
     !busy && wrong && h('div', {}, h('p.bad', {}, title(wrong)), h('p', {}, remedy(wrong)), details(wrong)),
     on && !busy && [
+      ...(s.shared.wrong ?? []).map((k) => h('p.bad', {}, t(k, args))),
       // before the message, which says they can sign in
       h('details', { open: way?.action === 'share' }, h('summary', {}, t('ui.share_steps')), h('ol', {}, ['users', 'group', 'folder'].map((k) => h('li', {}, t(`ui.share_${k}`))))),
-      s.shared.url && copy(() => t('ui.share_message', args), t('ui.share_copy')),
-      h('ul', {}, ['awake', 'plain', 'try'].map((k) => h('li', {}, t(`ui.share_${k}`, args)))),
+      s.shared.url && copy(() => t('ui.share_message', args) + (s.shared.https === 'on' ? `\n${t('ui.share_message_own')}` : ''), t('ui.share_copy')),
+      h('ul', {}, s.shared.tell.map((k) => h('li', {}, t(k, args)))),
       connected('scripts') && h('p.small', {}, t('ui.share_notebooks', { url: local() })),
-    ])
+    ],
+    !busy && how.box)
 }
 
 /** The password of today, for what signs in to Tabularia: it may have been changed there. */
@@ -912,7 +960,7 @@ const saved = () => S.status.backup && h('div.small', {}, t('ui.copy_at'), h('co
 
 function facts() {
   const s = S.status
-  return h('p.small.facts', {}, [`Tabularia ${s.version}`, t('ui.since', { date: new Date(s.since).toLocaleDateString(S.lang) }), s.memory && t('ui.memory_used', { memory: s.memory })].filter(Boolean).join(' · '))
+  return h('p.small.facts', {}, [`Tabularia ${s.version}`, t('ui.since', { date: new Date(s.since).toLocaleDateString(S.lang, { dateStyle: 'long' }) }), s.memory && t('ui.memory_used', { memory: s.memory })].filter(Boolean).join(' · '))
 }
 const company = () => h('p.small.foot', {}, h('span', {}, t('ui.company'), ' ', h('a', { href: S.guides, target: '_blank', rel: 'noopener' }, t('ui.support'))))
 

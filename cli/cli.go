@@ -65,6 +65,8 @@ func Main(args []string) int {
 	fs.IntVar(&a.opts.Port, "port", 0, "")
 	fs.StringVar(&a.opts.Samples, "samples", "", "")
 	clickhouse, file := fs.String("clickhouse", "", ""), fs.String("components", "", "")
+	https, certificate := fs.String("https", "", ""), fs.String("certificate", "", "")
+	key, address := fs.String("key", "", ""), fs.String("address", "", "")
 	fs.BoolVar(&a.yes, "yes", false, "")
 	fs.BoolVar(&a.plain, "plain", false, "")
 	fs.BoolVar(&a.json, "json", false, "")
@@ -157,7 +159,11 @@ func Main(args []string) int {
 			a.say("\n  %s\n\n%s\n\n    %s\n\n", bold(a.w.T("ui.asleep")), indent(a.stopped(), 4), ink(p.muted, a.w.T("cli.start_with", "command", a.command("start"))))
 		})
 	case "share":
-		return a.operate(ctx, a.w.T("ui.share"), install.ShareSteps(a.opts.Name, a.home), a.shared)
+		how, err := a.connection(*https, *certificate, *key, *address)
+		if err != nil {
+			return a.fail(err)
+		}
+		return a.operate(ctx, a.w.T("ui.share"), install.ShareSteps(a.opts.Name, a.home, how), a.shared)
 	case "unshare":
 		return a.operate(ctx, a.w.T("ui.share"), install.UnshareSteps(a.opts.Name, a.home), func(p palette) {
 			st, _ := a.home.State()
@@ -171,6 +177,26 @@ func Main(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// connection is how the colleagues' one was asked for. Nil: it was not, and stays as it is.
+func (a *app) connection(kind, certificate, key, address string) (*install.HTTPS, error) {
+	var said [2]string
+	for i, file := range []string{certificate, key} {
+		if file == "" {
+			continue
+		}
+		b, err := os.ReadFile(file)
+		if err != nil {
+			return nil, engine.Fail("https_file", err, "file", file)
+		}
+		said[i] = string(b)
+	}
+	how, p := a.home.HTTPSOf(kind, said[0], said[1], address)
+	if p != nil {
+		return nil, p
+	}
+	return how, nil
 }
 
 // open is the program started with no command: a double click, or somebody who does not know
@@ -309,6 +335,7 @@ func (a *app) help() {
 	list(w.T("cli.options"), [][2]string{
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
 		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")}, {"--components", w.T("cli.opt_components")},
+		{"--https", w.T("cli.opt_https")}, {"--certificate", w.T("cli.opt_certificate")}, {"--key", w.T("cli.opt_key")}, {"--address", w.T("cli.opt_address")},
 		{"--yes", w.T("cli.opt_yes")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
 		{"--json", w.T("cli.opt_json")}, {"--lang", w.T("cli.opt_lang")},
 	})
@@ -630,17 +657,25 @@ func (a *app) shared(p palette) {
 	list := func(mark func(int) string, keys ...string) {
 		for i, k := range keys {
 			m := mark(i) + " "
-			a.say("    %s%s\n", m, strings.TrimPrefix(indent(wrap(w.T(k, "port", s.Shared.Port), a.width()-6-len(m)), 4+len(m)), strings.Repeat(" ", 4+len(m))))
+			a.say("    %s%s\n", m, strings.TrimPrefix(indent(wrap(w.T(k, facts(s.Shared)...), a.width()-6-len(m)), 4+len(m)), strings.Repeat(" ", 4+len(m))))
 		}
 		a.say("\n")
 	}
 	list(func(i int) string { return fmt.Sprintf("%d.", i+1) }, "ui.share_users", "ui.share_group", "ui.share_folder")
-	list(func(int) string { return "-" }, "ui.share_awake", "ui.share_plain", "ui.share_try")
+	list(func(int) string { return "-" }, append(s.Shared.Wrong, s.Shared.Tell...)...)
 	if a.scripts() {
 		st, _ := a.home.State()
 		text(w.T("ui.share_notebooks", "url", install.URL(st.Port)))
 	}
+	if s.Shared.HTTPS == "" {
+		a.say("    %s\n", ink(p.muted, w.T("cli.https_with", "command", a.command("share --https on"))))
+	}
 	a.say("    %s\n\n", ink(p.muted, w.T("cli.unshare_with", "command", a.command("unshare"))))
+}
+
+// facts are what the sentences about the colleagues' way in leave to fill in.
+func facts(s *install.Shared) []any {
+	return []any{"port", s.Port, "ip", s.IP, "name", s.Name, "until", s.Until.Local().Format(time.DateOnly)}
 }
 
 // scripts says whether the scripts were connected, and the notebooks with them.
@@ -714,6 +749,12 @@ func (a *app) status(ctx context.Context) int {
 		if s.Shared != nil && s.Shared.URL == "" {
 			a.say("%s\n", indent(wrap(w.T("ui.share_lost", "port", s.Shared.Port), a.width()-6), 4))
 		}
+		if s.Shared != nil {
+			for _, k := range s.Shared.Wrong {
+				a.say("%s\n", indent(wrap(w.T(k, facts(s.Shared)...), a.width()-6), 4))
+			}
+		}
+
 	}
 	if s.Phase != install.Absent {
 		facts := []string{"Tabularia " + s.Version, w.T("ui.since", "date", s.Since.Local().Format(time.DateOnly))}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -99,12 +100,17 @@ func findDocker() error {
 }
 
 func docker(ctx context.Context, args ...string) (string, error) {
+	return dockerGiven(ctx, nil, args...)
+}
+
+// dockerGiven gives the command something to read.
+func dockerGiven(ctx context.Context, in io.Reader, args ...string) (string, error) {
 	if err := findDocker(); err != nil {
 		return "", err
 	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	var out, errs bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errs
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = in, &out, &errs
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		if said := strings.TrimSpace(errs.String()); said != "" {

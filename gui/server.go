@@ -260,10 +260,14 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	running, action := s.running, s.action
 	failed := !running && len(s.events) > 0 && s.events[len(s.events)-1].Problem != nil
 	s.mu.Unlock()
+	https := map[string]string{"kind": install.InClear}
+	if is, err := s.home.HTTPS(); err == nil && is != nil {
+		https["kind"], https["name"] = is.Kind, is.Name
+	}
 	reply(w, http.StatusOK, map[string]any{
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
 		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "program": s.Program, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
-		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "minPassword": install.MinPassword},
+		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "https": https, "minPassword": install.MinPassword},
 		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL, "desktop": install.DesktopURL(),
 	})
 }
@@ -304,11 +308,17 @@ type order struct {
 	Extras   install.Extras `json:"extras"` // null: not said
 	Lang     string         `json:"lang"`
 	Name     string         `json:"name"` // typed again, to uninstall
+	HTTPS    struct {
+		Kind        string `json:"kind"`
+		Certificate string `json:"certificate"` // what is in the file, as in the next
+		Key         string `json:"key"`
+		Address     string `json:"address"`
+	} `json:"https"` // of the colleagues; empty: as it was
 }
 
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	var ask order
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&ask); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<18)).Decode(&ask); err != nil {
 		reply(w, http.StatusBadRequest, nil)
 		return
 	}
@@ -367,7 +377,12 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 	case "stop":
 		steps = install.StopSteps(s.opts.Name, s.home)
 	case "share":
-		steps = install.ShareSteps(s.opts.Name, s.home)
+		how, p := s.home.HTTPSOf(ask.HTTPS.Kind, ask.HTTPS.Certificate, ask.HTTPS.Key, ask.HTTPS.Address)
+		if p != nil {
+			reply(w, http.StatusUnprocessableEntity, map[string]*engine.Problem{"https": p})
+			return
+		}
+		steps = install.ShareSteps(s.opts.Name, s.home, how)
 	case "unshare":
 		steps = install.UnshareSteps(s.opts.Name, s.home)
 	case "uninstall":

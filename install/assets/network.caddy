@@ -3,6 +3,15 @@
 	admin off
 	auto_https off
 	persist_config off
+	# whoever comes with the address of before, in clear, is sent to the encrypted one on the
+	# same port. Only TCP is open: h3 would be offered for nothing
+	#https servers {
+	#https 	protocols h1 h2
+	#https 	listener_wrappers {
+	#https 		http_redirect
+	#https 		tls
+	#https 	}
+	#https }
 }
 
 (page) {
@@ -23,6 +32,7 @@
 }
 
 :8080 {
+	#https tls /tls/certificate.pem /tls/certificate.pem
 	# Docker opens its ports before the firewall of the computer has a say: on one with a
 	# public address the whole internet would be let in. The last network is that of some VPNs
 	@outside not remote_ip private_ranges 100.64.0.0/10

@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,6 +46,14 @@ case "$1 $4" in
 "pull "*) touch image;;
 "image "*) [ -f image ] || { echo "Error response from daemon: No such image: x" >&2; exit 1; }; [ "$2" = inspect ] || rm image;;
 "stop "*) :;;
+"cp "*) cat >given;;
+"start "*)
+  for p in $(cat busy 2>/dev/null); do case "$(tr '\0' ' ' <run)" in *"0.0.0.0:$p:8080"*)
+    echo "Bind for 0.0.0.0:$p failed: port is already allocated" >&2; exit 125;; esac; done;;
+"create "*)
+  [ -f network ] && { echo 'Conflict. The container name "/test-network" is already in use' >&2; exit 125; }
+  printf '%s\0' "$@" >run
+  echo '[{"Id":"net","State":{"Running":false},"Config":{"Labels":{"`+shareLabel+`":"abc"}}}]' >network;;
 "run "*)
   [ -f network ] && { echo 'Conflict. The container name "/test-network" is already in use' >&2; exit 125; }
   printf '%s\0' "$@" >run
@@ -78,10 +87,16 @@ func (n *neighbour) ran() []string {
 	os.Remove(filepath.Join(n.dir, "run"))
 	words := strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
 	after := func(flag string) string { return words[slices.Index(words, flag)+1] }
-	key, value, _ := strings.Cut(after("--label"), "=")
+	labels := map[string]string{}
+	for i, w := range words {
+		if w == "--label" {
+			key, value, _ := strings.Cut(words[i+1], "=")
+			labels[key] = value
+		}
+	}
 	port := strings.Split(after("--publish"), ":")
 	is, _ := json.Marshal([]any{map[string]any{"Id": "net", "State": map[string]any{"Running": true},
-		"Config":     map[string]any{"Image": words[slices.Index(words, "sh")-1], "Env": []string{"PATH=/bin", after("--env")}, "Labels": map[string]string{key: value}},
+		"Config":     map[string]any{"Image": words[slices.Index(words, "sh")-1], "Env": []string{"PATH=/bin", after("--env")}, "Labels": labels},
 		"HostConfig": map[string]any{"PortBindings": map[string]any{"8080/tcp": []any{map[string]string{"HostIp": port[0], "HostPort": port[1]}}}}}})
 	n.put("network", string(is))
 	return words
@@ -102,8 +117,16 @@ const (
 // shareIt is the step alone: the one before it is of Kubernetes.
 func shareIt(t *testing.T, h Home) (port int, err error) {
 	t.Helper()
+	return shareWith(t, h, nil)
+}
+
+func shareWith(t *testing.T, h Home, how *HTTPS) (port int, err error) {
+	t.Helper()
 	engine.Run(t.Context(), []engine.Step{{ID: StepShare, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
-		port, err = share(ctx, "test", h, r)
+		var https *HTTPS
+		if https, err = h.settleHTTPS(how); err == nil {
+			port, err = share(ctx, "test", h, https, r)
+		}
 		return engine.Msg{}, err
 	}}}, func(engine.Event) {})
 	return
@@ -277,7 +300,7 @@ func TestTheNameIsTaken(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if said := n.said(); strings.Contains(said, "rm --force other") || strings.Contains(said, "run ") {
+	if said := n.said(); strings.Contains(said, "rm --force --volumes other") || strings.Contains(said, "run ") {
 		t.Errorf("it was touched:\n%s", said)
 	}
 }
@@ -286,7 +309,7 @@ func TestTheNameIsTaken(t *testing.T) {
 func TestNothingToShare(t *testing.T) {
 	for want, st := range map[string]State{"share_asleep": {NodeID: "abc"}, "not_finished": {NodeID: "abc", Making: 18080}} {
 		n := withNeighbour(t, asleep)
-		if err := engine.Run(t.Context(), ShareSteps("test", remember(t, st)), func(engine.Event) {}); codeOf(err) != want {
+		if err := engine.Run(t.Context(), ShareSteps("test", remember(t, st), nil), func(engine.Event) {}); codeOf(err) != want {
 			t.Errorf("%v, want %s", err, want)
 		}
 		if strings.Contains(n.said(), "run ") {
@@ -300,13 +323,13 @@ func TestNothingToShare(t *testing.T) {
 	for v, want := range map[string]bool{Version: false, "1.0.0": true} { // Kubernetes is not there to be asked
 		st.Version = v
 		older.write("state.json", st)
-		if err := engine.Run(t.Context(), ShareSteps("test", older)[:1], func(engine.Event) {}); (err == nil) != want {
+		if err := engine.Run(t.Context(), ShareSteps("test", older, nil)[:1], func(engine.Event) {}); (err == nil) != want {
 			t.Errorf("%s: %v", v, err)
 		}
 	}
 	os.Remove(filepath.Join(n.dir, "node"))
 	for want, h := range map[string]Home{"cluster_gone": remember(t, State{NodeID: "abc"}), "not_installed": Home(filepath.Join(t.TempDir(), "test"))} {
-		if err := engine.Run(t.Context(), ShareSteps("test", h), func(engine.Event) {}); codeOf(err) != want {
+		if err := engine.Run(t.Context(), ShareSteps("test", h, nil), func(engine.Event) {}); codeOf(err) != want {
 			t.Errorf("%v, want %s", err, want)
 		}
 	}
@@ -334,7 +357,7 @@ func TestTheWayInAtTheEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := n.said()
-	first, node := strings.Index(said, "rm --force net"), strings.Index(said, "rm -f")
+	first, node := strings.Index(said, "rm --force --volumes net"), strings.Index(said, "rm -f")
 	if first < 0 || node < first || !strings.Contains(said, "image rm "+shareImage()) {
 		t.Errorf("%d %d:\n%s", first, node, said)
 	}
@@ -375,8 +398,14 @@ func TestThePagesOfTheContainer(t *testing.T) {
 				t.Errorf("%s %s: %s", l, k, s)
 			}
 		}
-		if s := shareConfig("test", l); strings.Contains(s, "NODE") || strings.Contains(s, "LANGUAGE") || strings.Contains(s, "ASLEEP") || strings.Contains(s, "OUTSIDE") {
-			t.Errorf("something was left to fill in:\n%s", s)
+		for _, https := range []bool{false, true} {
+			s := shareConfig("test", l, https)
+			if strings.Contains(s, "NODE") || strings.Contains(s, "LANGUAGE") || strings.Contains(s, "ASLEEP") || strings.Contains(s, "OUTSIDE") || https && strings.Contains(s, "#https") {
+				t.Errorf("something was left to fill in:\n%s", s)
+			}
+			if in := regexp.MustCompile(`(?m)^\s*(tls /tls|http_redirect)`).FindAllString(s, -1); len(in) != map[bool]int{true: 2}[https] {
+				t.Errorf("https %v: %q", https, in)
+			}
 		}
 	}
 }

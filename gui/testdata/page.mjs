@@ -69,11 +69,14 @@ async function open(is) {
       return answer(200, { ...state, desktop: '', ...server.state, options: { ...state.options, ...server.options }, status: server.status })
     },
   })
+  let copied = ''
+  Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { writeText: async (s) => { copied = s } } })
   await import(`${pathToFileURL(dir)}/app.mjs?${++copies}`)
   await settle()
   return {
     server, panel: ids.panel, bar: ids.bar, sees: (text) => ids.panel.seen.includes(text), find: (path) => body.querySelector(path),
     button: (text, where = ids.panel) => [...where.all()].find((k) => k.tag === 'button' && (k.textContent.trim() === text || k.attrs['aria-label'] === text)),
+    copied: () => copied,
     async pass(ms) { const end = now + ms; for (;;) { const next = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; timers.splice(timers.indexOf(next), 1); now = next.at; next.f(); await settle() } now = end },
     async tell(...events) { for (const e of events) stream.onmessage({ data: JSON.stringify({ seq: server.seq = (server.seq ?? 0) + 1, at: new Date().toISOString(), ...e }) }); await settle() },
   }
@@ -231,10 +234,50 @@ const stories = {
     assert(!p.sees(T['problem.share_closed.title']), p.panel.seen)
   },
   async 'in another network the address of the colleagues is another, and the one of here is not'() {
-    const p = await open({ status: { ...running, url: 'http://10.0.0.12:8085', shared: { url: 'http://10.0.0.12:8085', port: 8085 } }, options: { port: 18099 } })
+    const p = await open({ status: { ...running, url: 'http://10.0.0.12:8085', shared: { url: 'http://10.0.0.12:8085', port: 8085, tell: ['ui.share_plain'] } }, options: { port: 18099 } })
     assert(p.sees(T['ui.tomorrow_engine'].replace('{url}', 'http://localhost:18099')), p.panel.seen)
     const all = p.panel.textContent
     assert(all.indexOf(T['ui.share_folder']) < all.indexOf(T['ui.share_copy']), all) // the message says they can sign in
+  },
+  async 'the connection of the colleagues is encrypted when they are let in, not after'() {
+    const p = await open({ status: running, options: { https: { kind: 'off' } } })
+    assert(!p.sees(T['ui.https_off_about']), 'nobody asked for it yet')
+    p.find('#https-on').checked = true
+    await p.find('#https-on').do('change')
+    await p.find('#team').do('change')
+    assert.deepEqual(p.server.posted.at(-1)[1].https, { kind: 'on' })
+    p.server.status = { ...running, url: 'https://10.0.0.12:8085', shared: { url: 'https://10.0.0.12:8085', port: 8085, https: 'on', tell: ['ui.share_own'] } }
+    await p.tell({ kind: 'plan', at: new Date(0).toISOString(), steps: [{ id: 'share' }] }, { kind: 'start', step: 'share' }, { kind: 'done', step: 'share', msg: { key: 'done.share', args: { port: 8085 } } }, { kind: 'finish' })
+    assert(p.sees(T['ui.share_own']) && p.find('#team').checked, p.panel.seen)
+    await p.button(T['ui.share_copy']).do('click')
+    assert(p.copied().endsWith(T['ui.share_message_own']), p.copied())
+  },
+  async 'a certificate that will not do is said where it was chosen, and nobody is let in'() {
+    const p = await open({ status: running, options: { https: { kind: 'off' } }, refuse: () => [422, { https: { code: 'https_which', args: { names: '*.example.com' } } }] })
+    p.find('#https-on').checked = true
+    await p.find('#https-on').do('change')
+    p.find('#https-company').checked = true
+    await p.find('#https-company').do('change', { target: { checked: true } })
+    await p.find('#https-certificate').do('change', { target: { files: [{ size: 9, text: async () => 'the first' }] } })
+    await p.find('#https-key').do('change', { target: { files: [{ size: 9e6, text: async () => assert.fail('it was read') }] } })
+    await p.find('#team').do('change')
+    assert.deepEqual(p.server.posted.at(-1)[1].https, { kind: 'company', certificate: 'the first', key: '-', address: '' })
+    assert(p.sees(T['problem.https_which.title']) && !p.find('#team').disabled && !p.find('#team').checked, p.panel.seen)
+    assert.equal(document.activeElement.id, 'https-address')
+    await p.find('#https-address').do('input', { target: { value: 'a.example.com' } })
+    assert(!p.sees(T['problem.https_which.title']))
+    p.server.refuse = () => 0
+    await p.button(T['ui.https_apply_open']).do('click')
+    assert.equal(p.server.posted.at(-1)[1].https.address, 'a.example.com')
+  },
+  async 'what keeps the colleagues out is said before the rest'() {
+    const shared = { url: 'https://a.example.com:8085', port: 8085, ip: '10.0.0.12', name: 'a.example.com', https: 'company', until: '2027-01-02T00:00:00Z', lost: true, wrong: ['ui.share_astray'], tell: ['ui.share_company'] }
+    const p = await open({ status: { ...running, shared }, options: { https: { kind: 'company', name: 'a.example.com' } } })
+    const all = p.panel.textContent, astray = T['ui.share_astray'].replace('{name}', 'a.example.com').replace('{ip}', '10.0.0.12')
+    assert(all.includes(astray) && all.indexOf(astray) < all.indexOf(T['ui.share_steps']), all)
+    assert(all.includes(T['ui.https_kept']) && p.find('#https-address').value === 'a.example.com')
+    await p.button(T['ui.https_apply']).do('click')
+    assert.deepEqual(p.server.posted.at(-1)[1].https, { kind: 'company', certificate: '', key: '', address: 'a.example.com' })
   },
   async 'opened again after an upgrade that fell, the password is there'() {
     const p = await open({ state: { failed: true, action: 'upgrade' }, status: { ...running, version: '1.0.0', upgrade: state.version } })

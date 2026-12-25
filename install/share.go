@@ -1,11 +1,13 @@
 package install
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
 	"maps"
 	"net"
+	"net/http"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -31,8 +33,15 @@ func shareName(cluster string) string { return cluster + "-network" }
 
 // Shared is how the colleagues come in.
 type Shared struct {
-	Port int    `json:"port"`
-	URL  string `json:"url,omitempty"` // empty: this computer is in no network of theirs
+	Port  int       `json:"port"`
+	URL   string    `json:"url,omitempty"`   // empty: this computer is in no network of theirs
+	IP    string    `json:"ip,omitempty"`    // of this computer in that network
+	HTTPS string    `json:"https,omitempty"` // MadeOwn or Company; empty: in clear
+	Name  string    `json:"name,omitempty"`  // the one in the company's certificate
+	Lost  bool      `json:"lost,omitempty"`  // nobody in the network knows that name yet
+	Until time.Time `json:"until,omitzero"`  // when the certificate ends
+	Wrong []string  `json:"wrong,omitempty"` // what keeps them out, or is about to: the names of the sentences
+	Tell  []string  `json:"tell"`            // and what whoever lets them in has to know
 }
 
 // shared says whether they can now. What Docker says counts, not what was asked for.
@@ -41,20 +50,62 @@ func shared(ctx context.Context, name string) *Shared {
 	if err != nil || !c.shares() || !c.State.Running {
 		return nil
 	}
-	s := &Shared{Port: c.port("8080")}
-	if ip := lan(); ip != "" {
-		s.URL = fmt.Sprintf("http://%s:%d", ip, s.Port)
+	s := &Shared{Port: c.port("8080"), IP: lan()}
+	scheme, host := "http", s.IP
+	if l := strings.Fields(c.Config.Labels[httpsLabel]); len(l) > 1 {
+		scheme, s.HTTPS = "https", MadeOwn
+		s.Until, _ = time.Parse(time.RFC3339, l[1])
+		if len(l) > 2 {
+			host, s.HTTPS, s.Name = l[2], Company, l[2]
+			s.Lost = !leads(ctx, s.Name)
+		}
 	}
+	if host != "" {
+		s.URL = fmt.Sprintf("%s://%s", scheme, net.JoinHostPort(host, strconv.Itoa(s.Port)))
+	}
+	s.say()
 	return s
+}
+
+// opens is the address of the colleagues, when it takes somewhere.
+func (s *Shared) opens() string {
+	if s == nil || s.Lost {
+		return ""
+	}
+	return s.URL
+}
+
+// say chooses the sentences.
+func (s *Shared) say() {
+	if s.Lost {
+		s.Wrong = append(s.Wrong, "ui.share_astray")
+	}
+	ends := s.HTTPS != "" && time.Until(s.Until) < 14*24*time.Hour
+	s.Tell = []string{"ui.share_awake"}
+	switch s.HTTPS {
+	case Company:
+		if ends {
+			s.Wrong = append(s.Wrong, "ui.share_ends")
+		}
+		s.Tell = append(s.Tell, "ui.share_company")
+		if s.IP != "" && !s.Lost {
+			s.Tell = append(s.Tell, "ui.share_name")
+		}
+	case MadeOwn:
+		if ends {
+			s.Wrong = append(s.Wrong, "ui.share_ends_own")
+		}
+		s.Tell = append(s.Tell, "ui.share_moves", "ui.share_own")
+	default:
+		s.Tell = append(s.Tell, "ui.share_moves", "ui.share_plain")
+	}
+	s.Tell = append(s.Tell, "ui.share_try")
 }
 
 // Address is where Tabularia is to be opened. When the colleagues can come in it is theirs,
 // for everybody: the links one makes in Tabularia begin with the address one is at.
 func Address(ctx context.Context, name string, st *State) string {
-	if s := shared(ctx, name); s != nil && s.URL != "" {
-		return s.URL
-	}
-	return URL(st.Port)
+	return cmp.Or(shared(ctx, name).opens(), URL(st.Port))
 }
 
 // lan is the address of this computer on the way out to the others: there are many, and the
@@ -81,8 +132,8 @@ func letsIn(ip netip.Addr) bool {
 func (c *container) shares() bool { return c != nil && c.Config.Labels[shareLabel] != "" }
 
 // ShareSteps lets the colleagues in. Done again it changes nothing, or puts right what is
-// not as it should be.
-func ShareSteps(name string, h Home) []engine.Step {
+// not as it should be. How is what is asked for the connection; nil: as it was.
+func ShareSteps(name string, h Home, how *HTTPS) []engine.Step {
 	return []engine.Step{
 		// the door must believe what the container says of who comes in: one made by an older
 		// installer does not
@@ -103,13 +154,24 @@ func ShareSteps(name string, h Home) []engine.Step {
 			return service(h, StepDoor, "door", URL(st.Port), nil).Do(ctx, r)
 		}},
 		{ID: StepShare, Needs: []string{StepDoor}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
-			port, err := share(ctx, name, h, r)
+			https, err := h.settleHTTPS(how)
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			port, err := share(ctx, name, h, https, r)
 			if err != nil {
 				return engine.Msg{}, err
 			}
 			r.Note(engine.M("note.answering"))
-			if err := answers(ctx, port, time.Minute); err != nil {
-				return engine.Msg{}, engine.Fail("no_answer", err, "url", URL(port))
+			at, client := URL(port), http.DefaultClient
+			if https.on() {
+				at = "https" + strings.TrimPrefix(at, "http")
+				if client, err = https.client(); err != nil {
+					return engine.Msg{}, engine.Fail("unexpected", err)
+				}
+			}
+			if err := answersAt(ctx, client, at, time.Minute); err != nil {
+				return engine.Msg{}, engine.Fail("no_answer", err, "url", at)
 			}
 			return engine.M("done.share", "port", port), nil
 		}},
@@ -124,7 +186,11 @@ func reshareStep(o Options, h Home) engine.Step {
 		if shared(ctx, o.Name) == nil {
 			return engine.M("done.unshare"), nil
 		}
-		port, err := share(ctx, o.Name, h, r)
+		https, err := h.settleHTTPS(nil)
+		port := 0
+		if err == nil {
+			port, err = share(ctx, o.Name, h, https, r)
+		}
 		if err != nil {
 			old := shared(ctx, o.Name)
 			if old == nil {
@@ -158,14 +224,14 @@ func unshare(ctx context.Context, name string) error {
 	if !c.shares() {
 		return nil
 	}
-	if _, err := docker(ctx, "rm", "--force", c.ID); err != nil {
+	if _, err := docker(ctx, "rm", "--force", "--volumes", c.ID); err != nil { // the certificate goes with it
 		return engine.Fail("unexpected", err)
 	}
 	return nil
 }
 
 // share has the container there, as it should be, and gives its port.
-func share(ctx context.Context, name string, h Home, r *engine.Reporter) (int, error) {
+func share(ctx context.Context, name string, h Home, https *HTTPS, r *engine.Reporter) (int, error) {
 	st, node, err := ours(ctx, name, h)
 	if err != nil {
 		return 0, err
@@ -180,13 +246,13 @@ func share(ctx context.Context, name string, h Home, r *engine.Reporter) (int, e
 	if is != nil && !is.shares() {
 		return 0, engine.Fail("share_taken", nil, "name", shareName(name))
 	}
-	image, config := shareImage(), shareConfig(name, st.Lang)
+	image, config := shareImage(), shareConfig(name, st.Lang, https.on())
 	port := st.Network
 	if is != nil {
 		if port == 0 { // of an installation that lost its files
 			port = is.port("8080")
 		}
-		if is.State.Running && is.Config.Image == image && is.Config.Labels[shareLabel] == node.ID && slices.Contains(is.Config.Env, "CADDYFILE="+config) {
+		if is.State.Running && is.Config.Image == image && is.Config.Labels[shareLabel] == node.ID && is.Config.Labels[httpsLabel] == https.label() && slices.Contains(is.Config.Env, "CADDYFILE="+config) {
 			return port, nil
 		}
 	}
@@ -210,13 +276,26 @@ func share(ctx context.Context, name string, h Home, r *engine.Reporter) (int, e
 		return 0, engine.Fail("cluster_failed", fmt.Errorf("%s is in no network", h.Node()))
 	}
 	run := func(port int) error {
-		_, err := docker(ctx, "run", "--detach", "--name", shareName(name), "--label", shareLabel+"="+node.ID,
+		args := []string{"--name", shareName(name), "--label", shareLabel + "=" + node.ID, "--label", httpsLabel + "=" + https.label(),
 			"--network", networks[0], "--publish", fmt.Sprintf("0.0.0.0:%d:8080", port), "--restart", "unless-stopped",
 			// it reads and passes on: for that it can be nobody, and write nothing
 			"--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
 			"--memory", "128m", "--log-driver", "local",
 			// not a file of this computer: some Dockers see only a few of its folders
-			"--env", "CADDYFILE="+config, image, "sh", "-c", `printf %s "$CADDYFILE" >/tmp/Caddyfile && exec caddy run --config /tmp/Caddyfile --adapter caddyfile`)
+			"--env", "CADDYFILE=" + config, image, "sh", "-c", `printf %s "$CADDYFILE" >/tmp/Caddyfile && exec caddy run --config /tmp/Caddyfile --adapter caddyfile`}
+		var err error
+		if !https.on() {
+			_, err = docker(ctx, append([]string{"run", "--detach"}, args...)...)
+		} else if _, err = docker(ctx, append([]string{"create", "--volume", "/tls"}, args...)...); err == nil {
+			// not in the settings as the rest: whoever asks Docker about the container sees them
+			var b []byte
+			if b, err = https.packed(); err == nil {
+				_, err = dockerGiven(ctx, bytes.NewReader(b), "cp", "-", shareName(name)+":/tls")
+			}
+			if err == nil {
+				_, err = docker(ctx, "start", shareName(name))
+			}
+		}
 		if err != nil {
 			unshare(context.WithoutCancel(ctx), name) // Docker leaves there what it could not start
 		}
@@ -254,9 +333,12 @@ func shareImage() string {
 }
 
 // shareConfig is what the container does, with its two pages in the person's language.
-func shareConfig(name, lang string) string {
+func shareConfig(name, lang string, https bool) string {
 	b, _ := assets.ReadFile("assets/network.caddy")
 	w := i18n.Load(lang)
+	if https {
+		b = bytes.ReplaceAll(b, []byte("#https "), nil)
+	}
 	return strings.NewReplacer("NODE", nodeName(name)+":"+strconv.Itoa(doorPort), "LANGUAGE", w.Lang,
 		"OUTSIDE", w.T("ui.page_outside"), "ASLEEP", w.T("ui.page_asleep")).Replace(string(b))
 }

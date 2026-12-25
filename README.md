@@ -97,8 +97,30 @@ A new user of Tabularia has a folder of their own to work in, and sees none of t
    settings: under **Permissions** choose the group and «view», then **Grant**.
 
 Try the address from another computer or from a phone. If it does not open, its port has to be allowed in the
-firewall. The connection is not encrypted: use it only on the company's network or through a VPN. On Linux,
-whoever comes from a public address is refused.
+firewall. Use it only on the company's network or through a VPN: on Linux, whoever comes from a public address is
+refused.
+
+### Encrypt the connection
+
+At the start the connection is not encrypted: somebody in the network could read the passwords and the data that pass.
+That is fine to try the sample data. For confidential data choose one of these, in the page under **Encrypted
+connection (https)** or on a server:
+
+- **With the company's certificate.** Your colleagues see no warning. Ask your IT for three things: a certificate for a
+  name such as `tabularia.example.com`, its key without a password, both in PEM format, and that name leading to this
+  computer in the company's DNS. Then:
+
+      tabularia-installer share --certificate tabularia.crt --key tabularia.key
+
+  If the certificate is good for more than one name, add `--address tabularia.example.com`. When it is about to end,
+  give the new one in the same way.
+- **With a certificate made here.** Nothing to ask for, but the browsers do not know it: the first time, and now and
+  then after that, each colleague is warned and has to choose to go on. Some companies do not allow it.
+
+      tabularia-installer share --https on
+
+The port stays the same, and whoever uses the old `http://` address is sent to the encrypted one. `--https off` goes
+back.
 
 ## Tomorrow
 
@@ -120,6 +142,7 @@ whoever comes from a public address is refused.
 | Tabularia does not open | Open Docker Desktop and wait a couple of minutes. Then open the installer: it says how Tabularia is, and what to press |
 | You forgot the password | Open the installer. On a server, `tabularia-installer status` says which file it is in. If you changed it in Tabularia, only you know the new one |
 | A download stops, on the company's network | Ask your IT to allow `docker.io` and `docker.com`, with all their subdomains |
+| The browser says that the connection is not private | The certificate was made here, and the browser does not know it: choose **Advanced**, then go on. With the company's certificate it does not happen |
 | Your colleagues cannot come in | The computer must be on and awake, on the same network, with the port allowed in the firewall. In another network its address is another: open the installer and send them the new one |
 | Tabularia is no longer in Docker | Its container was deleted, and the work in it is lost. The page lets you start again from empty |
 
@@ -162,7 +185,7 @@ SSH. To install from a script:
 | `check` | looks at this computer, changes nothing |
 | `status` | says how the installation is |
 | `stop`, `start` | frees the memory and takes it back. Stopped, it stays so after a restart of the computer |
-| `share`, `unshare` | lets your colleagues in, and keeps them out again |
+| `share`, `unshare` | lets your colleagues in, and keeps them out again. `--https on` or `--certificate` encrypts their connection |
 | `add` | connects optional components to an installation that is there |
 | `components` | writes an example of the file for `--components` |
 | `upgrade` | takes an installation to the version this installer carries |
@@ -181,11 +204,15 @@ cluster it did not create. Podman, and a Docker on another computer, are recogni
   or with certificates of the company, they come through it.
 - Tabularia uses about 2 GB of memory at rest. Its workers share three quarters of what Docker has, and what does not
   fit goes to the disk.
-- It answers on `127.0.0.1` only, without TLS. `share` adds a container next to the cluster, `tabularia-network`, with
+- It answers on `127.0.0.1` only, in clear. `share` adds a container next to the cluster, `tabularia-network`, with
   no data in it. It comes back with Docker, stays when Tabularia is stopped, to say so to whoever comes, and goes
   away with `uninstall`. The port stays the same for the next time.
 - On Linux Docker opens its ports before the firewall of the computer has a say: this is why `tabularia-network`
   refuses public addresses. With Docker Desktop it cannot tell them apart.
+- With https, `tabularia-network` ends the encryption: from there to the cluster the way is all inside this computer.
+  The certificate and its key are in `https.json`, which only you can read, and in a volume of that container, not in
+  what `docker inspect` shows. One made here is good for 800 days, signs nothing else, and is made again when the
+  colleagues are let in from another address.
 - The passwords and the encryption key are in `keys.json`, which only you can read, in the folder that `status` shows.
 - The administrator and the port are chosen once. To change them, make a second installation with `--name`.
 - `docker container prune` deletes a Tabularia that is stopped. If Docker loses the container, the installer starts
