@@ -503,7 +503,11 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 					a.say("  %s %s\n\n%s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")), indent(access(a.w, p, a.address(st), st, k), 4))
 				}
 			}
-			a.say("  %s\n\n", ink(p.muted, a.w.T("cli.go_on", "command", a.command("install"))))
+			next := "cli.go_on"
+			if pr.Code == "samples_sign_in" {
+				next = "cli.sign_in_with"
+			}
+			a.say("%s\n\n", indent(ink(p.muted, wrap(a.w.T(next, "command", a.command("install")), a.width()-4)), 2))
 		} else if title == a.w.T("ui.upgrade", "version", install.Version) {
 			safe := a.w.T("ui.data_there")
 			if s, _ := install.StatusOf(context.WithoutCancel(ctx), a.opts.Name, a.home); s.Phase == install.Running {

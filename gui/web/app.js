@@ -199,7 +199,7 @@ async function act(action, more = {}) {
   const r = await call('/api/run', { action, lang: S.lang, ...more })
   if (r.ok) { redo = adding = false; follow(action) }
   else if (r.status === 409) { await refresh(); if (S.running) follow(S.action) } // begun from another tab
-  else if (r.status === 422 && !['setup', 'add'].includes(view())) { run = null; redo = true; await refresh(); look() }
+  else if (r.status === 422 && !['setup', 'add'].includes(view()) && !r.data?.password) { run = null; redo = true; await refresh(); look() }
   return r
 }
 
@@ -443,7 +443,7 @@ function drawPanel() {
 
 const heading = (name, text, cls = '') => h('h1', { tabIndex: -1 }, h(`span${cls && '.' + cls}`, {}, icon(name)), text)
 const command = (c) => h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, h('code', {}, c), copy(() => c)))
-const details = (p) => p.detail && p.detail !== 'stopped' && h('details', {}, h('summary', {}, t('ui.details')), h('pre', { tabIndex: 0 }, p.detail))
+const details = (p) => p.detail && p.detail !== 'stopped' && h('details', {}, h('summary', {}, t('ui.details')), h('pre', { tabIndex: 0 }, p.detail), copy(() => `Tabularia ${S.version}, ${p.code}\n${p.detail}`, t('ui.copy_details')))
 function copy(what, text) {
   const word = text ?? t('ui.copy')
   const b = h(text ? 'button.plain' : 'button.quiet.icon', { type: 'button', title: text ? null : word, onclick: async () => {
@@ -621,6 +621,7 @@ function without() {
     h('div.row', {}, button('plain', null, t('ui.extras_fix'), add)))
 }
 
+const link = (url) => h('a.url', { href: url, target: '_blank', rel: 'noopener' }, url)
 /** The address and how to sign in. */
 function access(look = 'primary') {
   const s = S.status
@@ -632,7 +633,7 @@ function access(look = 'primary') {
     rows.push(h('dt', {}, t('ui.password')), h('dd', {}, code), h('div.tools', {}, eye, copy(() => keys.password)))
   } else rows.push(h('dt', {}, t('ui.password')), h('dd.dim', {}, t('ui.your_password')), h('span'))
   return [
-    h('a.url', { href: s.url, target: '_blank', rel: 'noopener' }, s.url),
+    link(s.url),
     h('dl.pass', {}, rows),
     keys?.password && run?.action !== 'install' && h('p.small', {}, t('ui.password_now')),
     h(`button.${look}.wide`, { type: 'button', disabled: s.phase === 'starting', onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
@@ -662,6 +663,15 @@ function team() {
       h('ul', {}, ['awake', 'plain', 'try'].map((k) => h('li', {}, t(`ui.share_${k}`, args)))),
       connected('scripts') && h('p.small', {}, t('ui.share_notebooks', { url: `http://localhost:${S.options.port}` })),
     ])
+}
+
+/** The password of today, for what signs in to Tabularia: it may have been changed there. */
+function today(about) {
+  const input = h('input', { id: 'now', type: 'password', value: answers.password, autocomplete: 'current-password', 'aria-describedby': 'now-hint', oninput: () => { answers.password = input.value; wrong(null) } })
+  const hint = h('div.hint', { id: 'now-hint', 'aria-live': 'polite' })
+  const wrong = (p) => { hint.className = `hint${p ? ' bad' : ''}`; hint.textContent = p ? title(p) : about(); input.setAttribute('aria-invalid', !!p) }
+  wrong(null)
+  return { input, wrong, el: h('div.field', {}, h('label', { htmlFor: 'now' }, t('ui.password')), input, hint) }
 }
 
 const views = {
@@ -727,10 +737,7 @@ const views = {
     answers.extras ??= Object.fromEntries(Object.entries(structuredClone(S.options.extras ?? {})).filter(([id]) => S.status.open || pending(id)))
     const list = parts(true, () => {})
     const known = !!keys?.password
-    const password = h('input', { id: 'now', type: 'password', value: answers.password, autocomplete: 'current-password', 'aria-describedby': 'now-hint', oninput: () => { answers.password = password.value; wrong(null) } })
-    const hint = h('div.hint', { id: 'now-hint', 'aria-live': 'polite' })
-    const wrong = (p) => { hint.className = `hint${p ? ' bad' : ''}`; hint.textContent = p ? title(p) : t(known ? 'ui.extras_password' : 'ui.extras_password_mine'); password.setAttribute('aria-invalid', !!p) }
-    wrong(null)
+    const mine = today(() => t(known ? 'ui.extras_password' : 'ui.extras_password_mine'))
     const go = h('button.primary.wide', { type: 'submit' }, t(S.status.open ? 'ui.resume' : 'ui.extras_apply'))
     const back = button('quiet.wide', null, t('ui.extras_back'), () => { adding = false; render() })
     return [heading('plus', t('ui.extras_adding')), h('p.lead', {}, t('ui.extras_about')), h('form', { noValidate: true, onsubmit: async (e) => {
@@ -740,9 +747,9 @@ const views = {
       go.disabled = false
       if (r.status !== 422 || !r.data) return
       const seen = list.wrong(r.data)
-      wrong(r.data.password)
-      if (r.data.password && !seen) password.focus()
-    } }, list.el, !S.status.open && h('div.field', {}, h('label', { htmlFor: 'now' }, t('ui.password')), password, hint), go, back)]
+      mine.wrong(r.data.password)
+      if (r.data.password && !seen) mine.input.focus()
+    } }, list.el, !S.status.open && mine.el, go, back)]
   },
 
   working() {
@@ -800,10 +807,16 @@ const views = {
   failed() {
     const p = run.end.problem, again = run.action
     const usable = S.status.phase === 'running' && ['install', 'upgrade'].includes(again) // the sample data is missing, or the version is the one of before
-    const go = button(usable ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
+    const mine = p.code === 'samples_sign_in' ? today(() => t('ui.extras_password_mine')) : null
+    const go = button(usable && !mine ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), async () => {
+      const r = await act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port })
+      if (r.status === 422 && mine) mine.wrong(r.data?.password)
+    })
+    mine?.input.addEventListener('keydown', (e) => e.key === 'Enter' && go.click())
     const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && button('plain.wide', null, t('ui.extras_fix'), add))
     return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)),
-      again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
+      again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), mine?.el, go, other, ...(mine ? [link(S.status.url)] : usable ? access() : []), // the password kept here is the old one
+      again === 'upgrade' && saved(), details(p),
       command(`${S.program} ${again}${flags()}`)]
   },
 
