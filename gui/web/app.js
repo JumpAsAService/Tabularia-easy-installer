@@ -165,7 +165,7 @@ async function refresh() {
   render()
   // what is on its way is looked at until it is there
   clearTimeout(next)
-  const every = view() !== 'ready' ? 0 : S.status.phase === 'starting' ? 3000 : S.status.samples === 'loading' ? 10000 : 0
+  const every = !['ready', 'silent'].includes(view()) ? 0 : ['starting', 'silent'].includes(S.status.phase) ? 3000 : S.status.samples === 'loading' ? 10000 : 0
   if (every) next = setTimeout(refresh, every)
 }
 let next
@@ -395,12 +395,13 @@ function view() {
   if (lost) return 'lost'
   if (run && !run.seen) return 'working' // until what it left is known: the state from before would tell of a half installation
   if (adding && !S.problem && (S.status.phase === 'running' || (S.status.phase === 'partial' && S.status.open))) return 'add'
-  if (run?.end?.problem) return 'failed'
+  if (run?.end?.problem && run.end.problem.code !== 'cluster_gone') return 'failed'
   if (S.problem) return 'docker'
   switch (S.status.phase) {
     case 'absent': return 'setup'
     case 'partial': case 'gone': return redo && S.status.begun ? 'setup' : 'partial'
     case 'stopped': return 'asleep'
+    case 'silent': return 'silent'
   }
   return 'ready'
 }
@@ -754,7 +755,7 @@ const views = {
   },
 
   partial() {
-    if (S.status.phase === 'gone') return [heading('triangle-alert', t('ui.gone'), 'warn'), h('p', {}, t('ui.gone_fix')), button('primary.wide', 'play', t('ui.install'), () => act('install')), saved(), removal()]
+    if (S.status.phase === 'gone') return [heading('triangle-alert', title({ code: 'cluster_gone' }), 'warn'), h('p', {}, t('ui.gone_fix')), button('primary.wide', 'play', t('ui.start_empty'), () => act('install')), saved(), h('details', {}, h('summary', {}, t('ui.details')), h('p.small', {}, t('ui.gone_other'))), removal()]
     if (S.status.upgrade) return [heading('triangle-alert', t('ui.upgrade_partial'), 'warn'), h('p', {}, t('ui.upgrade_partial_fix')), button('primary.wide', 'play', t('ui.resume'), () => act('upgrade')), saved(), removal()]
     return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, remedy({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), S.status.begun && change(), removal()]
   },
@@ -763,8 +764,12 @@ const views = {
     return [heading('power', t('ui.asleep'), 'dim'), h('p.lead', {}, t('cli.not_running_note')), button('primary.wide', 'play', t('ui.start'), () => act('start')), upgrade(), facts(), removal()]
   },
 
+  silent() {
+    return [heading('triangle-alert', t('ui.silent'), 'warn'), h('p', {}, t('ui.silent_fix')), ...halt('primary.wide'), facts()]
+  },
+
   ready() {
-    const s = S.status, waking = s.phase === 'starting'
+    const s = S.status, stop = halt('plain'), waking = s.phase === 'starting'
     const now = run?.action === 'install' && run.end, wasThere = run?.wasThere, newer = run?.action === 'upgrade' && run.end
     return [
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now && wasThere ? 'ui.running_now' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
@@ -774,7 +779,7 @@ const views = {
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
       h('div.small', {}, t('ui.keys_at'), h('code.path', {}, S.keysFile)), h('p.small', {}, t('ui.facts')), h('p.small', {}, t(connected('scripts') ? 'ui.more_scripts' : 'ui.more')),
       !now && facts(),
-      h('div.row', {}, !s.upgrade && !waking && button('plain', 'plus', t('ui.extras_add'), () => { if (!run?.end?.without) answers.extras = null; add() }), button('plain', 'power', t('ui.stop'), () => act('stop'))),
+      h('div.row', {}, !s.upgrade && !waking && button('plain', 'plus', t('ui.extras_add'), () => { if (!run?.end?.without) answers.extras = null; add() }), stop[0]), stop[1],
       company(), removal(),
     ]
   },
@@ -782,6 +787,18 @@ const views = {
   lost() {
     return [heading('power', t('ui.lost'), 'dim'), h('p', {}, t('ui.lost_fix'))]
   },
+}
+
+/** «Stop» asks once more: other people may be at work. */
+function halt(look) {
+  const note = h('p.small', { hidden: true, 'aria-live': 'polite' }, t('ui.stop_about'))
+  const b = button(look, 'power', t('ui.stop'), (e) => {
+    if (e.detail > 1) return // a double click has not read the question
+    if (!note.hidden) return act('stop')
+    note.hidden = false
+    b.lastChild.textContent = t('ui.stop_sure')
+  })
+  return [b, note]
 }
 
 const change = () => button('quiet.wide', null, t('ui.change'), () => { run = null; redo = true; look() })

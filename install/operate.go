@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -23,6 +24,7 @@ const (
 	Gone    Phase = "gone"    // it was finished, and somebody took its cluster away
 	Asleep  Phase = "stopped"
 	Waking  Phase = "starting" // running, not answering yet
+	Silent  Phase = "silent"   // running for a while, and not answering
 	Running Phase = "running"
 	Unknown Phase = "unknown" // Docker does not say
 )
@@ -76,18 +78,44 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 		used, _, _ := strings.Cut(out, "/")
 		s.Memory = bytesOf(strings.TrimSpace(used))
 	}
-	if answers(ctx, st.Port, 2*time.Second) == nil {
+	late, wait := !st.Open && time.Since(node.State.StartedAt) > slowest, moment
+	if late { // it was there: being busy is not being silent
+		wait *= 3
+	}
+	if answers(ctx, st.Port, wait) == nil {
 		s.Phase = Running
 		if st.Samples != "" && st.Samples != NoSamples {
 			s.Samples = samplesState(ctx, h)
 		}
-	} else if _, whole := deployed(h); whole {
-		s.Phase = Waking
-	} else {
+		return s, nil
+	}
+	// after a restart Kubernetes itself takes a while to answer: Tabularia was there, and is
+	// on its way
+	if _, _, err := inUse(h); errors.Is(err, errNotWhole) || err != nil && st.Open {
 		s.Phase = Partial
+	} else if late {
+		s.Phase = Silent
+	} else {
+		s.Phase = Waking
 	}
 	return s, nil
 }
+
+// Lost says that the cluster of an installation is gone, and its data with it.
+func Lost(ctx context.Context, name string, h Home) bool {
+	st, err := h.State()
+	if err != nil {
+		return false
+	}
+	node, err := inspect(ctx, nodeName(name))
+	return err == nil && st.gone(node)
+}
+
+// slowest is how long a start takes on a slow computer. After it, waiting does not help.
+const slowest = 10 * time.Minute
+
+// moment is how long Tabularia has to answer, when all that is asked is how it is.
+var moment = 2 * time.Second
 
 // bytesOf reads a size as Docker writes it: «1.763GiB». 0 is one it cannot read.
 func bytesOf(s string) int64 {
@@ -122,9 +150,12 @@ func ours(ctx context.Context, name string, h Home) (*State, *container, error) 
 // StopSteps frees the memory; the data stays in the node's disk.
 func StopSteps(name string, h Home) []engine.Step {
 	return []engine.Step{{ID: "stop", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
-		_, node, err := ours(ctx, name, h)
+		st, node, err := ours(ctx, name, h)
 		if err != nil {
 			return engine.Msg{}, err
+		}
+		if st.gone(node) {
+			return engine.Msg{}, engine.Fail("cluster_gone", nil)
 		}
 		if node == nil {
 			return engine.Msg{}, engine.Fail("not_finished", nil)
@@ -150,6 +181,9 @@ func StartSteps(name string, h Home) []engine.Step {
 			st, node, err := ours(ctx, name, h)
 			if err != nil {
 				return engine.Msg{}, err
+			}
+			if st.gone(node) {
+				return engine.Msg{}, engine.Fail("cluster_gone", nil)
 			}
 			if node == nil || st.Making != 0 {
 				return engine.Msg{}, engine.Fail("not_finished", nil)

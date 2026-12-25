@@ -125,7 +125,7 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	switch age := st.against(); {
 	case nodeErr == nil && st.gone(node): // the version of nothing is in nobody's way
 		if o.Upgrade {
-			add("version", Blocked, engine.M("found.cluster_gone", "name", o.Name), engine.Fail("cluster_gone", nil, "name", o.Name))
+			add("version", Blocked, engine.M("found.cluster_gone", "name", o.Name), engine.Fail("cluster_gone", nil))
 		}
 	case age > 0:
 		add("version", Blocked, engine.M("found.version", "version", st.Version), engine.Fail("newer_here", nil, "here", st.Version, "version", Version))

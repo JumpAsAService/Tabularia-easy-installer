@@ -204,7 +204,7 @@ func Steps(o Options, h Home) []engine.Step {
 				if err := h.close(); err != nil {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}
-				if has, given, ok := inUse(h); !ok || has != Version || !sameExtras(given, v) {
+				if has, given, err := inUse(h); err != nil || has != Version || !sameExtras(given, v) {
 					r.Note(engine.M("note.chart"))
 					if err := installChart(ctx, h, v); err != nil {
 						return engine.Msg{}, engine.Fail("chart_failed", err)

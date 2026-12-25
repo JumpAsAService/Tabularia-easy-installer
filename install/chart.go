@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 	helmrelease "helm.sh/helm/v4/pkg/release"
 	"helm.sh/helm/v4/pkg/release/common"
 	releasev1 "helm.sh/helm/v4/pkg/release/v1"
+	"helm.sh/helm/v4/pkg/storage/driver"
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
@@ -200,34 +202,39 @@ func imagesOf(manifests string) (refs []string) {
 
 // deployed says whether the release is there and whole, and with which version.
 func deployed(h Home) (string, bool) {
-	v, _, ok := inUse(h)
-	return v, ok
+	v, _, err := inUse(h)
+	return v, err == nil
 }
 
+// errNotWhole: Kubernetes answers, and the release is not there or was left half way.
+var errNotWhole = errors.New("the release is not whole")
+
 // inUse gives the version of the release and the settings it was given.
-func inUse(h Home) (string, vals, bool) {
+func inUse(h Home) (string, vals, error) {
 	cfg, err := helmFor(h)
 	if err != nil {
-		return "", nil, false
+		return "", nil, err
 	}
 	rel, err := action.NewGet(cfg).Run(release)
-	if err != nil {
-		return "", nil, false
+	if errors.Is(err, driver.ErrReleaseNotFound) {
+		return "", nil, errNotWhole
+	} else if err != nil {
+		return "", nil, err
 	}
 	a, err := helmrelease.NewAccessor(rel)
 	if err != nil || a.Status() != "deployed" {
-		return "", nil, false
+		return "", nil, errNotWhole
 	}
 	ca, err := chart.NewAccessor(a.Chart())
 	if err != nil {
-		return "", nil, false
+		return "", nil, err
 	}
 	v, _ := ca.MetadataAsMap()["AppVersion"].(string)
 	var given vals
 	if r, ok := rel.(*releasev1.Release); ok {
 		given = r.Config
 	}
-	return v, given, true
+	return v, given, nil
 }
 
 // sameExtras: the release already has the components these settings ask for. Only this is

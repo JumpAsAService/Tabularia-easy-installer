@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -186,6 +187,46 @@ func TestAClusterOfSomebodyElse(t *testing.T) {
 	}
 }
 
+// up is a node that has been running for that long.
+func up(since time.Duration) string {
+	return `inspect) echo '[{"Id":"abc","State":{"Running":true,"StartedAt":"` + time.Now().Add(-since).Format(time.RFC3339) + `"}}]';; `
+}
+
+// After a restart Kubernetes itself does not answer for a while: that is no reason to call
+// the installation half made, with «Uninstall» under it. Nor is it on its way for ever.
+func TestTabulariaDoesNotAnswer(t *testing.T) {
+	was := moment
+	t.Cleanup(func() { moment = was })
+	moment = 10 * time.Millisecond
+	empty := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/secrets") { // where Helm keeps its releases
+			w.Write([]byte(`{"kind":"SecretList","apiVersion":"v1","metadata":{},"items":[]}`))
+			return
+		}
+		w.Write([]byte(`{"major":"1","minor":"37"}`))
+	}))
+	defer empty.Close()
+	for name, x := range map[string]struct {
+		st    State
+		since time.Duration
+		api   string
+		want  Phase
+	}{
+		"the computer was just restarted":   {State{NodeID: "abc"}, time.Minute, "https://127.0.0.1:7", Waking},
+		"half an hour later":                {State{NodeID: "abc"}, 30 * time.Minute, "https://127.0.0.1:7", Silent},
+		"Tabularia was never there":         {State{NodeID: "abc", Open: true}, time.Minute, "https://127.0.0.1:7", Partial},
+		"nor is it, and Kubernetes says so": {State{NodeID: "abc"}, time.Minute, empty.URL, Partial},
+	} {
+		pretend(t, by(goodInfo, up(x.since)))
+		h := remember(t, x.st)
+		h.writeRaw("kubeconfig", []byte(strings.Replace(someKubeconfig, "https://127.0.0.1:7", x.api, 1)))
+		if s, err := StatusOf(t.Context(), "test", h); err != nil || s.Phase != x.want {
+			t.Errorf("%s: %s %v, want %s", name, s.Phase, err, x.want)
+		}
+	}
+}
+
 func TestAClusterThatIsGone(t *testing.T) {
 	pretend(t, by(goodInfo, noNode))
 	h := remember(t, State{NodeID: "abc", Backup: "x"})
@@ -201,6 +242,15 @@ func TestAClusterThatIsGone(t *testing.T) {
 	for _, c := range Checks(context.Background(), opts(), h) {
 		if c.ID == "version" {
 			t.Errorf("the version of nothing is in the way: %+v", c.Problem)
+		}
+	}
+	if !Lost(t.Context(), "test", h) || Lost(t.Context(), "test", remember(t, State{})) {
+		t.Error("lost is what was there")
+	}
+	// going on, as they would after a stop half way, would begin a new one in silence
+	for name, steps := range map[string][]engine.Step{"start": StartSteps("test", h), "stop": StopSteps("test", h)} {
+		if err := engine.Run(t.Context(), steps, func(engine.Event) {}); codeOf(err) != "cluster_gone" {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	o := opts()

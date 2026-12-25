@@ -286,6 +286,13 @@ func (a *app) install(ctx context.Context) int {
 			return 1
 		}
 	}
+	if goingOn && install.Lost(ctx, o.Name, a.home) { // nobody starts from empty without being told
+		a.fail(engine.Fail("cluster_gone", nil))
+		if !a.yes {
+			a.say("  %s\n\n", a.w.T("cli.empty_with", "command", a.command("install --yes")))
+			return 1
+		}
+	}
 	if o.Email == "" {
 		fmt.Fprintln(os.Stderr, a.w.T("cli.need_email"))
 		return 2
@@ -347,7 +354,7 @@ func (a *app) upgrade(ctx context.Context) int {
 	case err != nil:
 		return a.fail(err)
 	case s.Phase == install.Gone:
-		return a.fail(engine.Fail("cluster_gone", nil, "name", o.Name))
+		return a.fail(engine.Fail("cluster_gone", nil))
 	case s.Version == install.Version && s.Phase == install.Partial:
 		return a.fail(engine.Fail("not_finished", nil))
 	case s.Version == install.Version:
@@ -525,11 +532,13 @@ func (a *app) status(ctx context.Context) int {
 	case install.Partial:
 		mark, key, next = ink(p.warn, markWarn), "ui.partial", w.T("cli.go_on", "command", a.command("install"))
 	case install.Gone:
-		mark, key, next = ink(p.warn, markWarn), "ui.gone", wrap(w.T("ui.gone_fix"), a.width()-6)+"\n\n"+w.T("cli.install_with", "command", a.command("install"))
+		mark, key, next = ink(p.warn, markWarn), "problem.cluster_gone.title", wrap(w.T("problem.cluster_gone.fix"), a.width()-6)+"\n\n"+w.T("cli.empty_with", "command", a.command("install --yes"))
 	case install.Asleep:
 		mark, key, next = ink(p.muted, markStopped), "ui.asleep", w.T("cli.start_with", "command", a.command("start"))+". "+w.T("cli.not_running_note")
 	case install.Waking:
 		mark, key = ink(p.accent, spinner[0]), "ui.waking"
+	case install.Silent:
+		mark, key, next = ink(p.warn, markWarn), "ui.silent", wrap(w.T("cli.silent_with", "stop", a.command("stop"), "start", a.command("start")), a.width()-6)
 	}
 	a.say("\n  %s %s\n", mark, bold(w.T(key)))
 	if s.Phase == install.Running {

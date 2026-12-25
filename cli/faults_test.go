@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -103,6 +104,42 @@ func TestStatusForAProgram(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(out), &s); err != nil || code != 1 || s.Phase != install.Unknown || s.Problem == nil || s.Problem.Code != "docker_missing" {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+// docker puts one of ours in the PATH: a script.
+func docker(t *testing.T, script string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script")
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\ncase \"$1\" in "+script+" *) exit 1;; esac\n"), 0o755)
+	t.Setenv("PATH", dir+":/usr/bin:/bin")
+	t.Setenv("DOCKER_HOST", "")
+}
+
+const noNode = `inspect) echo "Error: No such container: x" >&2; exit 1;; `
+
+// Docker was cleaned up while Tabularia was stopped: what they did is lost, and installing
+// again must not hide it behind a new one that is empty.
+func TestTheClusterIsGone(t *testing.T) {
+	home(t, finished)
+	docker(t, noNode)
+	for _, c := range []string{"status", "start", "stop", "install"} {
+		_, out := main(t, c, "--lang", "en", "--plain")
+		if !strings.Contains(out, "no longer has Tabularia's container") {
+			t.Errorf("%s does not say it:\n%s", c, out)
+		}
+		if again := strings.Contains(out, "install --yes"); again != (c == "status" || c == "install") {
+			t.Errorf("%s, how to begin again: %v\n%s", c, again, out)
+		}
+		if strings.Contains(out, "… Checks") {
+			t.Errorf("%s went on:\n%s", c, out)
+		}
+	}
+	if _, out := main(t, "install", "--yes", "--lang", "en", "--plain"); !strings.Contains(out, "is lost") || !strings.Contains(out, "… Checks") {
+		t.Errorf("it was asked for twice, and did not begin:\n%s", out)
 	}
 }
 
