@@ -841,7 +841,10 @@ const views = {
   },
 
   lost() {
-    return [heading('power', t('ui.lost'), 'dim'), h('p', {}, t('ui.lost_fix'))]
+    const s = S.status, cut = [run, way].some((r) => r && (!r.end || r.end.problem)) && !onlySamples()
+    return [heading('power', t('ui.lost'), 'dim'),
+      s.phase === 'running' && h('p', {}, t('ui.lost_on'), ' ', h('a', { href: s.url, target: '_blank', rel: 'noopener' }, s.url)),
+      h('p', {}, t(cut ? 'ui.lost_cut' : 'ui.lost_fix'))]
   },
 }
 
@@ -892,7 +895,8 @@ function removal() {
 // ── the bar ──
 function drawBar() {
   const asks = view() === 'setup' // it has the choice of its own
-  const id = `${S.lang}/${document.documentElement.dataset.theme}/${asks}`
+  const busy = [run, way].some((r) => r && !r.end) // «Stop here» is the way then
+  const id = `${S.lang}/${document.documentElement.dataset.theme}/${asks}/${busy}/${lost}`
   const bar = $('bar')
   if (bar.dataset.of === id) return
   bar.dataset.of = id
@@ -901,7 +905,15 @@ function drawBar() {
   bar.replaceChildren(mark(), h('b', {}, 'Tabularia'), h('span.ver', {}, S.version), h('span.gap'),
     asks ? '' : h('button.quiet', { type: 'button', title: t('ui.language'), 'aria-label': `${t('ui.language')}: ${next.name}`, onclick: () => speak(next.id) }, next.id.toUpperCase()),
     h('button.quiet.icon', { type: 'button', title: t('ui.theme'), 'aria-label': t('ui.theme'), onclick: () => { theme(light ? 'dark' : 'light'); drawBar() } }, icon(light ? 'moon' : 'sun')),
-    h('button.quiet.icon', { type: 'button', title: t('ui.quit'), 'aria-label': t('ui.quit'), onclick: async () => { closed = true; await call('/api/quit', {}); source?.close(); lost = true; render() } }, icon('power')))
+    busy || lost ? '' : h('button.quiet.icon', { type: 'button', title: t('ui.quit'), 'aria-label': t('ui.quit'), onclick: quit }, icon('x')))
+}
+async function quit() {
+  closed = true
+  const r = await call('/api/quit', {})
+  if (r.status === 409) { closed = false; await refresh(); if (S.running) follow(S.action); return } // something was begun from another tab
+  source?.close()
+  lost = true
+  render()
 }
 function theme(name) {
   localStorage.theme = name

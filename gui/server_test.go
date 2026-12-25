@@ -256,6 +256,29 @@ func TestClosingStopsTheRunFirst(t *testing.T) {
 	}
 }
 
+// The × of the page is not a way to break an installation off.
+func TestThePageDoesNotCloseAtWork(t *testing.T) {
+	s, c, at := serve(t)
+	started, end := make(chan bool), make(chan bool)
+	s.mu.Lock()
+	s.begin("install", []engine.Step{{ID: "one", Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {
+		close(started)
+		<-end
+		return engine.Msg{}, nil
+	}}})
+	over := s.over
+	s.mu.Unlock()
+	<-started
+	if code, _ := post(t, c, at+"/api/quit", at, "{}"); code != http.StatusConflict {
+		t.Errorf("at work it answered %d", code)
+	}
+	close(end)
+	<-over
+	if code, _ := post(t, c, at+"/api/quit", at, "{}"); code != http.StatusNoContent {
+		t.Errorf("at rest it answered %d", code)
+	}
+}
+
 func TestState(t *testing.T) {
 	_, c, at := serve(t)
 	res, err := c.Get(at + "/api/state?lang=it")

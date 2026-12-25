@@ -142,10 +142,7 @@ func (s *Server) handler() http.Handler {
 	m.HandleFunc("GET /api/again", s.again)
 	m.HandleFunc("POST /api/run", s.run)
 	m.HandleFunc("POST /api/stop", s.stop)
-	m.HandleFunc("POST /api/quit", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-		s.once.Do(func() { close(s.quit) })
-	})
+	m.HandleFunc("POST /api/quit", s.leaves)
 	return s.guard(m)
 }
 
@@ -411,6 +408,18 @@ func (s *Server) stop(w http.ResponseWriter, _ *http.Request) {
 		s.cancel()
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// leaves closes the program, unless it is at work: that is stopped with the button that says so.
+func (s *Server) leaves(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running {
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+	s.once.Do(func() { close(s.quit) })
 }
 
 // stream tells the run from its beginning, then as it goes on: a page opened late, or
