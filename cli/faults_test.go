@@ -269,9 +269,24 @@ func TestStartedWithNoCommand(t *testing.T) {
 		t.Errorf("opened %q, and said:\n%s", at, out)
 	}
 
-	t.Setenv("DISPLAY", "") // in a terminal, with one installed already: how it is, and not the form
+	// on a server, with one installed already: the colleagues come first, and no favourites
 	os.Mkdir(filepath.Join(dir, "tabularia"), 0o700)
 	os.WriteFile(filepath.Join(dir, "tabularia", "state.json"), []byte(finished), 0o600)
+	os.WriteFile(filepath.Join(dir, "tabularia", "keys.json"), []byte(`{"encryptionKey":"x","administratorPassword":"chosen by a person"}`), 0o600)
+	ready := func(a *app, _ context.Context) int { a.ready(a.palette()); return 0 }
+	if out = run(over, ready); !strings.Contains(out, "Tomorrow: ") || strings.Index(out, " share\n") < strings.Index(out, "Tomorrow: ") {
+		t.Errorf("here:\n%s", out)
+	}
+	t.Setenv("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22")
+	if out = run(over, ready); strings.Contains(out, "Tomorrow: ") || strings.Index(out, " share\n") > strings.Index(out, "no other copy") {
+		t.Errorf("on a server:\n%s", out)
+	}
+	if out = run(over, (*app).ui); !strings.Contains(out, " status\n") || strings.Contains(out, " install\n") {
+		t.Errorf("the page, on a server:\n%s", out)
+	}
+	t.Setenv("SSH_CONNECTION", "")
+
+	t.Setenv("DISPLAY", "") // in a terminal, with one installed already: how it is, and not the form
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
 	if out = run(t.Context(), (*app).open); !strings.Contains(out, "Tabularia is stopped") {
 		t.Error(out)
@@ -294,6 +309,8 @@ func TestSomebodyElsesTabularia(t *testing.T) {
 // The colleagues are at another address than this computer: it is said wherever one looks
 // for it, with how to change it.
 func TestWhereTheColleaguesComeIn(t *testing.T) {
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("DISPLAY", ":0") // on a server there are no favourites
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer srv.Close()
 	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
@@ -336,7 +353,7 @@ func TestWhereTheColleaguesComeIn(t *testing.T) {
 	}
 
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
-	if code, out := main(t, "share", "--lang", "en", "--plain"); code != 1 || !strings.Contains(out, "Tabularia is stopped") {
+	if code, out := main(t, "share", "--lang", "en", "--plain"); code != 1 || !strings.Contains(out, "Tabularia is stopped") || !strings.Contains(out, " start\n") {
 		t.Errorf("%d %s", code, out)
 	}
 }

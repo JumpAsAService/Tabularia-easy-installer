@@ -506,6 +506,9 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 		if pr.Code == "newer_here" || pr.Code == "busy_installer" {
 			return 1 // nothing this program can go on with
 		}
+		if pr.Code == "share_asleep" {
+			a.say("  %s\n\n", a.w.T("cli.start_with", "command", a.command("start")))
+		}
 		if pr.Code == "older_here" {
 			a.say("  %s\n\n", a.w.T("cli.upgrade_with", "version", install.Version, "command", a.command("upgrade")))
 		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.setup_title") {
@@ -566,12 +569,23 @@ func (a *app) ready(p palette) {
 	if install.DesktopURL() != "" {
 		tomorrow = "ui.tomorrow_desktop"
 	}
-	for _, s := range []string{w.T("ui.tomorrow") + ": " + w.T(tomorrow, "url", install.URL(st.Port)), w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")} {
+	share := ""
+	if url == install.URL(st.Port) {
+		share = indent(w.T("cli.share_with", "command", a.command("share")), 4)
+	}
+	notes := []string{w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")}
+	if screen() {
+		notes = append([]string{w.T("ui.tomorrow") + ": " + w.T(tomorrow, "url", install.URL(st.Port))}, notes...)
+	} else if share != "" { // on a server that address opens for nobody: this comes first
+		a.say("\n%s\n", share)
+		share = ""
+	}
+	for _, s := range notes {
 		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
 	}
 	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))
-	if url == install.URL(st.Port) {
-		a.say("%s\n\n", indent(w.T("cli.share_with", "command", a.command("share")), 4))
+	if share != "" {
+		a.say("%s\n\n", share)
 	}
 	if !a.plain && !a.quiet && !a.yes {
 		OpenBrowser(url)
@@ -778,7 +792,11 @@ func (a *app) ui(ctx context.Context) int {
 	s.Program = self()
 	how := a.w.T("cli.gui_at")
 	if !screen() {
-		how = a.w.T("cli.gui_away", "command", a.command("install"), "port", s.Port())
+		next := "install"
+		if _, there := install.Settled(a.opts, a.home); there {
+			next = "status"
+		}
+		how = a.w.T("cli.gui_away", "command", a.command(next), "port", s.Port())
 	}
 	a.say("\n%s\n\n%s\n\n    %s\n\n%s\n", indent(header(p, a.w.T("ui.title")), 2), indent(wrap(how, a.width()-6), 4),
 		ink(p.accent, s.Address()), indent(wrap(a.w.T("cli.gui_close"), a.width()-6), 4))
