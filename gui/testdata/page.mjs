@@ -168,9 +168,15 @@ const stories = {
     assert.equal(p.server.posted.at(-1)[1].action, 'share')
     assert(!p.sees(T['problem.share_closed.title']), p.panel.seen)
   },
+  async 'in another network the address of the colleagues is another, and the one of here is not'() {
+    const p = await open({ status: { ...running, url: 'http://10.0.0.12:8085', shared: { url: 'http://10.0.0.12:8085', port: 8085 } }, options: { port: 18099 } })
+    assert(p.sees(T['ui.tomorrow_engine'].replace('{url}', 'http://localhost:18099')), p.panel.seen)
+    const all = p.panel.textContent
+    assert(all.indexOf(T['ui.share_folder']) < all.indexOf(T['ui.share_copy']), all) // the message says they can sign in
+  },
   async 'an empty Tabularia can still have the sample data'() {
     const p = await open({ status: running, options: { samples: 'none' } })
-    assert(p.sees(T['ui.tomorrow_engine']) && p.sees(T['ui.this_page_closes']), p.panel.seen)
+    assert(p.sees(T['ui.this_page_closes']), p.panel.seen)
     await p.button(T['ui.samples_add']).do('click')
     assert.deepEqual([p.server.posted[0][1].action, p.server.posted[0][1].samples], ['install', 'small'])
   },

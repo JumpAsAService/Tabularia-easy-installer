@@ -84,7 +84,8 @@ Desktop does not run on Windows Server.
 
        tabularia-installer share
 
-   Use that address yourself too: the links you share begin with it. `tabularia-installer unshare` closes it again.
+   To share a link, open Tabularia from there too: then it works for them as well. `tabularia-installer unshare`
+   closes it again.
 
 ### Give them access
 
@@ -101,7 +102,8 @@ whoever comes from a public address is refused.
 
 ## Tomorrow
 
-- Tabularia stays on when you close the page and the program. Save its address among your favourites.
+- Tabularia stays on when you close the page and the program. Save its `http://localhost` address among your
+  favourites: on that computer it never changes.
 - After a restart of the computer, on Windows and on a Mac open Docker Desktop and give it a couple of minutes. On
   Linux it comes back with Docker.
 - Open the installer again to see your password, or to stop Tabularia and free its memory. It recognises what is
@@ -118,7 +120,7 @@ whoever comes from a public address is refused.
 | Tabularia does not open | Open Docker Desktop and wait a couple of minutes. Then open the installer: it says how Tabularia is, and what to press |
 | You forgot the password | Open the installer. If you changed it in Tabularia, only you know the new one |
 | A download stops, on the company's network | Ask your IT to allow `docker.io` and `docker.com`, with all their subdomains |
-| Your colleagues cannot come in | The computer must be on and awake, on the same network, with the port allowed in the firewall |
+| Your colleagues cannot come in | The computer must be on and awake, on the same network, with the port allowed in the firewall. In another network its address is another: open the installer and send them the new one |
 | Tabularia is no longer in Docker | Its container was deleted, and the work in it is lost. The page lets you start again from empty |
 
 If it is not enough, the page has **Details**, with a button to copy them for your IT.

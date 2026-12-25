@@ -297,7 +297,7 @@ func TestWhereTheColleaguesComeIn(t *testing.T) {
 		if !strings.Contains(b.String(), "port is 8099") || !strings.Contains(out, "port is 8099") {
 			t.Errorf("%s\n%s", b.String(), out)
 		}
-	} else if strings.Contains(b.String(), install.URL(st.Port)) || strings.Count(b.String(), theirs) < 3 || !strings.Contains(out, theirs) || !strings.HasSuffix(theirs, ":8099") {
+	} else if /* the one among the favourites */ strings.Count(b.String(), install.URL(st.Port)) != 1 || strings.Count(b.String(), theirs) < 3 || !strings.Contains(out, theirs) || !strings.HasSuffix(theirs, ":8099") {
 		t.Errorf("not everywhere %s:\n%s\n%s", theirs, b.String(), out)
 	}
 	for _, want := range []string{"1. In Administration", "2. In Administration", "3. In Explore", "allow port 8099", "must stay on", "not encrypted", " unshare\n"} {

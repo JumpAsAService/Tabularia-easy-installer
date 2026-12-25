@@ -642,11 +642,14 @@ function access(look = 'primary') {
   ]
 }
 
+/** Where Tabularia is on this computer, whatever network it is in. */
+const local = () => `http://localhost:${S.options.port}`
+
 /** What to do first, how to find it tomorrow, and that nothing here has to stay open. */
 function whatNext() {
   const first = { ready: 'ui.first_tour', loading: 'ui.first_soon' }[S.status.samples] ?? 'ui.first_empty'
   return h('dl.next', {}, [['ui.first', first], ['ui.tomorrow', S.desktop ? 'ui.tomorrow_desktop' : 'ui.tomorrow_engine'], ['ui.this_page', 'ui.this_page_closes']]
-    .map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how))]).flat())
+    .map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how, { url: local() }))]).flat())
 }
 
 /** The colleagues: a switch, and when it is on what they are told, what to do and what to know. */
@@ -660,10 +663,11 @@ function team() {
   return h('section.team', {}, h('label', { htmlFor: 'team' }, icon('users'), h('b', {}, t('ui.share')), flip), tell,
     !busy && wrong && h('div', {}, h('p.bad', {}, title(wrong)), h('p', {}, remedy(wrong)), details(wrong)),
     on && !busy && [
-      s.shared.url && copy(() => t('ui.share_message', args), t('ui.share_copy')),
+      // before the message, which says they can sign in
       h('details', { open: way?.action === 'share' }, h('summary', {}, t('ui.share_steps')), h('ol', {}, ['users', 'group', 'folder'].map((k) => h('li', {}, t(`ui.share_${k}`))))),
+      s.shared.url && copy(() => t('ui.share_message', args), t('ui.share_copy')),
       h('ul', {}, ['awake', 'plain', 'try'].map((k) => h('li', {}, t(`ui.share_${k}`, args)))),
-      connected('scripts') && h('p.small', {}, t('ui.share_notebooks', { url: `http://localhost:${S.options.port}` })),
+      connected('scripts') && h('p.small', {}, t('ui.share_notebooks', { url: local() })),
     ])
 }
 
