@@ -47,10 +47,42 @@ data. To install from a script:
 | `check` | looks at this computer, changes nothing |
 | `status` | says how the installation is |
 | `stop`, `start` | frees the memory and takes it back; the data stays. Stopped, it stays so after a restart of the computer |
+| `share`, `unshare` | lets your colleagues in from the company's network, and keeps Tabularia to this computer again |
 | `uninstall` | removes the cluster **and all its data**, after asking for its name. Files in an S3 storage of yours stay |
 
 `--plain` writes simple lines, `--json` one event per line, `--lang en|it` chooses the
 language, `--name` keeps a second installation apart from the first.
+
+## Let your colleagues in
+
+Tabularia opens on this computer only, until you want otherwise: the switch «Let your colleagues in» in
+the page, or
+
+    tabularia-installer share
+
+It gives the address to send them, `http://` and the one of this computer in the network, with the first free
+port from 8081 on. Use it yourself too: the links you share begin with it. To close it again, at any time:
+`tabularia-installer unshare`. The port stays the same for the next time.
+
+Then, in Tabularia, give them access. A new user sees no folder until you say so:
+
+1. **Administration → Users**: create a user for each of them.
+2. **Administration → Groups**: create a group and add them to it.
+3. **Explore**, the folder to show (`Sample`, for example), **Folder settings**: under **Permissions** choose
+   the group and «view», then **Grant**.
+
+Know that:
+
+- This computer must stay on. On a laptop that is closed, nobody comes in.
+- The connection is not encrypted: use it only on the company's network, or through a VPN. On Linux whoever comes
+  from a public address is refused, because there Docker opens its ports before the firewall of the computer has
+  a say.
+- Try it from another computer or a phone. If it does not open, the port has to be allowed in the
+  firewall of this computer or of the network.
+- The notebooks open on this computer only, from `http://localhost` and the port of the installation.
+
+It is one more small container next to the cluster, `tabularia-network`, with no data in it. It comes back with
+Docker, stays when Tabularia is stopped, to say so to whoever comes, and goes away with `uninstall`.
 
 ## Sample data
 
@@ -165,7 +197,8 @@ Projects, flows, connections and data stay where they are. If something stops it
 
 ## Good to know
 
-- Tabularia answers on this computer only (`127.0.0.1`), without TLS.
+- Tabularia answers on this computer only (`127.0.0.1`), until you [let your colleagues in](#let-your-colleagues-in).
+  In both cases without TLS.
 - All your work is in one Docker container, `tabularia-control-plane`, and there is no other copy:
   export what matters. Do not delete it, and do not clean Docker up while Tabularia is stopped:
   `docker container prune` takes it away.
