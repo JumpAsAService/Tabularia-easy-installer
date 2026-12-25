@@ -89,12 +89,12 @@ Desktop does not run on Windows Server.
 
 ### Give them access
 
-A new user of Tabularia sees no folder until you say so.
+A new user of Tabularia has a folder of their own to work in, and sees none of the others until you say so.
 
-1. **Administration → Users**: create a user for each of them.
-2. **Administration → Groups**: create a group and add them to it.
-3. **Explore**, the folder to show (for example `Sample`), **Folder settings**: under **Permissions** choose the
-   group and «view», then **Grant**.
+1. **Administration → Admin → Users**: create a user for each of them.
+2. **Administration → Admin → Groups**: create a group, press its name and add them to it.
+3. **Explore**, the folder to show (for example `Sample`), then the last button at the top right, the folder's
+   settings: under **Permissions** choose the group and «view», then **Grant**.
 
 Try the address from another computer or from a phone. If it does not open, its port has to be allowed in the
 firewall. The connection is not encrypted: use it only on the company's network or through a VPN. On Linux,
@@ -250,8 +250,8 @@ cluster is told to trust it. **A registry you have** needs its path (`registry.e
 `docker.io/your-name`) and a user that can push. If its certificate is signed by your company's authority, give that
 certificate too. The registry does not change afterwards: the images are in it.
 
-Then, in Tabularia: **Administration → Scripting environments** to build a Python or R environment,
-**Administration → Statistical models** to turn on a group of models. The first build downloads a lot: two or three
+Then, in Tabularia: **Administration → Admin → Scripting environments** to build a Python or R environment,
+**Administration → Admin → Statistical models** to turn on a group of models. The first build downloads a lot: two or three
 minutes for Python, eight to twelve for R, on a laptop. The notebooks open on this computer only, at
 `http://notebooks.localhost` and the port of the installation.
 
