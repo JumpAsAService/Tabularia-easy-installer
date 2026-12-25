@@ -105,6 +105,14 @@ func TestWithoutDocker(t *testing.T) {
 	}
 }
 
+// The page has a button for it: a file for the computer it runs on.
+func TestWhereDockerDesktopIs(t *testing.T) {
+	end := map[string]string{"windows": "/Docker%20Desktop%20Installer.exe", "darwin": "/Docker.dmg"}[runtime.GOOS]
+	if at := DesktopURL(); (at == "") != (end == "") || !strings.HasSuffix(at, end) || end != "" && !strings.HasPrefix(at, "https://desktop.docker.com/") {
+		t.Errorf("%q", at)
+	}
+}
+
 // nowhere: Docker is not installed, wherever these tests run.
 func nowhere(t *testing.T) (its string) {
 	its = t.TempDir()

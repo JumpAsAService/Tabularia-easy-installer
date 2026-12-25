@@ -266,7 +266,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
 		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "program": s.Program, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
 		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "minPassword": install.MinPassword},
-		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL,
+		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL, "desktop": install.DesktopURL(),
 	})
 }
 

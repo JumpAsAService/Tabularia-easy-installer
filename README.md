@@ -10,7 +10,9 @@ and how to sign in. It never touches a cluster it did not create.
 ## What you need
 
 - Docker, running on this computer: Docker Engine on Linux, Docker Desktop on macOS and
-  Windows. Podman and a Docker on another computer are recognised and refused
+  Windows. The page has the link to download Docker Desktop. In companies with more than 250 employees, or more
+  than 10 million dollars of revenue, Docker Desktop has to be paid for. Podman and a Docker on another computer
+  are recognised and refused
 - 8 GB of memory, 16 for ten or fifteen people. Tabularia uses about 2 GB at rest; the rest is
   for your flows, and what does not fit goes to the disk
 - 15 GB of free disk

@@ -121,6 +121,7 @@ code, pre { font: 400 12px/1.6 var(--mono); }
 /* the panel, where the editor has its inspector */
 .panel { background: var(--panel); border-left: 1px solid var(--border); overflow: auto; padding: 22px 22px 26px; display: flex; flex-direction: column; gap: 18px; }
 .panel h1 { font-size: 19px; line-height: 1.3; font-weight: 700; display: flex; align-items: center; gap: 9px; text-wrap: balance; }
+.panel h1:focus { outline: none; } /* it is only where the keyboard starts from */
 .panel h1 svg.i { width: 18px; height: 18px; display: block; }
 .panel h1 .clock { margin-left: auto; font-size: 14px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 .panel .lead { color: var(--muted); margin-top: -12px; }
@@ -133,6 +134,12 @@ code, pre { font: 400 12px/1.6 var(--mono); }
 .checks b { font-weight: 600; } .checks p { color: var(--muted); }
 .checks .bone { height: 12px; margin: 4px 0; border-radius: 4px; background: var(--panel-2); animation: breathe 1.4s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: .45; } }
+
+/* what to do first, while the page looks by itself */
+.steps { margin: 0; padding-left: 20px; display: grid; gap: 12px; } .steps li { padding-left: 4px; } .steps li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.wait { display: flex; align-items: center; gap: 10px; padding: 12px 14px; color: var(--muted); background: var(--bg-soft); border: 1px solid var(--border-soft); border-radius: 10px; }
+.wait svg { color: var(--accent); animation: turn 2.4s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
 
 form { display: grid; gap: 14px; }
 .field { display: grid; gap: 5px; }

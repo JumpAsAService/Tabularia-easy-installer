@@ -60,6 +60,18 @@ func (d dockerInfo) arch() string {
 	return d.Architecture
 }
 
+// DesktopURL is the file that installs Docker on this computer, from Docker itself. Empty on
+// Linux, where each distribution has a way of its own.
+func DesktopURL() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "https://desktop.docker.com/win/main/" + runtime.GOARCH + "/Docker%20Desktop%20Installer.exe"
+	case "darwin":
+		return "https://desktop.docker.com/mac/main/" + runtime.GOARCH + "/Docker.dmg"
+	}
+	return ""
+}
+
 // dockerDirs are where Docker's installers put the command.
 var dockerDirs = func() []string {
 	if runtime.GOOS == "windows" {

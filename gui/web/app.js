@@ -169,12 +169,21 @@ async function refresh() {
   document.documentElement.lang = S.lang
   document.title = t('ui.title')
   render()
-  // what is on its way is looked at until it is there
+  watch()
+}
+/** What is on its way is looked at until it is there. Docker too: somebody may be installing it, or opening it. */
+let next
+function watch() {
   clearTimeout(next)
-  const every = !['ready', 'silent'].includes(view()) ? 0 : ['starting', 'silent'].includes(S.status.phase) ? 3000 : S.status.samples === 'loading' ? 10000 : 0
+  if (view() === 'docker') next = setTimeout(recheck, 3000)
+  if (!['ready', 'silent'].includes(view())) return
+  const every = ['starting', 'silent'].includes(S.status.phase) ? 3000 : S.status.samples === 'loading' ? 10000 : 0
   if (every) next = setTimeout(refresh, every)
 }
-let next
+async function recheck() {
+  await refresh()
+  if (['docker', 'setup'].includes(view()) && !S.problem) look(true)
+}
 let looked = 0
 async function look(quiet) {
   const mine = ++looked
@@ -184,6 +193,7 @@ async function look(quiet) {
   if (mine !== looked) return // the answer to an earlier question
   checks = data
   render()
+  watch()
 }
 async function act(action, more = {}) {
   const r = await call('/api/run', { action, lang: S.lang, ...more })
@@ -396,6 +406,8 @@ let tick = null
 const onlySamples = () => run && !run.end && run.alone && run.steps.get('open')?.state === 'done' && run.steps.get('samples')?.state === 'running'
 
 let redo = false // the answers are being changed
+/** Without Docker there is nothing to ask: first it. */
+const undocked = () => checks?.find((c) => c.id === 'docker' && c.level === 'fail')?.problem
 
 function view() {
   if (lost) return 'lost'
@@ -404,8 +416,8 @@ function view() {
   if (run?.end?.problem && run.end.problem.code !== 'cluster_gone') return 'failed'
   if (S.problem) return 'docker'
   switch (S.status.phase) {
-    case 'absent': return 'setup'
-    case 'partial': case 'gone': return redo && S.status.begun ? 'setup' : 'partial'
+    case 'partial': case 'gone': if (!redo || !S.status.begun) return 'partial' // or the form again
+    case 'absent': return undocked() ? 'docker' : 'setup'
     case 'stopped': return 'asleep'
     case 'silent': return 'silent'
   }
@@ -413,20 +425,23 @@ function view() {
 }
 
 function drawPanel() {
-  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
+  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${(S.problem ?? undocked())?.code}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
   const box = $('panel')
   if (id !== shown) {
-    const same = shown.split('/')[0] === v
+    const same = shown.split('/')[0] === v, here = [document.body, null].includes(document.activeElement) || box.contains(document.activeElement)
     shown = id
     box.classList.toggle('still', same)
     tick = null
     box.replaceChildren(...views[v]().filter(Boolean))
-    if (!same) box.scrollTop = 0
+    if (!same) {
+      box.scrollTop = 0
+      if (here) (box.querySelector('[autofocus]') ?? box.querySelector('h1')).focus({ preventScroll: true }) // who uses the keyboard goes on from here
+    }
   }
   tick?.()
 }
 
-const heading = (name, text, cls = '') => h(`h1`, {}, h(`span${cls && '.' + cls}`, { style: null }, icon(name)), text)
+const heading = (name, text, cls = '') => h('h1', { tabIndex: -1 }, h(`span${cls && '.' + cls}`, {}, icon(name)), text)
 const command = (c) => h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, h('code', {}, c), copy(() => c)))
 const details = (p) => p.detail && p.detail !== 'stopped' && h('details', {}, h('summary', {}, t('ui.details')), h('pre', { tabIndex: 0 }, p.detail))
 function copy(what, text) {
@@ -689,7 +704,7 @@ const views = {
     } }, f.email.el, f.password.el, f.port.el, size.el, extra, go)
     const gone = run?.action === 'uninstall' && run.end
     return [
-      gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', {}, t('ui.setup_title', { version: S.version })), tongues()),
+      gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', { tabIndex: -1 }, t('ui.setup_title', { version: S.version })), tongues()),
       list, form,
       h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent))),
       company(),
@@ -719,7 +734,7 @@ const views = {
   },
 
   working() {
-    const top = h('h1'), lead = h('p.lead'), body = h('div.now'), clock = h('time.clock'), field = h('div'), figures = h('div.figures', {}, h('span'), h('span.small'))
+    const top = h('h1', { tabIndex: -1 }), lead = h('p.lead'), body = h('div.now'), clock = h('time.clock'), field = h('div'), figures = h('div.figures', {}, h('span'), h('span.small'))
     const stop = button('wide', 'square', t('ui.stop_run'), async () => { stop.disabled = true; stop.lastChild.textContent = `${t('ui.stopping')}…`; await call('/api/stop', {}) })
     const bits = 32 * 7
     let cells = null
@@ -779,7 +794,15 @@ const views = {
   },
 
   docker() {
-    return [heading('triangle-alert', title(S.problem), 'bad'), h('p', {}, remedy(S.problem)), button('primary.wide', 'refresh-cw', t('ui.recheck'), async () => { await refresh(); if (view() === 'setup') look() }), details(S.problem)]
+    const p = S.problem ?? undocked(), guide = p.code === 'docker_missing' && S.desktop
+    // who was just let use Docker signs in again, and this program was started before
+    const alone = p.code.startsWith('docker_') && p.code !== 'docker_permission'
+    return [heading('triangle-alert', title(p), 'warn'),
+      ...(guide ? [h('p', {}, t('ui.docker_what')), h('ol.steps', {},
+        h('li', {}, h('button.primary', { type: 'button', onclick: () => window.open(S.desktop, '_blank', 'noopener') }, icon('download'), t('ui.docker_get'))),
+        h('li', {}, t('ui.docker_run')), h('li', {}, t('ui.docker_open')))] : [h('p', {}, remedy(p))]),
+      alone ? h('p.wait', {}, icon('refresh-cw'), t('ui.docker_wait')) : button('primary.wide', 'refresh-cw', t('ui.recheck'), recheck),
+      guide && h('p.small', {}, t('ui.docker_paid')), details(p)]
   },
 
   partial() {
