@@ -64,6 +64,7 @@ async function open(is) {
         if (server.slow) await new Promise((done) => setTimeout(done, server.slow))
         return answer(200, found)
       }
+      if (path.startsWith('/api/state') && server.late) await new Promise((done) => setTimeout(done, server.late))
       if (path.startsWith('/api/keys')) return answer(200, { password: 'the-first-one' })
       return answer(200, { ...state, desktop: '', ...server.state, options: { ...state.options, ...server.options }, status: server.status })
     },
@@ -122,6 +123,11 @@ const stories = {
     assert(p.sees(T['doing.checks']) && p.sees(T['ui.usual']) && p.sees(T['ui.stop_note']) && !p.button(T['ui.quit'], p.bar), p.panel.seen)
     await p.button(T['ui.stop_run']).do('click')
     assert(!p.sees(T['ui.stop_note']), p.panel.seen) // the work does not go on any more
+    Object.assign(p.server, { late: 2000, status: { phase: 'partial', begun: true } })
+    await p.tell({ kind: 'stopped', step: 'checks' }, { kind: 'finish', problem: { code: 'stopped' } })
+    assert(p.sees(T['doing.checks']) && !p.sees(T['ui.stop_note']), p.panel.seen) // how things are now is not known yet
+    await p.pass(2000)
+    assert(p.sees(T['problem.stopped.title']), p.panel.seen)
   },
   async 'how to begin is said once'() {
     let p = await open({ state: { running: true, action: 'install' } })

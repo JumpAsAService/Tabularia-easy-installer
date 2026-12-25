@@ -405,7 +405,7 @@ let shown = '' // the view on the screen: it is built again only when it changes
 let tick = null
 
 /** Tabularia answers, and what is left goes on without us. */
-const onlySamples = () => run && !run.end && run.alone && run.steps.get('open')?.state === 'done' && run.steps.get('samples')?.state === 'running'
+const onlySamples = () => !!run?.alone && !run.end && run.steps.get('open')?.state === 'done' && run.steps.get('samples')?.state === 'running'
 
 let redo = false // the answers are being changed
 /** Without Docker there is nothing to ask: first it. */
@@ -427,7 +427,7 @@ function view() {
 }
 
 function drawPanel() {
-  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${(S.problem ?? undocked())?.code}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
+  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${(S.problem ?? undocked())?.code}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${(v !== 'working' || onlySamples()) && keys?.password}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
   const box = $('panel')
   if (id !== shown) {
     const same = shown.split('/')[0] === v, at = document.activeElement
@@ -766,7 +766,7 @@ const views = {
     const bits = 32 * 7
     let cells = null
     tick = () => {
-      const list = steps(), s = active(list)
+      const list = steps(), s = active(list) ?? list.findLast((x) => x.state !== 'waiting') // over, and how things are now is being asked
       if (!s) return
       if (top.dataset.of !== s.id) {
         top.dataset.of = s.id
