@@ -84,6 +84,13 @@ func TestAHyphenDoesNotBreak(t *testing.T) {
 	}
 }
 
+// Nor can one with its last word on the next line.
+func TestACommandStaysOnItsLine(t *testing.T) {
+	if got := wrap("Installalo come dice docs.docker.com, poi avvialo: sudo systemctl enable --now docker. Poi torna qui.", 76); got != "Installalo come dice docs.docker.com, poi avvialo:\nsudo systemctl enable --now docker. Poi torna qui." {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestTheHelpFits(t *testing.T) {
 	for _, lang := range i18n.Languages {
 		_, out := main(t, "help", "--lang", lang) // no terminal: 80 columns
