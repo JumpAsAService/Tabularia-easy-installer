@@ -273,7 +273,6 @@ function drawCanvas() {
   const { spots, height, across } = place(list, box.clientWidth, narrow ? 0 : box.clientHeight)
   box.style.minHeight = narrow ? `${height}px` : ''
   for (const [id, el] of nodes) if (!spots.has(id)) { el.remove(); nodes.delete(id) }
-  const now = active(list)
   for (const s of list) {
     let el = nodes.get(s.id)
     if (!el) {
@@ -289,7 +288,7 @@ function drawCanvas() {
     el.style.setProperty('--at', at)
     el.style.transform = at
     el.style.width = `${p.w}px`
-    el.className = `node ${s.state}${across ? '' : ' flat'}${p.tight ? ' tight' : ''}${run && !run.end && now?.id === s.id && picked ? ' picked' : ''}`
+    el.className = `node ${s.state}${across ? '' : ' flat'}${p.tight ? ' tight' : ''}${picked === s.id ? ' picked' : ''}`
     el.querySelector('.head span').textContent = t(`step.${s.id}`)
     const slot = el.querySelector('.state-box')
     if (slot.dataset.is !== s.state) {
@@ -365,14 +364,13 @@ let over = null
 const hover = (id) => { over = id; caption() }
 const pick = (id) => { picked = picked === id ? null : id; render() }
 
-/** The step the panel talks about: the one picked, or the one that has most to say. */
+/** The step the panel talks about: the one that has most to say. */
 function active(list) {
   const running = list.filter((s) => s.state === 'running')
-  return list.find((s) => s.id === picked) ?? list.find((s) => s.state === 'failed')
-    ?? running.find((s) => s.unit === 'bytes') ?? running[0] ?? null
+  return list.find((s) => s.state === 'failed') ?? running.find((s) => s.unit === 'bytes') ?? running[0] ?? null
 }
 function caption() {
-  const id = over ?? (run && !run.end ? active(steps())?.id : picked)
+  const id = over ?? picked ?? (run && !run.end ? active(steps())?.id : null)
   const known = id && S.text[`about.${id}`]
   $('caption').textContent = known ? t(`about.${id}`, { version: S.version }) : view() === 'setup' ? t('ui.tagline', { version: S.version }) : ''
 }
@@ -773,7 +771,7 @@ const views = {
         top.querySelector('.mark')?.setAttribute('width', 20)
       }
       // how long it takes is what one asks oneself; what each step is stands under the drawing
-      lead.textContent = onlySamples() ? t('ui.samples_wait') : run.action === 'install' && !run.wasThere && !picked ? t('ui.usual') : S.text[`about.${s.id}`] ? t(`about.${s.id}`, { version: S.version }) : ''
+      lead.textContent = onlySamples() ? t('ui.samples_wait') : run.action === 'install' && !run.wasThere ? t('ui.usual') : S.text[`about.${s.id}`] ? t(`about.${s.id}`, { version: S.version }) : ''
       const bytes = s.unit === 'bytes', counts = s.total > 0 && (bytes || s.id === 'samples')
       field.hidden = figures.hidden = !counts
       if (counts) {

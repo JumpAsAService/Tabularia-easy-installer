@@ -121,6 +121,14 @@ const stories = {
     await p.tell(plan, { kind: 'start', step: 'checks' })
     assert(p.sees(T['doing.checks']) && p.sees(T['ui.usual']) && p.sees(T['ui.stop_note']) && !p.button(T['ui.quit'], p.bar), p.panel.seen)
   },
+  async 'a box that is looked at does not take the work out of sight'() {
+    const p = await open({ state: { running: true, action: 'install' } })
+    await p.tell(plan, { kind: 'start', step: 'checks' }, { kind: 'done', step: 'checks', msg: { key: 'done.checks' } }, { kind: 'start', step: 'images' })
+    const box = [...document.getElementById('canvas').all()].find((k) => k.tag === 'button' && k.textContent.includes(T['step.checks']))
+    await box.do('click')
+    assert(p.sees(T['doing.images']) && p.sees(T['ui.usual']) && !p.sees(T['doing.checks']), p.panel.seen)
+    assert.equal(document.getElementById('caption').textContent, T['about.checks'])
+  },
   async 'something was begun from another tab: it does not close'() {
     const p = await open({ status: running, refuse: (path) => path === '/api/quit' && 409 })
     p.server.state = { running: true, action: 'upgrade' }
