@@ -133,7 +133,7 @@ func TestTheClusterIsGone(t *testing.T) {
 	docker(t, noNode)
 	for _, c := range []string{"status", "start", "stop", "install"} {
 		_, out := main(t, c, "--lang", "en", "--plain")
-		if !strings.Contains(out, "no longer has Tabularia's container") {
+		if !strings.Contains(out, "no longer in Docker") {
 			t.Errorf("%s does not say it:\n%s", c, out)
 		}
 		if again := strings.Contains(out, "install --yes"); again != (c == "status" || c == "install") {

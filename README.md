@@ -29,6 +29,9 @@ Open the program with a double click: the page comes up in your browser. From a 
 `tabularia-installer`, or `tabularia-installer ui`. Keep the program open, and the computer on, until the
 installation is over; the tab can be closed.
 
+Afterwards both can be closed: Tabularia stays on, at the same address. After a restart of the computer it
+comes back with Docker. On Windows and on a Mac, open Docker Desktop first and give it a couple of minutes.
+
 ## In the terminal
 
     tabularia-installer install

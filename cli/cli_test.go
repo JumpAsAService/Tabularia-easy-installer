@@ -57,7 +57,7 @@ func TestTheRailFitsEveryTerminal(t *testing.T) {
 		}
 	}
 	plain := ansi.Strip(middle().draw(colours(true), i18n.Load("en"), 100, 0, t0.Add(20*time.Second)))
-	for _, want := range []string{"100 of 400 MB", "about 1m left", "├──", "31s", markFailed} {
+	for _, want := range []string{"100 of 400 MB", "about 1 min left", "├──", "31s", markFailed} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("%q is not there:\n%s", want, plain)
 		}

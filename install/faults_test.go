@@ -680,6 +680,11 @@ func TestPodsThatGaveUp(t *testing.T) {
 	if k.stuck(ctx, "a", "app=x") == nil {
 		t.Fatal("they are stuck")
 	}
+	for _, what := range []string{"crash", "late"} { // the name is for who reads the details, not for the title
+		if p := k.gaveUp(ctx, must(k.CoreV1().Pods("a").Get(ctx, what, metav1.GetOptions{}))); p == nil || !strings.HasPrefix(p.Detail, what+": ") {
+			t.Errorf("%s is not named: %+v", what, p)
+		}
+	}
 	k.again(ctx, "a", "app=x")
 	left := must(k.CoreV1().Pods("a").List(ctx, metav1.ListOptions{})).Items
 	if len(left) != 2 || left[0].Name != "early" || left[1].Name != "fine" {

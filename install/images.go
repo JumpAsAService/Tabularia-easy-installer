@@ -190,7 +190,7 @@ func pullImages(ctx context.Context, node, arch string, refs []string, r *engine
 	for range 2 {
 		workers.Go(func() {
 			for ref := range queue {
-				r.Note(engine.M("note.image", "image", short(ref)))
+				r.Note(engine.M("note.image"))
 				if err := d.bring(ctx, ref); err != nil {
 					fails <- err
 					cancel()

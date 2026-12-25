@@ -42,7 +42,7 @@ func took(d time.Duration) string {
 // about rounds a guess to what can be guessed.
 func about(d time.Duration) string {
 	if d < 50*time.Second {
-		return fmt.Sprintf("%ds", max(10, int(d.Seconds()+5)/10*10))
+		return fmt.Sprintf("%d s", max(10, int(d.Seconds()+5)/10*10))
 	}
-	return fmt.Sprintf("%dm", int(d.Minutes()+0.5))
+	return fmt.Sprintf("%d min", int(d.Minutes()+0.5))
 }

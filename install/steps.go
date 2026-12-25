@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
@@ -210,12 +211,13 @@ func Steps(o Options, h Home) []engine.Step {
 						return engine.Msg{}, engine.Fail("chart_failed", err)
 					}
 				}
+				r.Note(engine.M("note.starting"))
 				var before []string
 				err = k.waitFor(ctx, appNS, "app.kubernetes.io/instance="+release, 15*time.Minute, func(ready, total int, waiting []string) {
 					r.Progress(int64(ready), int64(total), "items")
 					slices.Sort(waiting)
 					if len(waiting) > 0 && !slices.Equal(waiting, before) {
-						r.Note(engine.M("note.starting", "what", waiting[0], "more", len(waiting)-1))
+						r.Log("waiting for " + strings.Join(waiting, ", "))
 						before = waiting
 					}
 				})

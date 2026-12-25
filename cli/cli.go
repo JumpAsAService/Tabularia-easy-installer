@@ -540,7 +540,11 @@ func (a *app) ready(p palette) {
 	if a.scripts() {
 		more = w.T("ui.more_scripts")
 	}
-	for _, s := range []string{w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")} {
+	tomorrow := "ui.tomorrow_engine"
+	if install.DesktopURL() != "" {
+		tomorrow = "ui.tomorrow_desktop"
+	}
+	for _, s := range []string{w.T("ui.tomorrow") + ": " + w.T(tomorrow), w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")} {
 		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
 	}
 	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))

@@ -53,7 +53,7 @@ const took = (ms) => {
   const s = Math.floor(ms / 1000)
   return s < 1 ? '' : s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, '0')}s`
 }
-const about = (ms) => (ms < 50e3 ? `${Math.max(10, Math.round(ms / 1e4) * 10)}s` : `${Math.round(ms / 6e4)}m`)
+const about = (ms) => (ms < 50e3 ? `${Math.max(10, Math.round(ms / 1e4) * 10)} s` : `${Math.round(ms / 6e4)} min`)
 
 // ── the server ──
 let lost = false
@@ -622,7 +622,7 @@ function without() {
 }
 
 /** The address and how to sign in. */
-function access() {
+function access(look = 'primary') {
   const s = S.status
   const rows = [h('dt', {}, t('ui.sign_in')), h('dd', {}, s.email), h('div.tools', {}, copy(() => s.email))]
   if (keys?.password) {
@@ -635,8 +635,15 @@ function access() {
     h('a.url', { href: s.url, target: '_blank', rel: 'noopener' }, s.url),
     h('dl.pass', {}, rows),
     keys?.password && run?.action !== 'install' && h('p.small', {}, t('ui.password_now')),
-    h('button.primary.wide', { type: 'button', disabled: s.phase === 'starting', onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
+    h(`button.${look}.wide`, { type: 'button', disabled: s.phase === 'starting', onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
   ]
+}
+
+/** What to do first, how to find it tomorrow, and that nothing here has to stay open. */
+function whatNext() {
+  const first = { ready: 'ui.first_tour', loading: 'ui.first_soon' }[S.status.samples] ?? 'ui.first_empty'
+  return h('dl.next', {}, [['ui.first', first], ['ui.tomorrow', S.desktop ? 'ui.tomorrow_desktop' : 'ui.tomorrow_engine'], ['ui.this_page', 'ui.this_page_closes']]
+    .map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how))]).flat())
 }
 
 /** The colleagues: a switch, and when it is on what they are told, what to do and what to know. */
@@ -749,11 +756,11 @@ const views = {
       if (top.dataset.of !== s.id) {
         top.dataset.of = s.id
         const [name] = looks[s.id]
-        top.replaceChildren(name ? icon(name) : mark(), t(`step.${s.id}`), clock)
+        top.replaceChildren(name ? icon(name) : mark(), t(S.text[`doing.${s.id}`] ? `doing.${s.id}` : `step.${s.id}`), clock)
         top.querySelector('.mark')?.setAttribute('width', 20)
-        lead.textContent = t(`about.${s.id}`, { version: S.version })
-        if (lead.textContent.startsWith('about.')) lead.textContent = ''
       }
+      // how long it takes is what one asks oneself; what each step is stands under the drawing
+      lead.textContent = onlySamples() ? t('ui.samples_wait') : run.action === 'install' && !run.wasThere && !picked ? t('ui.usual') : S.text[`about.${s.id}`] ? t(`about.${s.id}`, { version: S.version }) : ''
       const bytes = s.unit === 'bytes', counts = s.total > 0 && (bytes || s.id === 'samples')
       field.hidden = figures.hidden = !counts
       if (counts) {
@@ -776,13 +783,15 @@ const views = {
         const spent = s.seen - s.since, came = s.current - s.from
         figures.lastChild.textContent = s.unit !== 'items' && spent > 6e3 && came > 0 && s.current < s.total ? t('ui.left', { time: about(((s.total - s.current) / came) * spent) }) : ''
       }
-      const rows = list.filter((x) => x.state === 'running').map((x) => h('li', {}, h('strong', {}, t(`step.${x.id}`)), h('time', {}, took(Date.now() - x.at)), h('span', {}, x.state === 'running' && x.total && x.unit !== 'bytes' && !(x === s && counts) ? `${t('ui.of', { current: count(x.current), total: count(x.total) })} · ${say(x.note)}` : say(x.note))))
-      body.replaceChildren(h('ul', {}, rows))
+      const going = list.filter((x) => x.state === 'running')
+      const told = (x) => (x.total && x.unit !== 'bytes' && !(x === s && counts) ? `${t('ui.of', { current: count(x.current), total: count(x.total) })} · ${say(x.note)}` : say(x.note))
+      body.replaceChildren(going.length === 1 && going[0] === s ? h('p', {}, told(s)) // the heading has its name
+        : h('ul', {}, going.map((x) => h('li', {}, h('strong', {}, t(`step.${x.id}`)), h('time', {}, took(Date.now() - x.at)), h('span', {}, told(x))))))
       clock.textContent = took(Date.now() - run.at)
     }
     if (onlySamples()) {
       stop.replaceChildren(t('ui.samples_leave'))
-      return [top, lead, field, figures, body, h('p', {}, t('ui.samples_wait')), ...access(), h('div.foot', {}, stop)]
+      return [top, lead, field, figures, body, ...access('plain'), h('div.foot', {}, stop)]
     }
     return [top, lead, field, figures, body,
       ['install', 'upgrade'].includes(run.action) && h('div.foot', {}, h('p.small', {}, t('ui.stop_note')), stop)]
@@ -829,13 +838,15 @@ const views = {
     const now = run?.action === 'install' && run.end, wasThere = run?.wasThere, newer = run?.action === 'upgrade' && run.end
     return [
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now && wasThere ? 'ui.running_now' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
-      ...access(), team(),
+      ...access(), whatNext(), team(),
       without(), upgrade(), newer && saved(), newer && news(),
-      s.samples ? h('p', {}, t(`samples.${s.samples}`)) : !waking && !s.upgrade && button('plain', 'table-properties', t('ui.samples_add'), () => act('install', { samples: S.sizes[0].id })),
+      s.samples === 'failed' && h('p', {}, t('samples.failed')),
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
-      h('p.small', {}, t('ui.facts', { node: S.node })), h('p.small', {}, t(connected('scripts') ? 'ui.more_scripts' : 'ui.more')),
-      !now && facts(),
-      h('div.row', {}, !s.upgrade && !waking && button('plain', 'plus', t('ui.extras_add'), () => { if (!run?.end?.without) answers.extras = null; add() }), stop[0]), stop[1],
+      !s.samples && !waking && !s.upgrade && button('plain', 'table-properties', t('ui.samples_add'), () => act('install', { samples: S.sizes[0].id })),
+      h('p.small', {}, t('ui.facts', { node: S.node })),
+      h('details.more', {}, h('summary', {}, t('ui.for_it')), h('p.small', {}, t(connected('scripts') ? 'ui.more_scripts' : 'ui.more')), facts(),
+        !s.upgrade && !waking && button('plain', 'plus', t('ui.extras_add'), () => { if (!run?.end?.without) answers.extras = null; add() })),
+      ...stop,
       company(), removal(),
     ]
   },

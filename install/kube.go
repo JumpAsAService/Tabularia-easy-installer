@@ -304,7 +304,7 @@ func (k *clients) gaveUp(ctx context.Context, p *corev1.Pod) *engine.Problem {
 	for _, c := range p.Status.Conditions {
 		if c.Type == corev1.PodScheduled && c.Status == corev1.ConditionFalse && c.Reason == corev1.PodReasonUnschedulable &&
 			time.Since(c.LastTransitionTime.Time) > 45*time.Second {
-			return engine.Fail("no_room", errors.New(c.Message), "pod", p.Name)
+			return engine.Fail("no_room", errors.New(p.Name+": "+c.Message))
 		}
 	}
 	for _, c := range append(p.Status.InitContainerStatuses, p.Status.ContainerStatuses...) {
@@ -318,10 +318,10 @@ func (k *clients) gaveUp(ctx context.Context, p *corev1.Pod) *engine.Problem {
 		case "CrashLoopBackOff":
 			// services that wait for each other may fall once or twice at the start
 			if c.RestartCount >= 5 {
-				return engine.Fail("pod_crash", errors.New(k.lastWords(ctx, p.Namespace, p.Name, c.Name)), "pod", p.Name)
+				return engine.Fail("pod_crash", errors.New(p.Name+": "+k.lastWords(ctx, p.Namespace, p.Name, c.Name)))
 			}
 		case "CreateContainerConfigError", "CreateContainerError":
-			return engine.Fail("pod_crash", errors.New(w.Message), "pod", p.Name)
+			return engine.Fail("pod_crash", errors.New(p.Name+": "+w.Message))
 		}
 	}
 	return nil

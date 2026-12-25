@@ -63,10 +63,26 @@ func TestKeysAndCodeMatch(t *testing.T) {
 		}
 	}
 	for k := range en.Text {
-		if used[k] || strings.HasPrefix(k, "step.") || strings.HasPrefix(k, "about.") || strings.HasPrefix(k, "brief.") || strings.HasPrefix(k, "size.") || strings.HasPrefix(k, "samples.") || strings.HasPrefix(k, "extra.") {
+		if group, _, _ := strings.Cut(k, "."); used[k] || slices.Contains([]string{"step", "about", "brief", "doing", "size", "samples", "extra"}, group) {
 			continue // named by the ID of a step or a size, or by a state
 		}
 		t.Errorf("%s is written and never used", k)
+	}
+}
+
+// Whoever installs Tabularia may never have opened a terminal. What it is made of has its
+// names in the details, in the log and in the optional components, not on the way.
+func TestPlainWordsOnTheWay(t *testing.T) {
+	hard := regexp.MustCompile(`(?i)\b(clusters?|kind (cluster|node)|nod[eoi]s?|charts?|registry|S3|TLS|Valkey|containers?|contenitor[ei]|Kubernetes|PostgreSQL)\b`)
+	parts := regexp.MustCompile(`^(extra|cli)\.|^(step|about|brief|found|note|done|problem)\.(clickhouse|servers?|scripts|scripting|ai|git|registry|storage_\w+|extras?_\w+)\b|^problem\.(clickhouse|scripts|registry)_|^note\.registry_`)
+	said := []string{"ui.company", "problem.docker_windows_containers.fix"} // our offer, and what a menu of Docker says
+	for _, lang := range Languages {
+		for k, v := range Load(lang).Text {
+			v = regexp.MustCompile(`\{\w+\}`).ReplaceAllString(v, "")
+			if w := hard.FindString(v); w != "" && !parts.MatchString(k) && !slices.Contains(said, k) {
+				t.Errorf("%s: %s says «%s»: %s", lang, k, w, v)
+			}
+		}
 	}
 }
 

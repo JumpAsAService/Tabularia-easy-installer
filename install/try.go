@@ -126,7 +126,7 @@ func tryResult(said string, server *connection, hide []string) (string, error) {
 		Step, Detail, Version string
 	}
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &end); err != nil {
-		return "", engine.Fail("pod_crash", errors.New(hidden(said, hide)), "pod", tryName)
+		return "", engine.Fail("pod_crash", errors.New(tryName+": "+hidden(said, hide)))
 	}
 	why := errors.New(hidden(end.Detail, hide))
 	switch {
