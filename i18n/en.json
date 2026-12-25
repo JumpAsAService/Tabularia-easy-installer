@@ -2,7 +2,7 @@
   "step.checks": "Checks",
   "step.keys": "Keys",
   "step.cluster": "Space",
-  "step.images": "Download",
+  "step.images": "Fetch",
   "step.database": "Database",
   "step.queue": "Queue",
   "step.storage": "Storage",
