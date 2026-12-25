@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,13 +270,29 @@ func (h Home) ValuesFile() string   { return h.file("values.yaml") }
 // State returns nil when there is no installation.
 func (h Home) State() (*State, error) {
 	var s State
-	if err := h.read("state.json", &s); err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, engine.Fail("state_broken", err, "file", h.file("state.json"), "dir", string(h), "node", nodeName(h.name()))
+	if err := h.read("state.json", &s); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, h.unread("state.json", err)
 	}
 	return &s, nil
+}
+
+// shut: the file is there and cannot be opened. It may be as good as ever.
+func shut(err error) bool {
+	var opening *fs.PathError
+	return errors.As(err, &opening) && !errors.Is(err, fs.ErrNotExist)
+}
+
+// unread says why a file that is there gave nothing. Only a damaged one is lost.
+func (h Home) unread(n string, err error) *engine.Problem {
+	switch {
+	case !shut(err):
+		return engine.Fail("state_broken", err, "file", h.file(n), "dir", string(h), "node", nodeName(h.name()))
+	case errors.Is(err, fs.ErrPermission):
+		return engine.Fail("file_closed", err, "file", h.file(n))
+	}
+	return engine.Fail("file_busy", err, "file", h.file(n))
 }
 
 // Keys reads the keys, from the settings of the chart when their own file was lost: they
@@ -286,7 +303,13 @@ func (h Home) Keys() (*Keys, error) {
 	if err == nil && k.Fernet != "" {
 		return &k, nil
 	}
+	if shut(err) {
+		return nil, h.unread("keys.json", err)
+	}
 	b, no := os.ReadFile(h.ValuesFile())
+	if shut(no) {
+		return nil, h.unread("values.yaml", no)
+	}
 	var v struct {
 		Secrets struct{ FernetKey, JWTSecret, DBPassword, StorageSecretKey, ClickhousePassword, AdminPassword string }
 	}
@@ -294,11 +317,25 @@ func (h Home) Keys() (*Keys, error) {
 		s := v.Secrets
 		return &Keys{Fernet: s.FernetKey, JWT: s.JWTSecret, Database: s.DBPassword, Storage: s.StorageSecretKey, ClickHouse: s.ClickhousePassword, AdminPassword: s.AdminPassword, AdminMade: madeHere.MatchString(s.AdminPassword)}, nil
 	}
-	return nil, cmp.Or(err, errors.New("keys.json: no keys in it"))
+	return nil, engine.Fail("keys_lost", cmp.Or(err, errors.New("keys.json: no keys in it")), "file", h.KeysFile())
+}
+
+// unlessBusy waits a couple of seconds for a file: on Windows one that another program has
+// just opened can be neither replaced nor, for a moment, read.
+func unlessBusy(do func() error) error {
+	for try := 1; ; try++ {
+		err := do()
+		never := errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) && runtime.GOOS != "windows"
+		if err == nil || never || try == 20 {
+			return err
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 }
 
 func (h Home) read(n string, into any) error {
-	b, err := os.ReadFile(h.file(n))
+	var b []byte
+	err := unlessBusy(func() (err error) { b, err = os.ReadFile(h.file(n)); return })
 	if err != nil {
 		return err
 	}
@@ -329,7 +366,7 @@ func (h Home) writeRaw(n string, b []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), h.file(n))
+	return unlessBusy(func() error { return os.Rename(tmp.Name(), h.file(n)) })
 }
 
 func random(n int) []byte {

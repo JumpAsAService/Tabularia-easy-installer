@@ -460,7 +460,7 @@ const extrasFile = "components.json"
 func (h Home) Extras() (Extras, error) {
 	x := Extras{}
 	if err := h.read(extrasFile, &x); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, engine.Fail("state_broken", err, "file", h.file(extrasFile), "dir", string(h), "node", nodeName(h.name()))
+		return nil, h.unread(extrasFile, err)
 	}
 	return x, nil
 }

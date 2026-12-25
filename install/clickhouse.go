@@ -87,7 +87,7 @@ func clickhouseStep(o Options, h Home, memory func() int64) engine.Step {
 		}
 		keys, err := h.Keys()
 		if err != nil {
-			return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+			return engine.Msg{}, err
 		}
 		a, s3 := o.Extras.one(ClickHouse), o.storage(keys)
 		if a["where"] == Here {

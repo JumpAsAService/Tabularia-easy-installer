@@ -132,7 +132,7 @@ func ended(job *batchv1.Job) batchv1.JobConditionType {
 func (k *clients) beginSamples(ctx context.Context, o Options, h Home) error {
 	keys, err := h.Keys()
 	if err != nil {
-		return engine.Fail("keys_lost", err, "file", h.KeysFile())
+		return err
 	}
 	inBackground := metav1.DeletePropagationBackground
 	for {

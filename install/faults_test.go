@@ -1,8 +1,10 @@
 package install
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
@@ -324,6 +326,47 @@ func TestABrokenState(t *testing.T) {
 	h.writeRaw("state.json", []byte("{"))
 	if _, err := h.State(); codeOf(err) != "state_broken" {
 		t.Error(err)
+	}
+}
+
+// Files that are there and cannot be opened are not lost: nobody should be told to make
+// everything again.
+func TestFilesThatCannotBeOpened(t *testing.T) {
+	var h Home
+	for _, f := range []string{"state.json", "keys.json", "values.yaml"} {
+		h = remember(t, State{NodeID: "abc"})
+		h.writeRaw("values.yaml", []byte("secrets: {}\n"))
+		if f == "values.yaml" { // where the keys are looked for next
+			os.Remove(h.KeysFile())
+		}
+		os.Chmod(h.file(f), 0)
+		_, no := h.State()
+		_, err := h.Keys()
+		if codeOf(cmp.Or(no, err)) != "file_closed" && runtime.GOOS != "windows" && os.Getuid() != 0 {
+			t.Errorf("%s of somebody else: %v, %v", f, no, err)
+		}
+	}
+	os.Remove(h.ValuesFile())
+	os.Mkdir(h.ValuesFile(), 0o700) // there, and no way to read it
+	if _, err := h.Keys(); codeOf(err) != "file_busy" {
+		t.Errorf("%v", err)
+	}
+}
+
+// An antivirus or an indexer opens a new file for a moment, and Windows then refuses.
+func TestAFileBusyForAMoment(t *testing.T) {
+	tries := 0
+	if err := unlessBusy(func() error {
+		if tries++; tries < 3 {
+			return errors.New("the process cannot access the file")
+		}
+		return nil
+	}); err != nil || tries != 3 {
+		t.Errorf("%v after %d", err, tries)
+	}
+	tries = 0
+	if unlessBusy(func() error { tries++; return fs.ErrNotExist }); tries != 1 {
+		t.Error("a file that is not there was waited for")
 	}
 }
 

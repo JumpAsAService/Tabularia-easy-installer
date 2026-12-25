@@ -199,7 +199,7 @@ func connectServer(o Options, h Home, memory func() int64) connector {
 	return func(ctx context.Context, r *engine.Reporter, t *tabularia, a Answers) (engine.Msg, error) {
 		keys, err := h.Keys()
 		if err != nil {
-			return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+			return engine.Msg{}, err
 		}
 		name, s3 := a["name"], o.storage(keys)
 		s := serverOf(a, ClickHouse+"-"+name, s3, keys, memory())
@@ -260,7 +260,7 @@ func (e *refusal) Error() string { return fmt.Sprintf("%d: %s", e.status, e.why)
 func signIn(ctx context.Context, o Options, h Home) (*tabularia, error) {
 	keys, err := h.Keys()
 	if err != nil {
-		return nil, engine.Fail("keys_lost", err, "file", h.KeysFile())
+		return nil, err
 	}
 	t := &tabularia{url: URL(o.Port) + "/api"}
 	var in struct {

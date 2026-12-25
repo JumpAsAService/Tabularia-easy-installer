@@ -225,7 +225,7 @@ func scriptsStep(o *Options, h Home) engine.Step {
 		}
 		keys, err := h.Keys()
 		if err != nil {
-			return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+			return engine.Msg{}, err
 		}
 		if a["where"] != Here && a[outcome] == "" { // first what can be wrong
 			r.Note(engine.M("note.registry_try"))
@@ -357,7 +357,7 @@ func connectScripts(h Home) connector {
 	return func(ctx context.Context, r *engine.Reporter, t *tabularia, a Answers) (engine.Msg, error) {
 		keys, err := h.Keys()
 		if err != nil {
-			return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+			return engine.Msg{}, err
 		}
 		if err := t.call(ctx, "PUT", "/admin/scripting/storage", vals{"endpoint": scriptsURL, "region": "us-east-1", "bucket": scriptsBucket,
 			"access_key": scriptsUser, "secret_key": keys.Scripts}, nil); err != nil {

@@ -74,7 +74,7 @@ func Steps(o Options, h Home) []engine.Step {
 			var k *Keys
 			if there {
 				if k, err = h.Keys(); err != nil {
-					return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+					return engine.Msg{}, err
 				}
 				lost := h.read("keys.json", &Keys{}) != nil // they came from values.yaml
 				if k.ClickHouse == "" {
@@ -228,7 +228,7 @@ func Steps(o Options, h Home) []engine.Step {
 				if a := o.Extras.one(Scripts); a != nil {
 					keys, err := h.Keys()
 					if err != nil {
-						return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+						return engine.Msg{}, err
 					}
 					if err := letIn(ctx, h, a, keys); err != nil {
 						return engine.Msg{}, engine.Fail("scripts_setup", err)
@@ -306,7 +306,7 @@ func service(h Home, id, app, what string, secret func(*Keys) (name, key, value 
 		if secret != nil {
 			keys, err := h.Keys()
 			if err != nil {
-				return engine.Msg{}, engine.Fail("keys_lost", err, "file", h.KeysFile())
+				return engine.Msg{}, err
 			}
 			name, key, value := secret(keys)
 			if err := k.secret(ctx, name, map[string]string{key: value}); err != nil {
