@@ -576,6 +576,24 @@ func TestTheNodeComesBackUnlessStopped(t *testing.T) {
 	}
 }
 
+// On a machine with 4 GB what runs in the node has some 600 threads, and ClickHouse wants more.
+func TestTheNodeHasRoomForThreads(t *testing.T) {
+	asked := pretend(t, by(goodInfo, `update|exec) :;; `))
+	h := remember(t, State{NodeID: "abc"})
+	h.writeRaw("kubeconfig", []byte(someKubeconfig))
+	node := &container{ID: "abc"}
+	node.State.Running = true
+	if err := wake(t.Context(), "test", node, h); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(asked)
+	for _, want := range []string{"update --pids-limit -1 abc\n", "exec abc sh -c", "DefaultTasksMax=infinity", "systemctl daemon-reload"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%q is not there:\n%s", want, b)
+		}
+	}
+}
+
 // After a restart the port may be somebody else's. Choosing another is not a way out: the
 // node was made with that one.
 func TestTheirPortIsTakenAtTheStart(t *testing.T) {

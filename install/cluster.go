@@ -34,6 +34,16 @@ func stays(ctx context.Context, node string) {
 	docker(ctx, "update", "--restart", "unless-stopped", node)
 }
 
+// roomy lets what runs in the node have the threads it asks for. On Linux Docker gives the
+// node 15% of those of the machine, and the systemd in the node gives each container 15% of
+// that: with 4 GB of memory they are about 600, and ClickHouse does not start with so few.
+// It is for the containers that are made from here on.
+func roomy(ctx context.Context, node string) {
+	docker(ctx, "update", "--pids-limit", "-1", node)
+	docker(ctx, "exec", node, "sh", "-c", `f=/etc/systemd/system.conf.d/tabularia.conf; [ -f $f ] && exit
+mkdir -p ${f%/*} && printf '[Manager]\nDefaultTasksMax=infinity\n' >$f && systemctl daemon-reload`)
+}
+
 // clusterOn is the cluster, answering on that port of this computer and of no other.
 func clusterOn(port int) *v1alpha4.Cluster {
 	return &v1alpha4.Cluster{
@@ -136,6 +146,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		return engine.Fail("cluster_failed", errors.Join(err, errors.New("the node is not there")))
 	}
 	stays(ctx, node.ID)
+	roomy(ctx, node.ID)
 	r.Note(engine.M("note.kind_wait"))
 	k, err := connect(h)
 	if err != nil {
@@ -202,6 +213,7 @@ func wake(ctx context.Context, name string, node *container, h Home) error {
 		}
 	} else {
 		docker(ctx, "exec", node.ID, "systemctl", "start", "kubelet") // when it did not help, the wait after this tells
+		roomy(ctx, node.ID)                                           // one made by an older installer
 	}
 	if _, err := connect(h); err == nil {
 		return nil
