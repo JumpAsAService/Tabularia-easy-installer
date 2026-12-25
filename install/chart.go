@@ -49,16 +49,15 @@ func workerMemory(chart, docker int64) int64 {
 }
 
 // values are the chart's settings for one computer: one copy of everything, and small
-// CPU requests, which here would only keep pods waiting for a core that is free. docker is
-// the memory it has.
+// requests, which here would only keep pods waiting for a core, or for memory, that is free.
+// The chart's own do not fit in the half of 8 GB that Docker Desktop takes. docker is the
+// memory it has.
 func values(o Options, k *Keys, zone string, docker int64) vals {
-	one := func(cpu, mem string) vals {
-		return vals{"replicaCount": 1, "resources": vals{"requests": vals{"cpu": cpu, "memory": mem}}}
-	}
-	worker := func(cpu, mem string, chart int64) vals {
-		v := one(cpu, mem)
-		v["resources"].(vals)["limits"] = vals{"memory": strconv.FormatInt(workerMemory(chart, docker)>>20, 10) + "Mi"}
-		return v
+	asks := func(cpu string) vals { return vals{"requests": vals{"cpu": cpu, "memory": "64Mi"}} }
+	worker := func(cpu string, chart int64) vals {
+		r := asks(cpu)
+		r["limits"] = vals{"memory": strconv.FormatInt(workerMemory(chart, docker)>>20, 10) + "Mi"}
+		return vals{"replicaCount": 1, "resources": r}
 	}
 	s3 := o.storage(k)
 	v := vals{
@@ -75,16 +74,19 @@ func values(o Options, k *Keys, zone string, docker int64) vals {
 		"app":  vals{"timezone": zone},
 		"gateway": vals{
 			"replicas":     1,
-			"resources":    vals{"requests": vals{"cpu": "50m"}},
-			"orchestrator": vals{"replicas": 1, "resources": vals{"requests": vals{"cpu": "50m"}}},
+			"resources":    asks("50m"),
+			"orchestrator": vals{"replicas": 1, "resources": asks("50m")},
 		},
-		"engineApi":       one("50m", "384Mi"),
-		"worker":          worker("100m", "512Mi", 8),
-		"documentsWorker": worker("50m", "384Mi", 6),
-		"previewWorker":   worker("50m", "384Mi", 4),
-		"frontend":        vals{"replicaCount": 1},
-		"ingress":         vals{"enabled": false}, // assets/door.yaml does its work
-		"networkPolicy":   vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
+		"engineApi":         vals{"replicaCount": 1, "resources": asks("50m")},
+		"aiService":         vals{"resources": asks("50m")},
+		"worker":            worker("100m", 8),
+		"documentsWorker":   worker("50m", 6),
+		"previewWorker":     worker("50m", 4),
+		"maintenanceWorker": vals{"resources": asks("25m")},
+		"beat":              vals{"resources": asks("25m")},
+		"frontend":          vals{"replicaCount": 1, "resources": asks("50m")},
+		"ingress":           vals{"enabled": false}, // assets/door.yaml does its work
+		"networkPolicy":     vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
 	}
 	if a := o.Extras.one(ClickHouse); a != nil {
 		s := serverOf(a, ClickHouse, s3, k, o.clickhouseMemory(docker))

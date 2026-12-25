@@ -1,6 +1,7 @@
 package install
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"fmt"
@@ -14,6 +15,8 @@ import (
 	"testing"
 
 	"helm.sh/helm/v4/pkg/chart"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/yaml"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 )
@@ -92,6 +95,37 @@ func TestTheWorkersLeaveRoomForTheRest(t *testing.T) {
 		if got, _ := c.Values()[w].(vals)["resources"].(vals)["limits"].(vals)["memory"].(string); got != fmt.Sprintf("%dGi", want/gb) {
 			t.Errorf("the chart gives %s to %s", got, w)
 		}
+	}
+}
+
+// All that is made asks for less memory than Docker has at least, also while an upgrade has
+// each program there twice. What does not fit is never started.
+func TestTheLeastMemoryIsEnough(t *testing.T) {
+	asked := func(manifests string) (all int64) {
+		for _, m := range strings.Split(manifests, "\n---") {
+			var o struct {
+				Spec struct{ Template corev1.PodTemplateSpec }
+			}
+			if err := yaml.Unmarshal([]byte(m), &o); err != nil {
+				t.Fatal(err)
+			}
+			for _, c := range o.Spec.Template.Spec.InitContainers {
+				if c.RestartPolicy != nil { // it stays, beside the others
+					all += c.Resources.Requests.Memory().Value()
+				}
+			}
+			for _, c := range o.Spec.Template.Spec.Containers {
+				all += cmp.Or(c.Resources.Requests.Memory().Value(), c.Resources.Limits.Memory().Value()) // as Kubernetes does
+			}
+		}
+		return all
+	}
+	all := 2*asked(must(render(values(opts(), NewKeys(""), "UTC", needMem)))) + 290<<20 // of Kubernetes itself
+	for _, f := range []string{"database", "queue", "storage", "door", "samples", "samples-job"} {
+		all += asked(string(must(assets.ReadFile("assets/" + f + ".yaml"))))
+	}
+	if all > needMem {
+		t.Errorf("%d MiB asked, of %d", all>>20, needMem>>20)
 	}
 }
 

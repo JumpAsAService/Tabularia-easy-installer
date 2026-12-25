@@ -378,7 +378,7 @@ func TestWhatOnlyWarns(t *testing.T) {
 		t.Errorf("a folder of the virtual machine: %s, at worst %s", dir, worst)
 	}
 	// the second MemTotal is the one that counts
-	for mib, want := range map[int]string{3500: "no_memory", 5000: "little_memory_desktop", 7600: ""} {
+	for mib, want := range map[int]string{3500: "no_memory", 3700: "little_memory_desktop", 7600: ""} {
 		c := asked(fmt.Sprintf(`"MemTotal":%d,`, mib<<20) + desktop)["memory"]
 		got := ""
 		if c.Problem != nil {

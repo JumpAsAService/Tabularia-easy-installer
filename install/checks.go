@@ -32,11 +32,11 @@ type Check struct {
 // 1.8 GB of memory, 3 GB of images and 1 GB for the node. The flows and the data come on top.
 const (
 	needCPU, wantCPU   = 2, 4
-	needMem, wantMem   = 4 * gb, 8 * gb
+	needMem, wantMem   = 7 * gb / 2, 8 * gb // a computer with 8 GB, of which Docker Desktop takes half
 	freeMem            = 3 * gb
 	needDisk, wantDisk = 8 * gb, 15 * gb
 
-	// Docker Desktop takes half of the memory: this is a computer with 16 GB, as it comes
+	// and this is one with 16
 	wantMemDesktop = 7 * gb
 )
 
@@ -89,7 +89,7 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 		want = wantMemDesktop
 		code = "little_memory_desktop"
 	}
-	mem := level(info.MemTotal, needMem*95/100, want*95/100) // the kernel keeps a part for itself
+	mem := level(info.MemTotal, needMem, want*95/100) // the kernel keeps a part for itself
 	if mem == Blocked {
 		want = needMem
 		code = "no_memory"
