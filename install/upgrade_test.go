@@ -68,6 +68,15 @@ func TestTheFirstCopyIsKept(t *testing.T) {
 	}
 }
 
+// Whoever tries again a week later should know what the copy is missing.
+func TestTheCopyHasADate(t *testing.T) {
+	for file, want := range map[string]string{"/a-b/1.5.3-20261224-100000.dump": "2026-12-24", "/a/mine.dump": "/a/mine.dump"} {
+		if got := (&State{Backup: file}).backupDate(); got != want {
+			t.Errorf("%s: %s", file, got)
+		}
+	}
+}
+
 func TestOnlyOurOldImagesGo(t *testing.T) {
 	got := leftovers([]string{
 		"docker.io/jumpasaservice/tabularia-gateway-go:1.5.3", "docker.io/jumpasaservice/tabularia-gateway-go:1.5.4",

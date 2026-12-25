@@ -561,6 +561,32 @@ func TestTheirPortIsTakenAtTheStart(t *testing.T) {
 	}
 }
 
+// Going on with one that is there cannot change the port either; before there is a cluster
+// another one is the way.
+func TestThePortCanBeChangedOrNot(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	o := opts()
+	o.Port = l.Addr().(*net.TCPAddr).Port
+	for want, x := range map[string]struct {
+		st   State
+		node string
+	}{
+		"port_busy":  {State{NodeID: "abc"}, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `},
+		"port_taken": {State{}, noNode},
+	} {
+		pretend(t, by(goodInfo, x.node))
+		for _, c := range Checks(t.Context(), o, remember(t, x.st)) {
+			if c.ID == "port" && (c.Problem == nil || c.Problem.Code != want) {
+				t.Errorf("%+v, want %s", c.Problem, want)
+			}
+		}
+	}
+}
+
 // Two gigabytes of images: the one of the node is nobody's any more.
 func TestUninstallingTakesTheImageOfTheNode(t *testing.T) {
 	asked := pretend(t, by(goodInfo, node("abc", "18080"), `ps) :;; rm) :;; `))

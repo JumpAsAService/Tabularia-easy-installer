@@ -743,10 +743,11 @@ const views = {
 
   failed() {
     const p = run.end.problem, again = run.action
-    const usable = again === 'install' && S.status.phase === 'running' // only the sample data is missing
+    const usable = S.status.phase === 'running' && ['install', 'upgrade'].includes(again) // the sample data is missing, or the version is the one of before
     const go = button(usable ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), () => act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port }))
     const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && button('plain.wide', null, t('ui.extras_fix'), add))
-    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
+    return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)),
+      again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
       command(`tabularia-installer ${again}${flags()}`)]
   },
 
@@ -761,7 +762,7 @@ const views = {
   },
 
   asleep() {
-    return [heading('power', t('ui.asleep'), 'dim'), h('p.lead', {}, t('cli.not_running_note')), button('primary.wide', 'play', t('ui.start'), () => act('start')), upgrade(), facts(), removal()]
+    return [heading('power', t('ui.asleep'), 'dim'), h('p', {}, t('cli.not_running_note', { node: S.node })), button('primary.wide', 'play', t('ui.start'), () => act('start')), upgrade(), facts(), removal()]
   },
 
   silent() {
@@ -777,7 +778,7 @@ const views = {
       without(), upgrade(), newer && saved(), newer && news(),
       s.samples && h('p', {}, t(`samples.${s.samples}`)),
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
-      h('div.small', {}, t('ui.keys_at'), h('code.path', {}, S.keysFile)), h('p.small', {}, t('ui.facts')), h('p.small', {}, t(connected('scripts') ? 'ui.more_scripts' : 'ui.more')),
+      h('p.small', {}, t('ui.facts', { node: S.node })), h('p.small', {}, t(connected('scripts') ? 'ui.more_scripts' : 'ui.more')),
       !now && facts(),
       h('div.row', {}, !s.upgrade && !waking && button('plain', 'plus', t('ui.extras_add'), () => { if (!run?.end?.without) answers.extras = null; add() }), stop[0]), stop[1],
       company(), removal(),
@@ -810,7 +811,7 @@ function upgrade() {
     h('div.row', {}, button('plain', null, t('ui.upgrade', { version: S.version }), () => act('upgrade')), news()))
 }
 const news = () => h('a.small', { href: S.news, target: '_blank', rel: 'noopener' }, t('ui.whats_new'))
-const saved = () => S.status.backup && h('div.small', {}, t('ui.copy_at'), h('code.path', {}, S.status.backup))
+const saved = () => S.status.backup && h('div.small', {}, t('ui.copy_at'), h('code.path', {}, S.status.backup), h('a', { href: S.restore, target: '_blank', rel: 'noopener' }, t('ui.copy_how')))
 
 function facts() {
   const s = S.status
@@ -826,7 +827,7 @@ function removal() {
   const open = () => {
     const go = h('button.danger', { type: 'button', disabled: true, onclick: () => act('uninstall', { name }) }, t('ui.remove_all'))
     const input = h('input', { id: 'sure', autocomplete: 'off', spellcheck: false, oninput: () => { go.disabled = input.value !== name }, onkeydown: (e) => { if (e.key === 'Enter' && !go.disabled) go.click(); if (e.key === 'Escape') { closed(); box.firstChild.focus() } } })
-    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure', { name })), S.options.extras?.storage && h('p', {}, t('ui.uninstall_storage', { bucket: S.options.extras.storage[0].bucket })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
+    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure')), S.options.extras?.storage && h('p', {}, t('ui.uninstall_storage', { bucket: S.options.extras.storage[0].bucket })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
     input.focus()
   }
   closed()

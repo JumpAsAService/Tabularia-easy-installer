@@ -264,6 +264,7 @@ func HomeOf(name string) (Home, error) {
 }
 
 func (h Home) name() string         { return filepath.Base(string(h)) }
+func (h Home) Node() string         { return nodeName(h.name()) } // the container that Docker shows
 func (h Home) file(n string) string { return filepath.Join(string(h), n) }
 func (h Home) Kubeconfig() string   { return h.file("kubeconfig") }
 func (h Home) KeysFile() string     { return h.file("keys.json") }
@@ -290,7 +291,7 @@ func shut(err error) bool {
 func (h Home) unread(n string, err error) *engine.Problem {
 	switch {
 	case !shut(err):
-		return engine.Fail("state_broken", err, "file", h.file(n), "dir", string(h), "node", nodeName(h.name()))
+		return engine.Fail("state_broken", err, "file", h.file(n), "dir", string(h), "node", h.Node())
 	case errors.Is(err, fs.ErrPermission):
 		return engine.Fail("file_closed", err, "file", h.file(n))
 	}
@@ -424,3 +425,6 @@ func NewPassword() string {
 
 // GuidesURL is where the public guides are, and the way to support.
 const GuidesURL = "https://github.com/JumpAsAService/Tabularia/tree/main/docs"
+
+// RestoreURL is how to put back the copy an upgrade makes.
+const RestoreURL = "https://github.com/JumpAsAService/Tabularia/blob/main/docs/deploy/upgrading.md#when-something-goes-wrong"

@@ -143,6 +143,18 @@ func TestTheClusterIsGone(t *testing.T) {
 	}
 }
 
+// What not to do while it is stopped is said, also when there is a newer version to tell of.
+func TestStoppedAndOlder(t *testing.T) {
+	home(t, finished)
+	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
+	_, out := main(t, "status", "--lang", "en", "--plain")
+	for _, want := range []string{"«tabularia-control-plane»", " start\n", " upgrade\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is not there:\n%s", want, out)
+		}
+	}
+}
+
 func TestSomebodyElsesTabularia(t *testing.T) {
 	home(t, "")
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":true},"HostConfig":{"PortBindings":{"30080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}}}]';; `)

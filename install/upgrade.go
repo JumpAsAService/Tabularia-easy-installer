@@ -66,7 +66,7 @@ func backupStep(h Home) engine.Step {
 			return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 		}
 		if st.keepsBackup(deployed(h)) {
-			return engine.M("done.backup_kept"), nil
+			return engine.M("done.backup_kept", "date", st.backupDate()), nil
 		}
 		fail := func(err error) (engine.Msg, error) {
 			if ctx.Err() != nil {
@@ -108,7 +108,7 @@ func backupStep(h Home) engine.Step {
 		if err := tmp.Close(); err != nil {
 			return fail(err)
 		}
-		file := filepath.Join(h.backups(), st.Version+"-"+time.Now().Format("20060102-150405")+".dump")
+		file := filepath.Join(h.backups(), st.Version+"-"+time.Now().Format(backupTime)+".dump")
 		if err := os.Rename(tmp.Name(), file); err != nil {
 			return fail(err)
 		}
@@ -128,6 +128,19 @@ func (st *State) keepsBackup(has string, whole bool) bool {
 	}
 	_, err := os.Stat(st.Backup)
 	return err == nil
+}
+
+const backupTime = "20060102-150405" // in the name of the copy
+
+// backupDate is the day of the copy: whoever tries again a week later should know that what
+// was done since is not in it.
+func (st *State) backupDate() string {
+	_, stamp, _ := strings.Cut(strings.TrimSuffix(filepath.Base(st.Backup), ".dump"), "-")
+	t, err := time.Parse(backupTime, stamp)
+	if err != nil {
+		return st.Backup
+	}
+	return t.Format(time.DateOnly)
 }
 
 func (h Home) backups() string { return h.file("backups") }

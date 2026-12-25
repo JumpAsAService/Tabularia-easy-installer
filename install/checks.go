@@ -145,7 +145,11 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	if (mine && node.door() == o.Port && node.State.Running) || portFree(o.Port) {
 		add("port", Fine, engine.M("found.port", "port", o.Port), nil)
 	} else {
-		add("port", Blocked, engine.M("found.port_taken", "port", o.Port), engine.Fail("port_taken", nil, "port", o.Port))
+		p := engine.Fail("port_taken", nil, "port", o.Port)
+		if mine && st.Making == 0 { // it was made with that one, and has no other
+			p = engine.Fail("port_busy", nil)
+		}
+		add("port", Blocked, engine.M("found.port_taken", "port", o.Port), p)
 	}
 
 	if err := reachRegistry(ctx); err != nil {

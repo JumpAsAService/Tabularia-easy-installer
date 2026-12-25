@@ -130,9 +130,10 @@ and goes on, with the answers you gave.
 
 - One installer at a time works on an installation: a second one says so and does nothing.
 - The administrator and the port are chosen once. Until the cluster exists the page lets you
-  change them; after that the way is `uninstall`, or a second installation with `--name`.
-- If somebody deletes the cluster, its data goes with it. The installer notices, and can make a
-  new one with the same way in.
+  change them; after that the way is a second installation with `--name`, or `uninstall`, which
+  deletes the data too.
+- If Docker loses the cluster, its data goes with it. The installer says so, and starts again
+  from empty, with the same way in, only when asked: a button of its own, or `install --yes`.
 
 ## Upgrade
 
@@ -151,7 +152,8 @@ Projects, flows, connections and data stay where they are. If something stops it
 `upgrade` again: it goes on from there, and keeps the first copy.
 
 - The copy is of the database: projects, flows, connections, users. It is a PostgreSQL archive,
-  for `pg_restore`. The data of the datasources is not in it, and the upgrade does not touch it.
+  for `pg_restore`: [how to put it back](https://github.com/JumpAsAService/Tabularia/blob/main/docs/deploy/upgrading.md#when-something-goes-wrong)
+  takes a technical person. The data of the datasources is not in it, and the upgrade does not touch it.
 - It never goes back: an older installer refuses a newer installation.
 - It upgrades only what it installed.
 - `uninstall` removes the copies too.
@@ -160,9 +162,11 @@ Projects, flows, connections and data stay where they are. If something stops it
 ## Good to know
 
 - Tabularia answers on this computer only (`127.0.0.1`), without TLS.
-- Your data is in the cluster and there is no other copy: export what matters.
-- The passwords and the encryption key are in a file only you can read; the installer says
-  where. Keep a copy: without that key the passwords of your connections cannot be read.
+- All your work is in one Docker container, `tabularia-control-plane`, and there is no other copy:
+  export what matters. Do not delete it, and do not clean Docker up while Tabularia is stopped:
+  `docker container prune` takes it away.
+- The passwords and the encryption key are in `keys.json`, which only you can read, in the
+  folder that `status` shows.
 - Python and R scripts, statistical models, notebooks and the data API are part of Tabularia
   and start switched off. [The guides](https://github.com/JumpAsAService/Tabularia/tree/main/docs)
   say how to turn them on, and how to install Tabularia on a cluster of your own.

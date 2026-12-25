@@ -144,7 +144,7 @@ func Main(args []string) int {
 		return a.operate(ctx, a.w.T("ui.start"), install.StartSteps(a.opts.Name, a.home), func(p palette) { a.back(p, a.w.T("ui.running_now")) })
 	case "stop":
 		return a.operate(ctx, a.w.T("ui.stop"), install.StopSteps(a.opts.Name, a.home), func(p palette) {
-			a.say("\n  %s\n  %s\n", a.w.T("ui.stopped_ok"), ink(p.muted, a.w.T("cli.start_with", "command", a.command("start"))))
+			a.say("\n  %s\n\n%s\n\n    %s\n\n", bold(a.w.T("ui.asleep")), indent(a.stopped(), 4), ink(p.muted, a.w.T("cli.start_with", "command", a.command("start"))))
 		})
 	case "uninstall":
 		return a.uninstall(ctx)
@@ -376,13 +376,18 @@ func (a *app) upgrade(ctx context.Context) int {
 	})
 }
 
-// copyAt says where the copy of the database is, when there is one.
+// stopped is what not to do while Tabularia is.
+func (a *app) stopped() string {
+	return wrap(a.w.T("cli.not_running_note", "node", a.home.Node()), a.width()-6)
+}
+
+// copyAt says where the copy of the database is, when there is one, and how to put it back.
 func (a *app) copyAt(p palette) string {
 	st, err := a.home.State()
 	if err != nil || st == nil || st.Backup == "" {
 		return ""
 	}
-	return indent(ink(p.muted, wrap(a.w.T("ui.copy_at"), a.width()-6)), 4) + "\n    " + st.Backup + "\n\n"
+	return indent(ink(p.muted, wrap(a.w.T("ui.copy_at"), a.width()-6)), 4) + "\n    " + st.Backup + "\n    " + ink(p.muted, install.RestoreURL) + "\n\n"
 }
 
 // operate runs steps in the way that suits where the output goes, then tells the end.
@@ -438,7 +443,11 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 			}
 			a.say("  %s\n\n", ink(p.muted, a.w.T("cli.go_on", "command", a.command("install"))))
 		} else if title == a.w.T("ui.upgrade", "version", install.Version) {
-			a.say("%s  %s\n\n", a.copyAt(p), ink(p.muted, a.w.T("cli.go_on", "command", a.command("upgrade"))))
+			safe := a.w.T("ui.data_there")
+			if s, _ := install.StatusOf(context.WithoutCancel(ctx), a.opts.Name, a.home); s.Phase == install.Running {
+				safe += " " + a.w.T("ui.still_running")
+			}
+			a.say("%s\n\n%s  %s\n\n", indent(wrap(safe, a.width()-4), 2), a.copyAt(p), ink(p.muted, a.w.T("cli.go_on", "command", a.command("upgrade"))))
 		}
 		return 1
 	}
@@ -453,7 +462,7 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 	return 0
 }
 
-// ready is what a person needs now: the address, how to sign in, where the keys are.
+// ready is what a person needs now: the address and how to sign in.
 func (a *app) ready(p palette) {
 	st, _ := a.home.State()
 	k, err := a.home.Keys()
@@ -462,7 +471,6 @@ func (a *app) ready(p palette) {
 	}
 	w := a.w
 	a.say("\n  %s %s\n\n%s\n", ink(p.good, markDone), bold(w.T("ui.installed_in")), indent(access(w, p, st, k), 4))
-	a.say("\n%s\n    %s\n", indent(ink(p.muted, wrap(w.T("ui.keys_at"), a.width()-6)), 4), a.home.KeysFile())
 	if st.Samples != "" && st.Samples != install.NoSamples {
 		a.say("\n%s\n", indent(wrap(w.T("samples."+cmp.Or(a.samples(), install.SamplesLoading)), a.width()-6), 4))
 	}
@@ -470,7 +478,7 @@ func (a *app) ready(p palette) {
 	if x, _ := a.home.Extras(); len(x[install.Scripts]) > 0 {
 		more = w.T("ui.more_scripts")
 	}
-	for _, s := range []string{w.T("ui.facts"), more, w.T("ui.company")} {
+	for _, s := range []string{w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")} {
 		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
 	}
 	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))
@@ -540,7 +548,7 @@ func (a *app) status(ctx context.Context) int {
 	case install.Gone:
 		mark, key, next = ink(p.warn, markWarn), "problem.cluster_gone.title", wrap(w.T("problem.cluster_gone.fix"), a.width()-6)+"\n\n"+w.T("cli.empty_with", "command", a.command("install --yes"))
 	case install.Asleep:
-		mark, key, next = ink(p.muted, markStopped), "ui.asleep", w.T("cli.start_with", "command", a.command("start"))+". "+w.T("cli.not_running_note")
+		mark, key, next = ink(p.muted, markStopped), "ui.asleep", a.stopped()+"\n\n"+w.T("cli.start_with", "command", a.command("start"))
 	case install.Waking:
 		mark, key = ink(p.accent, spinner[0]), "ui.waking"
 	case install.Silent:
@@ -564,7 +572,11 @@ func (a *app) status(ctx context.Context) int {
 		next = w.T("cli.samples_with", "command", a.command("install"))
 	}
 	if s.Upgrade != "" {
-		next = w.T("cli.upgrade_with", "version", s.Upgrade, "command", a.command("upgrade"))
+		up := w.T("cli.upgrade_with", "version", s.Upgrade, "command", a.command("upgrade"))
+		if s.Phase == install.Asleep {
+			up = next + "\n" + up
+		}
+		next = up
 	}
 	if next != "" {
 		a.say("\n%s\n", indent(next, 4))

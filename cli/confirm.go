@@ -71,7 +71,7 @@ func sure(w words, name, bucket string) (bool, error) {
 	t.Prompt = ""
 	t.SetWidth(34)
 	dress(&t, colours(true))
-	m := &confirm{w: w, p: colours(true), name: name, text: w.T("ui.uninstall_sure", "name", name), field: t}
+	m := &confirm{w: w, p: colours(true), name: name, text: w.T("ui.uninstall_sure"), field: t}
 	if bucket != "" {
 		m.text += " " + w.T("ui.uninstall_storage", "bucket", bucket)
 	}
