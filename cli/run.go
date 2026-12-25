@@ -31,6 +31,7 @@ type runner struct {
 	home   install.Home
 	p      palette
 	title  string
+	usual  string // how long it takes, more or less
 	track  track
 	stop   context.CancelFunc
 	width  int
@@ -98,7 +99,11 @@ func (m *runner) View() tea.View {
 		width = 80
 	}
 	var b strings.Builder
-	b.WriteString("\n" + indent(header(m.p, m.title), 2) + "\n\n")
+	b.WriteString("\n" + indent(header(m.p, m.title), 2) + "\n")
+	if m.usual != "" && !m.over {
+		b.WriteString(indent(ink(m.p.muted, wrap(m.usual, width-7)), 7) + "\n")
+	}
+	b.WriteByte('\n')
 	now := time.Now()
 	b.WriteString(indent(strings.TrimRight(m.track.draw(m.p, m.w, width-2, m.frame, now), "\n"), 2) + "\n")
 	if m.track.onlySamples() && !m.over { // Tabularia can be used already
@@ -157,10 +162,10 @@ func header(p palette, title string) string {
 
 // watch runs the steps on the screen. It returns the run's error, and the ground of the
 // terminal it found, for what is printed next.
-func watch(ctx context.Context, w words, h install.Home, title string, steps []engine.Step) (palette, error) {
+func watch(ctx context.Context, w words, h install.Home, title, usual string, steps []engine.Step) (palette, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	m := &runner{w: w, home: h, p: colours(true), title: title, stop: cancel, began: time.Now()}
+	m := &runner{w: w, home: h, p: colours(true), title: title, usual: usual, stop: cancel, began: time.Now()}
 	prog := tea.NewProgram(m, tea.WithoutSignalHandler())
 	done := make(chan struct{})
 	go func() {

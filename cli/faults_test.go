@@ -164,6 +164,23 @@ func TestDockerIsNotForThisUser(t *testing.T) {
 	}
 }
 
+// How long it takes is what one asks oneself while waiting.
+func TestHowLongItTakes(t *testing.T) {
+	m := &runner{w: i18n.Load("en"), p: colours(true), title: "Start", usual: "It takes a while."}
+	if v := m.View().Content; !strings.Contains(v, m.usual) {
+		t.Errorf("not said:\n%s", v)
+	}
+	m.over = true
+	if v := m.View().Content; strings.Contains(v, m.usual) {
+		t.Errorf("said when it is over:\n%s", v)
+	}
+	home(t, strings.Replace(finished, "1.0.0", install.Version, 1))
+	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":true,"StartedAt":"`+time.Now().Format(time.RFC3339)+`"}}]';; `)
+	if _, out := main(t, "status", "--lang", "en", "--plain"); !strings.Contains(out, "is starting") || !strings.Contains(out, "a couple of minutes") {
+		t.Error(out)
+	}
+}
+
 // What not to do while it is stopped is said, also when there is a newer version to tell of.
 func TestStoppedAndOlder(t *testing.T) {
 	home(t, finished)

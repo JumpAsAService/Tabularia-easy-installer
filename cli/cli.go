@@ -42,6 +42,7 @@ type app struct {
 	plain bool
 	json  bool
 	quiet bool            // does not open the browser
+	usual string          // how long the run to come takes, when it is worth saying
 	said  install.Options // what was given on the command line, before anything was filled in
 	out   io.Writer
 }
@@ -149,6 +150,7 @@ func Main(args []string) int {
 	case "status":
 		return a.status(ctx)
 	case "start":
+		a.usual = a.w.T("ui.usual_start")
 		return a.operate(ctx, a.w.T("ui.start"), install.StartSteps(a.opts.Name, a.home), func(p palette) { a.back(p, a.w.T("ui.running_now")) })
 	case "stop":
 		return a.operate(ctx, a.w.T("ui.stop"), install.StopSteps(a.opts.Name, a.home), func(p palette) {
@@ -376,7 +378,9 @@ func (a *app) install(ctx context.Context) int {
 	if p := o.Extras.FirstProblem(); p != nil {
 		return a.fail(p)
 	}
-	a.opts = o
+	if a.opts = o; !goingOn {
+		a.usual = a.w.T("ui.usual")
+	}
 	return a.operate(ctx, a.w.T("ui.setup_title"), install.Steps(o, a.home), a.ready)
 }
 
@@ -494,7 +498,7 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 	if a.plain {
 		err = install.Run(ctx, a.home, steps, lines{a: a, last: map[string]int64{}}.write)
 	} else {
-		p, err = watch(ctx, a.w, a.home, title, steps)
+		p, err = watch(ctx, a.w, a.home, title, a.usual, steps)
 	}
 	if err != nil {
 		pr := engine.AsProblem(err)
@@ -686,7 +690,7 @@ func (a *app) status(ctx context.Context) int {
 	case install.Asleep:
 		mark, key, next = ink(p.muted, markStopped), "ui.asleep", a.stopped()+"\n\n"+w.T("cli.start_with", "command", a.command("start"))
 	case install.Waking:
-		mark, key = ink(p.accent, spinner[0]), "ui.waking"
+		mark, key, next = ink(p.accent, spinner[0]), "ui.waking", w.T("ui.usual_start")
 	case install.Silent:
 		mark, key, next = ink(p.warn, markWarn), "ui.silent", wrap(w.T("cli.silent_with", "stop", a.command("stop"), "start", a.command("start")), a.width()-6)
 	}

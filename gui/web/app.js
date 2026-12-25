@@ -771,7 +771,7 @@ const views = {
         top.querySelector('.mark')?.setAttribute('width', 20)
       }
       // how long it takes is what one asks oneself; what each step is stands under the drawing
-      lead.textContent = onlySamples() ? t('ui.samples_wait') : run.action === 'install' && !run.wasThere ? t('ui.usual') : S.text[`about.${s.id}`] ? t(`about.${s.id}`, { version: S.version }) : ''
+      lead.textContent = onlySamples() ? t('ui.samples_wait') : run.action === 'install' && !run.wasThere ? t('ui.usual') : run.action === 'start' ? t('ui.usual_start') : S.text[`about.${s.id}`] ? t(`about.${s.id}`, { version: S.version }) : ''
       const bytes = s.unit === 'bytes', counts = s.total > 0 && (bytes || s.id === 'samples')
       field.hidden = figures.hidden = !counts
       if (counts) {
@@ -848,7 +848,7 @@ const views = {
   },
 
   asleep() {
-    return [heading('power', t('ui.asleep'), 'dim'), h('p', {}, t('cli.not_running_note', { node: S.node })), button('primary.wide', 'play', t('ui.start'), () => act('start')), upgrade(), facts(), removal()]
+    return [heading('power', t('ui.asleep'), 'dim'), h('p', {}, t('ui.asleep_about')), button('primary.wide', 'play', t('ui.start'), () => act('start')), h('p.small', {}, t('cli.not_running_note', { node: S.node })), upgrade(), facts(), removal()]
   },
 
   silent() {

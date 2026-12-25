@@ -145,6 +145,13 @@ const stories = {
     await stop.do('click')
     assert.equal(p.server.posted[0]?.[1].action, 'stop')
   },
+  async 'stopped, it says that the data is there, and then how long a start takes'() {
+    const p = await open({ status: { phase: 'stopped' } })
+    assert(p.sees(T['ui.asleep_about']), p.panel.seen)
+    await p.button(T['ui.start']).do('click')
+    await p.tell({ kind: 'plan', steps: [{ id: 'wake' }, { id: 'open', needs: ['wake'] }] }, { kind: 'start', step: 'wake' })
+    assert(p.sees(T['doing.wake']) && p.sees(T['ui.usual_start']), p.panel.seen)
+  },
   async 'closed, it says that Tabularia goes on'() {
     const p = await open({ status: running })
     await p.button(T['ui.quit'], p.bar).do('click')
