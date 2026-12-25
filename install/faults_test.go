@@ -262,6 +262,29 @@ func TestTabulariaDoesNotAnswer(t *testing.T) {
 	}
 }
 
+// Busy after an hour of work it is given more time, before it is said not to answer.
+func TestTabulariaTakesItsTime(t *testing.T) {
+	was := moment
+	t.Cleanup(func() { moment = was })
+	moment = 400 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			time.Sleep(600 * time.Millisecond)
+		}
+	}))
+	defer srv.Close()
+	h := remember(t, State{NodeID: "abc"})
+	st, _ := h.State()
+	st.Port = srv.Listener.Addr().(*net.TCPAddr).Port
+	h.write("state.json", st)
+	for since, want := range map[time.Duration]Phase{time.Hour: Running, time.Minute: Waking} {
+		pretend(t, by(goodInfo, up(since)))
+		if s, err := StatusOf(t.Context(), "test", h); err != nil || s.Phase != want {
+			t.Errorf("up since %v: %s %v, want %s", since, s.Phase, err, want)
+		}
+	}
+}
+
 func TestAClusterThatIsGone(t *testing.T) {
 	pretend(t, by(goodInfo, noNode))
 	h := remember(t, State{NodeID: "abc", Backup: "x"})
@@ -622,6 +645,41 @@ func TestWhyTheClusterDidNotStart(t *testing.T) {
 		if codeOf(err) != want {
 			t.Errorf("%v, want %s", err, want)
 		}
+	}
+}
+
+// «Stop here» while Docker is making the node: there is nothing to delete yet, and kind, which
+// deletes what it could not finish, may not be listened to either. Nothing is left.
+func TestStoppedWhileTheNodeIsMade(t *testing.T) {
+	asked := pretend(t, `cd "${0%/*}"
+case "$1" in
+ps) [ -f begun ] && touch looked
+  [ -f node ] && { [ -f busy ] || { touch busy; exit 1; }; echo test-control-plane; }; exit 0;;
+rm) rm -f node;;
+run) touch begun; while [ ! -f looked ]; do sleep .02; done; touch node; exit 1;;
+image|network) :;;
+inspect) [ "$2" = --type=image ] || [ -f node ] || { echo "No such container" >&2; exit 1; }; echo '[{"Id":"abc"}]';;
+`+strings.TrimPrefix(by(goodInfo), `case "$1" in `))
+	dir := filepath.Dir(asked)
+	ctx, stop := context.WithCancel(t.Context())
+	go func() {
+		for {
+			if _, err := os.Stat(filepath.Join(dir, "begun")); err == nil {
+				stop()
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	h := remember(t, State{})
+	if err := makeCluster(ctx, opts(), h, engine.NewReporter("x", func(engine.Event) {})); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "node")); err == nil {
+		t.Error("half a cluster was left")
+	}
+	if st, _ := h.State(); st.Making != 0 {
+		t.Error("and it is still said to be ours")
 	}
 }
 

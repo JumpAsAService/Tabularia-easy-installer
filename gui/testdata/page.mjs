@@ -20,7 +20,7 @@ class El {
   get content() { return this }
   set innerHTML(html) { const [, tag, cls] = html.match(/^<(\w+)[^>]*?class="([^"]*)"/); const k = new El(tag); k.className = cls; this.replaceChildren(k) }
   get textContent() { return this.text + this.childNodes.map((k) => k.textContent).join('') }
-  set textContent(s) { this.replaceChildren(String(s)) }
+  set textContent(s) { if (this.tag === '#text') this.text = String(s); else this.replaceChildren(String(s)) }
   get classList() { return { add: (c) => { this.className += ` ${c}` }, toggle() {} } }
   append(...kids) { for (const k of kids) { const e = k instanceof El ? k : new El('#text', String(k)); e.remove(); e.parent = this; this.childNodes.push(e) } }
   replaceChildren(...kids) { for (const k of this.childNodes) k.parent = null; this.childNodes = []; this.append(...kids) }
@@ -127,6 +127,15 @@ const stories = {
     await p.button(T['ui.quit'], p.bar).do('click')
     await p.tell(plan, { kind: 'start', step: 'checks' })
     assert(p.sees(T['ui.stop_run']) && !p.sees(T['ui.lost']), p.panel.seen)
+  },
+  async 'Stop asks first, and a double click is not an answer'() {
+    const p = await open({ status: running }), stop = p.button(T['ui.stop'])
+    await stop.do('click')
+    assert(p.sees(T['ui.stop_about']) && p.button(T['ui.stop_sure']) && !p.server.posted.length, p.panel.seen)
+    await stop.do('click', { detail: 2 })
+    assert.equal(p.server.posted.length, 0)
+    await stop.do('click')
+    assert.equal(p.server.posted[0]?.[1].action, 'stop')
   },
   async 'closed, it says that Tabularia goes on'() {
     const p = await open({ status: running })

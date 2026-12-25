@@ -160,6 +160,17 @@ func TestGoingOnFromThePage(t *testing.T) {
 	}
 }
 
+// The password of now, for what signs in to Tabularia, goes with the order also where Tabularia
+// is there already.
+func TestThePasswordOfNow(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	s, c, at := serve(t)
+	os.WriteFile(filepath.Join(string(s.home), "state.json"), []byte(`{"name":"gui-test","port":18099,"email":"ada@example.com","nodeId":"abc"}`), 0o600)
+	if n, b := post(t, c, at+"/api/run", at, `{"action":"install","password":"short"}`); n != http.StatusUnprocessableEntity || !strings.Contains(b, "short_password") {
+		t.Errorf("%d %s", n, b)
+	}
+}
+
 // The switch for the colleagues is an order like the others, and what went wrong comes back.
 func TestTheSwitchForTheColleagues(t *testing.T) {
 	t.Setenv("PATH", t.TempDir()) // no Docker

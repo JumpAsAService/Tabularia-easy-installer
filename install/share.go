@@ -66,11 +66,15 @@ var lan = func() string {
 		return ""
 	}
 	defer c.Close()
-	ip := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-	if !ip.IsPrivate() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
-		return ""
+	if ip := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap(); letsIn(ip) {
+		return ip.String()
 	}
-	return ip.String()
+	return ""
+}
+
+// letsIn: whoever is at an address like this is let in (assets/network.caddy).
+func letsIn(ip netip.Addr) bool {
+	return ip.IsPrivate() || netip.MustParsePrefix("100.64.0.0/10").Contains(ip)
 }
 
 // shares: the container was made here. No other is touched.

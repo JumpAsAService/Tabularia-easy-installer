@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -45,8 +46,11 @@ case "$1 $4" in
 "image "*) [ -f image ] || { echo "Error response from daemon: No such image: x" >&2; exit 1; }; [ "$2" = inspect ] || rm image;;
 "stop "*) :;;
 "run "*)
+  [ -f network ] && { echo 'Conflict. The container name "/test-network" is already in use' >&2; exit 125; }
   printf '%s\0' "$@" >run
-  for p in $(cat busy 2>/dev/null); do case "$*" in *"0.0.0.0:$p:8080"*) echo "Bind for 0.0.0.0:$p failed: port is already allocated" >&2; exit 125;; esac; done;;
+  for p in $(cat busy 2>/dev/null); do case "$*" in *"0.0.0.0:$p:8080"*)
+    echo '[{"Id":"net","State":{"Running":false},"Config":{"Labels":{"`+shareLabel+`":"abc"}}}]' >network # made, and not started
+    echo "Bind for 0.0.0.0:$p failed: port is already allocated" >&2; exit 125;; esac; done;;
 *) exit 1;;
 esac
 `)
@@ -290,6 +294,16 @@ func TestNothingToShare(t *testing.T) {
 		}
 	}
 	n := withNeighbour(t, awake)
+	// with another version goes another door: the one that is there is left as it is
+	older := remember(t, State{NodeID: "abc"})
+	st, _ := older.State()
+	for v, want := range map[string]bool{Version: false, "1.0.0": true} { // Kubernetes is not there to be asked
+		st.Version = v
+		older.write("state.json", st)
+		if err := engine.Run(t.Context(), ShareSteps("test", older)[:1], func(engine.Event) {}); (err == nil) != want {
+			t.Errorf("%s: %v", v, err)
+		}
+	}
 	os.Remove(filepath.Join(n.dir, "node"))
 	for want, h := range map[string]Home{"cluster_gone": remember(t, State{NodeID: "abc"}), "not_installed": Home(filepath.Join(t.TempDir(), "test"))} {
 		if err := engine.Run(t.Context(), ShareSteps("test", h), func(engine.Event) {}); codeOf(err) != want {
@@ -309,8 +323,8 @@ func TestTheWayInAtTheEnd(t *testing.T) {
 	n.ran()
 	n.said()
 	engine.Run(t.Context(), StopSteps("test", h), func(engine.Event) {})
-	if strings.Contains(n.said(), "rm ") {
-		t.Error("stopping took it away")
+	if said := n.said(); strings.Contains(said, "rm ") || !strings.Contains(said, "update --restart unless-stopped abc") {
+		t.Errorf("stopping took it away, or lets the node come back by itself:\n%s", said)
 	}
 	n.node(asleep)
 	if s, _ := StatusOf(t.Context(), "test", h); s.Phase != Asleep || s.Shared == nil {
@@ -368,6 +382,11 @@ func TestThePagesOfTheContainer(t *testing.T) {
 }
 
 func TestTheAddressToGive(t *testing.T) {
+	for ip, want := range map[string]bool{"192.168.1.67": true, "10.0.0.12": true, "100.100.4.2": true, "93.184.216.34": false, "127.0.0.1": false} {
+		if letsIn(netip.MustParseAddr(ip)) != want {
+			t.Errorf("%s: %v", ip, !want)
+		}
+	}
 	ip := lan()
 	if ip == "" {
 		t.Skip("in no network")
