@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"reflect"
 	"runtime"
 	"strings"
 	"sync"
@@ -615,6 +616,15 @@ func (a *app) uninstall(ctx context.Context) int {
 }
 
 func (a *app) ui(ctx context.Context) int {
+	p := a.palette()
+	// opened again without a word: they are looking for the page they had
+	if at, once := gui.Already(a.home, Build); at != "" && reflect.DeepEqual(a.said, install.Options{Name: a.said.Name, Lang: a.said.Lang}) {
+		a.say("\n%s\n\n    %s\n\n    %s\n\n", indent(header(p, a.w.T("ui.title")), 2), a.w.T("cli.gui_there"), ink(p.accent, at))
+		if !a.quiet {
+			OpenBrowser(once)
+		}
+		return 0
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	o := a.opts
@@ -623,7 +633,6 @@ func (a *app) ui(ctx context.Context) int {
 	if err != nil {
 		return a.fail(err)
 	}
-	p := a.palette()
 	a.say("\n%s\n\n    %s\n\n    %s\n    %s\n", indent(header(p, a.w.T("ui.title")), 2), a.w.T("cli.gui_at"),
 		ink(p.accent, s.Address()), ink(p.muted, a.w.T("cli.gui_close")))
 	if !a.quiet {

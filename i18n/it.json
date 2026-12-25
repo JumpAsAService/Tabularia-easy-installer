@@ -499,6 +499,7 @@
   "cli.samples_with": "Per completarli: {command}",
   "cli.left": "È rimasto tutto com'era.",
   "cli.gui_at": "L'installer è aperto nel browser, a questo indirizzo:",
+  "cli.gui_there": "L'installer è già aperto, a questo indirizzo:",
   "cli.gui_close": "ctrl+c lo chiude.",
   "cli.gui_closed": "Chiuso.",
   "cli.start_with": "Per avviarla: {command}",

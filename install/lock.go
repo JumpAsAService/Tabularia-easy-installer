@@ -32,8 +32,7 @@ func (h Home) lock() (free func(), err error) {
 	if err := os.MkdirAll(filepath.Dir(string(h)), 0o700); err != nil {
 		return nil, engine.Fail("cannot_write", err, "dir", filepath.Dir(string(h)))
 	}
-	// next to the folder and not in it: uninstalling takes the folder away
-	file := filepath.Join(filepath.Dir(string(h)), "."+filepath.Base(string(h))+".lock")
+	file := h.beside(".lock")
 	l := flock.New(file, flock.SetPermissions(0o600))
 	mine, err := l.TryLock()
 	switch {
@@ -52,6 +51,14 @@ func (h Home) lock() (free func(), err error) {
 		}
 	}, nil
 }
+
+// beside is a file next to the folder and not in it: uninstalling takes the folder away.
+func (h Home) beside(end string) string {
+	return filepath.Join(filepath.Dir(string(h)), "."+h.name()+end)
+}
+
+// PageFile says where the page of this installation is, while one is open.
+func (h Home) PageFile() string { return h.beside(".page") }
 
 // tidy takes away the files that were being written when a program was killed: some hold
 // the keys or the database. Only who has the lock may do it.

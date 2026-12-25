@@ -864,7 +864,8 @@ new ResizeObserver(later).observe($('stage'))
 setInterval(() => { if (run && !run.end && !lost) later() }, 1000)
 await refresh()
 if (S) {
-  if (S.running) follow(S.action)
+  // why it stopped is not lost with the tab, until it is put right
+  if (S.running || (S.failed && (S.status.phase === 'partial' || (S.action === 'upgrade' && S.status.upgrade)))) follow(S.action)
   else {
     if (S.status.phase !== 'absent') keys = (await call('/api/keys')).data
     render()

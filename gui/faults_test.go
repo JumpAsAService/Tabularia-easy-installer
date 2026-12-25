@@ -2,13 +2,17 @@ package gui
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 	"github.com/JumpAsAService/tabularia-installer/install"
@@ -16,7 +20,7 @@ import (
 
 // The address a browser is started with can be read by everybody on this computer.
 func TestTheAddressGoodOnce(t *testing.T) {
-	s, _, _ := serve(t)
+	s, mine, _ := serve(t)
 	open := func(at string) int {
 		jar, _ := cookiejar.New(nil)
 		c := &http.Client{Jar: jar}
@@ -31,16 +35,82 @@ func TestTheAddressGoodOnce(t *testing.T) {
 		}
 		return n
 	}
-	if n := open(s.Once()); n != http.StatusOK {
+	at, slow := s.Once(), s.Once()
+	if n := open(at); n != http.StatusOK {
 		t.Errorf("the first opening: %d", n)
 	}
-	if n := open(s.Once()); n != http.StatusForbidden {
+	if n := open(at); n != http.StatusForbidden {
 		t.Errorf("somebody else opened it again: %d", n)
+	}
+	if n := open(slow); n != http.StatusOK { // opened twice, because the browser takes its time
+		t.Errorf("the other address: %d", n)
+	}
+	mine.Get(s.Once()) // whoever is in already spends theirs too
+	if len(s.good) > 0 {
+		t.Error("an address can still be used")
 	}
 	for range 2 { // the terminal's is for its owner, in as many browsers as they like
 		if n := open(s.Address()); n != http.StatusOK {
 			t.Errorf("the address in the terminal: %d", n)
 		}
+	}
+}
+
+// The tab was closed and the program is opened again: the page is the one there was.
+func TestOpenedAgain(t *testing.T) {
+	s, err := Listen(install.Options{Name: "gui-test"}, install.Home(filepath.Join(t.TempDir(), "test")), "en", "1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	over := make(chan error)
+	go func() { over <- s.Serve(ctx) }()
+	file := s.home.PageFile()
+	for range 100 {
+		if _, err := os.Stat(file); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if i, err := os.Stat(file); err != nil || i.Mode().Perm() != 0o600 && runtime.GOOS != "windows" {
+		t.Fatalf("the file holds the key: %v %v", i, err)
+	}
+	at, once := Already(s.home, "1")
+	if at != s.Address() || once == at {
+		t.Fatalf("%q %q", at, once)
+	}
+	jar, _ := cookiejar.New(nil)
+	if res, err := (&http.Client{Jar: jar}).Get(once); err != nil || res.StatusCode != http.StatusOK {
+		t.Errorf("%v %v", res, err)
+	}
+	if at, _ := Already(s.home, "2"); at != "" {
+		t.Error("a newer program shows the page of the old one")
+	}
+	was, _ := os.ReadFile(file)
+	cancel()
+	<-over
+	if _, err := os.Stat(file); err == nil {
+		t.Error("closed, and still looked for")
+	}
+
+	// killed, and another program has its port: it hears the question, and does not know the key
+	os.WriteFile(file, was, 0o600)
+	if at, _ := Already(s.home, "1"); at != "" {
+		t.Error("nobody is there")
+	}
+	l, err := net.Listen("tcp", s.l.Addr().String())
+	if err != nil {
+		t.Skip(err)
+	}
+	defer l.Close()
+	go http.Serve(l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(fmt.Sprint(r.URL, r.Header), s.key) {
+			t.Error("it was told the key")
+		}
+		reply(w, http.StatusOK, map[string]string{"address": "http://" + r.Host + "/?key=guess", "once": "http://" + r.Host})
+	}))
+	if at, _ := Already(s.home, "1"); at != "" {
+		t.Errorf("somebody else's page: %s", at)
 	}
 }
 

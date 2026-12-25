@@ -128,7 +128,8 @@ forgets them.
 Run `install` again, or open the page and press «Go on»: it recognises what is already there
 and goes on, with the answers you gave.
 
-- One installer at a time works on an installation: a second one says so and does nothing.
+- One installer at a time works on an installation: a second one says so and does nothing. If the
+  page was closed, `ui` again goes back to it, with the work that is going on.
 - The administrator and the port are chosen once. Until the cluster exists the page lets you
   change them; after that the way is a second installation with `--name`, or `uninstall`, which
   deletes the data too.

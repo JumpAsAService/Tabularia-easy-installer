@@ -499,6 +499,7 @@
   "cli.samples_with": "To complete it: {command}",
   "cli.left": "Left as it was.",
   "cli.gui_at": "The installer is open in your browser, at this address:",
+  "cli.gui_there": "The installer is open already, at this address:",
   "cli.gui_close": "ctrl+c closes it.",
   "cli.gui_closed": "Closed.",
   "cli.start_with": "To start it: {command}",

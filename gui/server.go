@@ -36,14 +36,13 @@ type Server struct {
 	build string
 	l     net.Listener
 	key   string // in the address the terminal shows
-	first string // in the one given to the browser, which other people of this computer may see
 	pass  string // in the cookie, after
 	quit  chan struct{}
 	once  sync.Once
 
 	mu      sync.Mutex
-	used    bool   // the address with first
-	action  string // of the last run: install, start, stop, uninstall
+	good    map[string]bool // for one opening: in the addresses given to a browser, which other people of this computer may see
+	action  string          // of the last run: install, start, stop, uninstall
 	events  []engine.Event
 	news    chan struct{} // closed and made again at each event
 	running bool
@@ -57,7 +56,7 @@ func Listen(o install.Options, h install.Home, lang, build string) (*Server, err
 	if err != nil {
 		return nil, err
 	}
-	return &Server{opts: o, home: h, lang: lang, given: o.Password, build: build, l: l, key: rand.Text(), first: rand.Text(), pass: rand.Text(),
+	return &Server{opts: o, home: h, lang: lang, given: o.Password, build: build, l: l, key: rand.Text(), pass: rand.Text(), good: map[string]bool{},
 		quit: make(chan struct{}), news: make(chan struct{})}, nil
 }
 
@@ -66,7 +65,13 @@ func (s *Server) Address() string { return "http://" + s.l.Addr().String() + "/?
 
 // Once is an address good for one opening. A program is started with it, and what programs
 // are started with everybody on this computer can read.
-func (s *Server) Once() string { return "http://" + s.l.Addr().String() + "/?key=" + s.first }
+func (s *Server) Once() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := rand.Text()
+	s.good[k] = true
+	return "http://" + s.l.Addr().String() + "/?key=" + k
+}
 
 // opens says whether a key opens the page, and spends the one that is good once.
 func (s *Server) opens(k string) bool {
@@ -75,11 +80,9 @@ func (s *Server) opens(k string) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.used || !same(k, s.first) {
-		return false
-	}
-	s.used = true
-	return true
+	was := s.good[k]
+	delete(s.good, k)
+	return was
 }
 
 func (s *Server) options() install.Options {
@@ -97,6 +100,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		BaseContext: func(net.Listener) context.Context { return base }}
 	fail := make(chan error, 1)
 	go func() { fail <- srv.Serve(s.l) }()
+	defer s.leave()()
 	select {
 	case err := <-fail:
 		return err
@@ -128,6 +132,7 @@ func (s *Server) handler() http.Handler {
 	m.HandleFunc("GET /api/checks", s.checks)
 	m.HandleFunc("GET /api/events", s.stream)
 	m.HandleFunc("GET /api/keys", s.keys)
+	m.HandleFunc("GET /api/again", s.again)
 	m.HandleFunc("POST /api/run", s.run)
 	m.HandleFunc("POST /api/stop", s.stop)
 	m.HandleFunc("POST /api/quit", func(w http.ResponseWriter, _ *http.Request) {
@@ -153,7 +158,8 @@ func (s *Server) guard(next http.Handler) http.Handler {
 			return
 		}
 		if k := r.URL.Query().Get("key"); r.URL.Path == "/" && k != "" {
-			if c, err := r.Cookie(s.cookie()); err == nil && same(c.Value, s.pass) {
+			if c, err := r.Cookie(cookie(host)); err == nil && same(c.Value, s.pass) {
+				s.opens(k)                                    // spent all the same
 				http.Redirect(w, r, "/", http.StatusSeeOther) // opened again from the history
 				return
 			}
@@ -161,11 +167,11 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				http.Error(w, "open the address the terminal shows", http.StatusForbidden)
 				return
 			}
-			http.SetCookie(w, &http.Cookie{Name: s.cookie(), Value: s.pass, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: cookie(host), Value: s.pass, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
-		if c, err := r.Cookie(s.cookie()); err != nil || !same(c.Value, s.pass) {
+		if c, err := r.Cookie(cookie(host)); err != nil || !same(c.Value, s.pass) {
 			http.Error(w, "open the address the terminal shows", http.StatusForbidden)
 			return
 		}
@@ -179,8 +185,8 @@ func (s *Server) guard(next http.Handler) http.Handler {
 
 // cookie has the port in its name: the browser gives the cookies of 127.0.0.1 to every
 // port, and two installers can be open together.
-func (s *Server) cookie() string {
-	_, port, _ := net.SplitHostPort(s.l.Addr().String())
+func cookie(host string) string {
+	_, port, _ := net.SplitHostPort(host)
 	return "tabularia_installer_" + port
 }
 
@@ -220,12 +226,13 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	running, action := s.running, s.action
+	failed := !running && len(s.events) > 0 && s.events[len(s.events)-1].Problem != nil
 	s.mu.Unlock()
 	reply(w, http.StatusOK, map[string]any{
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
 		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
 		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "minPassword": install.MinPassword},
-		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "node": s.home.Node(), "restore": install.RestoreURL,
+		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL,
 	})
 }
 
