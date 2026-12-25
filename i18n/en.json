@@ -493,6 +493,8 @@
   "ui.start_empty": "Start again from empty",
   "ui.absent": "Tabularia is not installed on this computer",
   "ui.removed": "Tabularia has been removed",
+  "ui.removed_next": "You can close this page and delete the program you downloaded. Docker stays on this computer: if you do not need it, remove it as any other program.",
+  "ui.install_again": "Install again",
   "ui.installed_in": "Tabularia is ready",
   "ui.memory_used": "{memory|gb} of memory in use",
   "ui.since": "installed on {date}",

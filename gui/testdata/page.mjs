@@ -181,6 +181,18 @@ const stories = {
     await p.button(T['ui.show']).do('click')
     assert(p.sees('the-first-one'), p.panel.seen)
   },
+  async 'once it is removed there is nothing left to do'() {
+    const p = await open({ status: running })
+    await p.button(T['ui.uninstall']).do('click')
+    p.find('#sure').value = state.options.name
+    await p.find('#sure').do('input')
+    await p.button(T['ui.remove_all']).do('click')
+    Object.assign(p.server, { status: { phase: 'absent' } })
+    await p.tell({ ...plan, steps: [{ id: 'remove' }] }, { kind: 'start', step: 'remove' }, { kind: 'done', step: 'remove', msg: { key: 'done.removed' } }, { kind: 'finish' })
+    assert(p.sees(T['ui.removed']) && p.sees(T['ui.removed_next']) && !p.find('#email'), p.panel.seen)
+    await p.button(T['ui.install_again']).do('click')
+    assert(p.find('#email') && p.sees(T['ui.fine']), p.panel.seen)
+  },
   async 'an empty Tabularia can still have the sample data'() {
     const p = await open({ status: running, options: { samples: 'none' } })
     assert(p.sees(T['ui.this_page_closes']), p.panel.seen)

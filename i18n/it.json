@@ -493,6 +493,8 @@
   "ui.start_empty": "Ricomincia da vuoto",
   "ui.absent": "Tabularia non è installata su questo computer",
   "ui.removed": "Tabularia è stata rimossa",
+  "ui.removed_next": "Puoi chiudere questa pagina e cancellare il programma che hai scaricato. Docker resta su questo computer: se non ti serve, toglilo come ogni altro programma.",
+  "ui.install_again": "Installa di nuovo",
   "ui.installed_in": "Tabularia è pronta",
   "ui.memory_used": "{memory|gb} di memoria in uso",
   "ui.since": "installata il {date}",

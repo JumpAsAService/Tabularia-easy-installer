@@ -133,7 +133,7 @@ function listen(mine) {
     keys = action === 'uninstall' && !e.problem ? null : (await call('/api/keys')).data // also after a problem: Tabularia may be there
     await refresh()
     if (mine === way && document.activeElement === document.body) $('team')?.focus({ preventScroll: true }) // the panel is drawn again
-    if (S.status.phase === 'absent') look() // the form is back, and it shows the checks
+    if (view() === 'setup') look() // the form is back, and it shows the checks
   }
   here.onerror = async () => {
     if (here !== source || old() || mine.end || lost) return
@@ -419,7 +419,7 @@ function view() {
   if (S.problem) return 'docker'
   switch (S.status.phase) {
     case 'partial': case 'gone': if (!redo || !S.status.begun) return 'partial' // or the form again
-    case 'absent': return undocked() ? 'docker' : 'setup'
+    case 'absent': return undocked() ? 'docker' : run?.action === 'uninstall' ? 'removed' : 'setup'
     case 'stopped': return 'asleep'
     case 'silent': return 'silent'
   }
@@ -736,8 +736,7 @@ const views = {
         Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
       }
     } }, f.email.el, f.password.el, data.want, extra, h('div.go', {}, go))
-    const gone = run?.action === 'uninstall' && run.end
-    return [gone ? heading('check', t('ui.removed'), 'ok') : h('div.top', {}, h('h1', { tabIndex: -1 }, t('ui.setup_title')), tongues()), list, form]
+    return [h('div.top', {}, h('h1', { tabIndex: -1 }, t('ui.setup_title')), tongues()), list, form]
   },
 
   add() {
@@ -843,6 +842,11 @@ const views = {
     if (S.status.phase === 'gone') return [heading('triangle-alert', title({ code: 'cluster_gone' }), 'warn'), h('p', {}, t('ui.gone_fix')), button('primary.wide', 'play', t('ui.start_empty'), () => act('install')), saved(), h('details', {}, h('summary', {}, t('ui.details')), h('p.small', {}, t('ui.gone_other'))), removal()]
     if (S.status.upgrade) return [heading('triangle-alert', t('ui.upgrade_partial'), 'warn'), h('p', {}, t('ui.upgrade_partial_fix')), button('primary.wide', 'play', t('ui.resume'), () => act('upgrade')), saved(), removal()]
     return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, remedy({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), S.status.begun && change(), removal()]
+  },
+
+  /** It is over: the form here would make somebody install again with an Enter too many. */
+  removed() {
+    return [heading('check', t('ui.removed'), 'ok'), h('p', {}, t('ui.removed_next')), button('quiet.wide', null, t('ui.install_again'), () => { run = null; look() })]
   },
 
   asleep() {
