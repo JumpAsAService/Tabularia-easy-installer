@@ -1,0 +1,149 @@
+// The page without a browser: a document that knows as little as the page asks of it, a server
+// that answers what each story wants, and a clock moved by hand. The state it starts from is
+// read from the standard input: the real server's.
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { pathToFileURL } from 'node:url'
+
+const state = JSON.parse(fs.readFileSync(0, 'utf8')), T = state.text
+const dir = process.argv[2] // each story has a copy of the script: it begins when it is read
+fs.copyFileSync('web/icons.js', `${dir}/icons.mjs`)
+fs.writeFileSync(`${dir}/app.mjs`, fs.readFileSync('web/app.js', 'utf8').replace("'/icons.js'", "'./icons.mjs'"))
+let copies = 0
+
+class El {
+  constructor(tag, text = '') { Object.assign(this, { tag, text, id: '', className: '', type: '', value: '', name: '', childNodes: [], parent: null, attrs: {}, on: {}, dataset: {}, hidden: false, disabled: false, checked: false, open: false, scrollTop: 0, clientWidth: 900, clientHeight: 600, style: { setProperty() {} } }) }
+  get children() { return this.childNodes.filter((k) => k.tag !== '#text') }
+  get childElementCount() { return this.children.length }
+  get firstChild() { return this.childNodes[0] }
+  get lastChild() { return this.childNodes.at(-1) }
+  get content() { return this }
+  set innerHTML(html) { const [, tag, cls] = html.match(/^<(\w+)[^>]*?class="([^"]*)"/); const k = new El(tag); k.className = cls; this.replaceChildren(k) }
+  get textContent() { return this.text + this.childNodes.map((k) => k.textContent).join('') }
+  set textContent(s) { this.replaceChildren(String(s)) }
+  get classList() { return { add: (c) => { this.className += ` ${c}` }, toggle() {} } }
+  append(...kids) { for (const k of kids) { const e = k instanceof El ? k : new El('#text', String(k)); e.remove(); e.parent = this; this.childNodes.push(e) } }
+  replaceChildren(...kids) { for (const k of this.childNodes) k.parent = null; this.childNodes = []; this.append(...kids) }
+  replaceWith(k) { this.parent.childNodes.splice(this.parent.childNodes.indexOf(this), 1, k); k.parent = this.parent; this.parent = null }
+  remove() { if (this.parent) this.parent.childNodes = this.parent.childNodes.filter((k) => k !== this); this.parent = null }
+  contains(k) { for (; k; k = k.parent) if (k === this) return true; return false }
+  setAttribute(k, v) { this.attrs[k] = String(v) }
+  getAttribute(k) { return this.attrs[k] ?? null }
+  addEventListener(k, f) { (this.on[k] ??= []).push(f) }
+  focus() { document.activeElement = this }
+  is(one) { return one.match(/[#.]?[\w-]+|\[[^\]]+\]/g).every((p) => (p[0] === '#' ? this.id === p.slice(1) : p[0] === '.' ? this.className.split(' ').includes(p.slice(1)) : p[0] === '[' ? this.attrs[p.slice(1, -1).split('=')[0]] !== undefined : this.tag === p)) }
+  *all() { for (const k of this.children) { yield k; yield* k.all() } }
+  querySelector(path) { const [last, ...up] = path.split(' ').reverse(); for (const k of this.all()) { let p = k.parent; if (k.is(last) && up.every((u) => { while (p && !p.is(u)) p = p.parent; return p })) return k } return null }
+  /** What a person sees: not what is hidden, nor what a closed «details» keeps. */
+  get seen() { return this.hidden ? '' : this.text + (this.tag === 'details' && !this.open ? this.children.slice(0, 1) : this.childNodes).map((k) => k.seen).join(' ') }
+  async do(what, more = {}) { for (const f of this.on[what] ?? []) await f({ preventDefault() {}, detail: 1, ...more }); await settle() }
+}
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise((done) => setImmediate(done)) }
+
+/** A story: the page opened on a server that is as `is` says. */
+async function open(is) {
+  const server = { status: { phase: 'absent' }, checks: [], posted: [], refuse: () => 0, ...is }
+  const ids = Object.fromEntries(['bar', 'canvas', 'edges', 'caption', 'log', 'panel', 'stage'].map((id) => [id, new El('div')]))
+  const timers = []
+  let now = 0, stream = null
+  const root = new El('html'), body = new El('body')
+  body.append(...Object.values(ids))
+  Object.assign(globalThis, {
+    document: { getElementById: (id) => ids[id] ?? body.querySelector(`#${id}`), createElement: (tag) => new El(tag), createElementNS: (_, tag) => new El(tag), documentElement: root, body, activeElement: body },
+    localStorage: {}, matchMedia: () => ({ matches: false }), ResizeObserver: class { observe() {} }, window: {},
+    requestAnimationFrame: (f) => { setImmediate(f); return 1 },
+    setTimeout: (f, ms, ...a) => { timers.push({ at: now + ms, f: () => f(...a) }); return timers.at(-1) },
+    clearTimeout: (x) => { if (x) x.f = () => {} },
+    setInterval: (f, ms) => { const again = () => { timers.push({ at: now + ms, f: () => { again(); f() } }) }; again() },
+    EventSource: class { constructor() { stream = this } close() {} },
+    fetch: async (path, ask) => {
+      const answer = (status, x) => ({ ok: status < 400, status, text: async () => (x === undefined ? '' : JSON.stringify(x)) })
+      if (ask?.method === 'POST') { const body = JSON.parse(ask.body); server.posted.push([path, body]); const no = server.refuse(path, body); return answer(...(no ? [].concat(no) : [202, {}])) }
+      if (path.startsWith('/api/checks')) return answer(200, server.checks)
+      if (path.startsWith('/api/keys')) return answer(200, { password: 'the-first-one' })
+      return answer(200, { ...state, desktop: '', ...server.state, options: { ...state.options, ...server.options }, status: server.status })
+    },
+  })
+  await import(`${pathToFileURL(dir)}/app.mjs?${++copies}`)
+  await settle()
+  return {
+    server, panel: ids.panel, bar: ids.bar, sees: (text) => ids.panel.seen.includes(text), find: (path) => body.querySelector(path),
+    button: (text, where = ids.panel) => [...where.all()].find((k) => k.tag === 'button' && (k.textContent.trim() === text || k.attrs['aria-label'] === text)),
+    async pass(ms) { const end = now + ms; for (;;) { const next = timers.filter((x) => x.at <= end).sort((a, b) => a.at - b.at)[0]; if (!next) break; timers.splice(timers.indexOf(next), 1); now = next.at; next.f(); await settle() } now = end },
+    async tell(...events) { for (const e of events) stream.onmessage({ data: JSON.stringify({ seq: server.seq = (server.seq ?? 0) + 1, at: new Date().toISOString(), ...e }) }); await settle() },
+  }
+}
+const running = { phase: 'running', url: 'http://localhost:18099', email: 'ada@example.com', version: state.version, since: new Date().toISOString() }
+const plan = { kind: 'plan', steps: state.plan }
+
+const stories = {
+  async 'three questions, and the sample data is proposed'() {
+    const p = await open({})
+    assert(p.sees(T['ui.fine']) && p.sees(T['ui.samples_yes']) && !p.sees(T['ui.port']), p.panel.seen)
+    p.find('#email').value = 'ada@example.com'
+    await p.find('#email').do('input')
+    await p.find('form').do('submit')
+    const [path, order] = p.server.posted[0]
+    assert.deepEqual([path, order.email, order.password, order.samples], ['/api/run', 'ada@example.com', '', 'small'])
+  },
+  async 'a port that is taken is changed under the advanced options'() {
+    const p = await open({ checks: [{ id: 'port', level: 'fail', found: { key: 'found.port_taken', args: { port: 1 } }, problem: { code: 'port_taken', args: { port: 1 } } }] })
+    assert(p.sees(T['ui.port']), p.panel.seen)
+  },
+  async 'without Docker nothing is asked, and the page goes on by itself'() {
+    const p = await open({ state: { desktop: 'https://desktop.docker.com/x' }, checks: [{ id: 'docker', level: 'fail', found: { key: 'found.docker_missing' }, problem: { code: 'docker_missing' } }] })
+    assert(p.sees(T['ui.docker_get']) && !p.find('#email'), p.panel.seen)
+    p.server.checks = []
+    await p.pass(3000)
+    assert(p.find('#email') && document.activeElement === p.find('#email'), p.panel.seen)
+  },
+  async 'the day after, with Docker closed'() {
+    const p = await open({ state: { problem: { code: 'docker_stopped' } }, status: { phase: 'unknown' } })
+    assert(p.sees(T['problem.docker_stopped.title']), p.panel.seen)
+    Object.assign(p.server, { state: {}, status: running })
+    await p.pass(3000)
+    assert(p.sees(T['ui.running_now']) && p.sees('ada@example.com'), p.panel.seen)
+  },
+  async 'at work there is no way to close by mistake'() {
+    const p = await open({ state: { running: true, action: 'install' } })
+    await p.tell(plan, { kind: 'start', step: 'checks' })
+    assert(p.sees(T['doing.checks']) && p.sees(T['ui.usual']) && p.sees(T['ui.stop_note']) && !p.button(T['ui.quit'], p.bar), p.panel.seen)
+  },
+  async 'something was begun from another tab: it does not close'() {
+    const p = await open({ status: running, refuse: (path) => path === '/api/quit' && 409 })
+    p.server.state = { running: true, action: 'upgrade' }
+    await p.button(T['ui.quit'], p.bar).do('click')
+    await p.tell(plan, { kind: 'start', step: 'checks' })
+    assert(p.sees(T['ui.stop_run']) && !p.sees(T['ui.lost']), p.panel.seen)
+  },
+  async 'closed, it says that Tabularia goes on'() {
+    const p = await open({ status: running })
+    await p.button(T['ui.quit'], p.bar).do('click')
+    assert(p.sees(T['ui.lost_on']) && p.sees(running.url) && p.sees(T['ui.lost_fix']), p.panel.seen)
+  },
+  async 'the password of now is asked where it is needed'() {
+    const p = await open({ status: { ...running, samples: 'failed' }, options: { samples: 'small' } })
+    const again = async () => {
+      p.server.seq = 0
+      await p.tell(plan, { kind: 'start', step: 'samples' }, { kind: 'failed', step: 'samples', problem: { code: 'samples_sign_in' } }, { kind: 'finish', problem: { code: 'samples_sign_in' } })
+    }
+    await p.button(T['ui.again']).do('click')
+    await again()
+    p.find('#now').value = 'short'
+    await p.find('#now').do('input')
+    p.server.refuse = () => [422, { password: { code: 'short_password', args: { min: 12 } } }]
+    await p.button(T['ui.again']).do('click')
+    assert(p.sees(T['problem.short_password.title'].replace('{min}', 12)) && p.find('#now').value === 'short', p.panel.seen)
+    assert.equal(p.server.posted.at(-1)[1].password, 'short')
+  },
+  async 'an empty Tabularia can still have the sample data'() {
+    const p = await open({ status: running, options: { samples: 'none' } })
+    assert(p.sees(T['ui.tomorrow_engine']) && p.sees(T['ui.this_page_closes']), p.panel.seen)
+    await p.button(T['ui.samples_add']).do('click')
+    assert.deepEqual([p.server.posted[0][1].action, p.server.posted[0][1].samples], ['install', 'small'])
+  },
+}
+const { log } = console
+let bad = 0
+for (const [name, tell] of Object.entries(stories)) await tell().catch((e) => { bad++; log(`${name}: ${e.message}\n${e.stack.split('\n').find((l) => l.includes('page.mjs')) ?? ''}`) })
+process.exit(bad)
