@@ -107,6 +107,7 @@ function take(run, e) {
 
 function follow(action) {
   const mine = fresh(action)
+  picked = null // the drawing may be another
   if (['share', 'unshare'].includes(action)) way = mine
   else run = Object.assign(mine, { wasThere: S.status.phase === 'running' })
   listen(mine)

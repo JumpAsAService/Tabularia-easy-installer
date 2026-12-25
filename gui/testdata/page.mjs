@@ -157,6 +157,10 @@ const stories = {
     await box.do('click')
     assert(p.sees(T['doing.images']) && p.sees(T['ui.usual']) && !p.sees(T['doing.checks']), p.panel.seen)
     assert.equal(document.getElementById('caption').textContent, T['about.checks'])
+    p.server.status = { phase: 'stopped' }
+    await p.tell({ kind: 'done', step: 'images', msg: { key: 'done.images' } }, { kind: 'finish' })
+    await p.button(T['ui.start']).do('click')
+    assert.equal(document.getElementById('caption').textContent, '') // another work, another drawing
   },
   async 'something was begun from another tab: it does not close'() {
     const p = await open({ status: running, refuse: (path) => path === '/api/quit' && 409 })
