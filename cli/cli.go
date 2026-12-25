@@ -51,6 +51,8 @@ func Main(args []string) int {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer cancel()
 	context.AfterFunc(ctx, cancel)
+	lipgloss.EnableLegacyWindowsANSI(os.Stdout) // the old console of Windows has the colours only if asked
+	lipgloss.EnableLegacyWindowsANSI(os.Stderr)
 
 	a := &app{out: os.Stdout}
 	fs := flag.NewFlagSet(program, flag.ContinueOnError)
@@ -123,7 +125,9 @@ func Main(args []string) int {
 	}
 
 	switch command {
-	case "", "help":
+	case "":
+		return a.open(ctx)
+	case "help":
 		a.help()
 	case "version":
 		fmt.Fprintf(a.out, "%s %s\nTabularia %s\n", program, Build, install.Version)
@@ -162,6 +166,36 @@ func Main(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// open is the program started with no command: a double click, or somebody who does not know
+// the commands yet. It never asks which face they want.
+func (a *app) open(ctx context.Context) int {
+	if screen() {
+		code := a.ui(ctx)
+		if code != 0 && runtime.GOOS == "windows" { // the window would go away with what went wrong
+			fmt.Fprintf(os.Stderr, "  %s", a.w.T("cli.press_enter"))
+			fmt.Scanln()
+		}
+		return code
+	}
+	if a.plain || a.json { // nobody is there to answer
+		a.help()
+		return 0
+	}
+	if _, there := install.Settled(a.opts, a.home); there {
+		return a.status(ctx)
+	}
+	return a.install(ctx)
+}
+
+// screen says whether a browser opened here is seen by who is asking: not from a terminal on
+// a server.
+func screen() bool {
+	if os.Getenv("SSH_CONNECTION") != "" {
+		return false
+	}
+	return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
 }
 
 // parse reads the options wherever they are, and gives the words among them.
@@ -713,8 +747,12 @@ func (a *app) ui(ctx context.Context) int {
 		return a.fail(err)
 	}
 	s.Program = self()
-	a.say("\n%s\n\n    %s\n\n    %s\n    %s\n", indent(header(p, a.w.T("ui.title")), 2), a.w.T("cli.gui_at"),
-		ink(p.accent, s.Address()), ink(p.muted, a.w.T("cli.gui_close")))
+	how := a.w.T("cli.gui_at")
+	if !screen() {
+		how = a.w.T("cli.gui_away", "command", a.command("install"), "port", s.Port())
+	}
+	a.say("\n%s\n\n%s\n\n    %s\n\n%s\n", indent(header(p, a.w.T("ui.title")), 2), indent(wrap(how, a.width()-6), 4),
+		ink(p.accent, s.Address()), indent(wrap(a.w.T("cli.gui_close"), a.width()-6), 4))
 	if !a.quiet {
 		OpenBrowser(s.Once())
 	}
@@ -768,6 +806,9 @@ func (l lines) write(e engine.Event) {
 // OpenBrowser asks the desktop to open an address; when it cannot, the address is on the
 // screen anyway.
 func OpenBrowser(url string) {
+	if !screen() {
+		return
+	}
 	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "darwin":
@@ -775,9 +816,6 @@ func OpenBrowser(url string) {
 	case "windows":
 		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
 	default:
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return
-		}
 		cmd = exec.Command("xdg-open", url)
 	}
 	if cmd.Start() == nil {

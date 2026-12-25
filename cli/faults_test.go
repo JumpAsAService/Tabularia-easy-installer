@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 	"github.com/JumpAsAService/tabularia-installer/i18n"
@@ -187,6 +189,58 @@ func must[T any](v T, err error) T {
 		panic(err)
 	}
 	return v
+}
+
+// Started with a double click it opens the page. On a server nobody would see a browser: it is
+// not opened, nor said to be.
+func TestStartedWithNoCommand(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the browser is a script")
+	}
+	dir := home(t, "")
+	opened := filepath.Join(dir, "opened")
+	os.WriteFile(filepath.Join(os.Getenv("PATH"), "xdg-open"), []byte("#!/bin/sh\necho \"$1\" >"+opened+"\n"), 0o755)
+	over, end := context.WithCancel(t.Context())
+	end() // the page closes as soon as it is there
+	run := func(ctx context.Context, do func(*app, context.Context) int) string {
+		var b strings.Builder
+		a := &app{w: i18n.Load("en"), opts: install.Options{Name: install.DefaultName}, home: install.Home(filepath.Join(dir, "tabularia")), out: &b}
+		if code := do(a, ctx); code != 0 {
+			t.Errorf("ended with %d", code)
+		}
+		return b.String()
+	}
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("DISPLAY", ":0")
+	t.Setenv("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22")
+	out := run(over, (*app).ui)
+	for _, want := range []string{"no browser here", " install\n", "ssh -L ", "http://127.0.0.1:"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("%q is not said on a server:\n%s", want, out)
+		}
+	}
+	t.Setenv("SSH_CONNECTION", "")
+	out = run(over, (*app).open)
+	for range 100 {
+		if _, err := os.Stat(opened); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if at, _ := os.ReadFile(opened); !strings.HasPrefix(string(at), "http://127.0.0.1:") || !strings.Contains(out, "Keep this window open") {
+		t.Errorf("opened %q, and said:\n%s", at, out)
+	}
+
+	t.Setenv("DISPLAY", "") // in a terminal, with one installed already: how it is, and not the form
+	os.Mkdir(filepath.Join(dir, "tabularia"), 0o700)
+	os.WriteFile(filepath.Join(dir, "tabularia", "state.json"), []byte(finished), 0o600)
+	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
+	if out = run(t.Context(), (*app).open); !strings.Contains(out, "Tabularia is stopped") {
+		t.Error(out)
+	}
+	if code, out := main(t, "--lang", "en"); code != 0 || !strings.Contains(out, "Commands") {
+		t.Errorf("with nobody there: %d\n%s", code, out)
+	}
 }
 
 func TestSomebodyElsesTabularia(t *testing.T) {

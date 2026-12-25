@@ -23,13 +23,16 @@ first, and says what is missing and what to do, before it changes anything.
 
 ## In the browser
 
-    tabularia-installer ui
+Open the program with a double click: the page comes up in your browser. From a terminal it is
+`tabularia-installer`, or `tabularia-installer ui`. Keep the program open, and the computer on, until the
+installation is over; the tab can be closed.
 
 ## In the terminal
 
     tabularia-installer install
 
-On a server, put it first where the terminal finds it: `sudo install tabularia-installer /usr/local/bin/`.
+On a server you reach with SSH there is no browser to open: `tabularia-installer` alone does the same as
+`install`. Put it first where the terminal finds it: `sudo install tabularia-installer /usr/local/bin/`.
 Otherwise write `./tabularia-installer`, from the folder it is in.
 
 It asks for your e-mail, a password (or makes one), a port and whether you want sample

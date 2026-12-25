@@ -65,6 +65,9 @@ func Listen(o install.Options, h install.Home, lang, build string) (*Server, err
 // Address to open: it carries the key, which the page trades for a cookie.
 func (s *Server) Address() string { return "http://" + s.l.Addr().String() + "/?key=" + s.key }
 
+// Port of this computer the page is at.
+func (s *Server) Port() int { return s.l.Addr().(*net.TCPAddr).Port }
+
 // Once is an address good for one opening. A program is started with it, and what programs
 // are started with everybody on this computer can read.
 func (s *Server) Once() string {
