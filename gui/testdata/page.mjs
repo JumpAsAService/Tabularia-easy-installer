@@ -189,10 +189,11 @@ const stories = {
     }
   },
   async 'once it is removed there is nothing left to do'() {
-    const p = await open({ status: running })
+    const p = await open({ status: running, options: { name: 'tabularia' } })
     await p.button(T['ui.uninstall']).do('click')
-    p.find('#sure').value = state.options.name
+    p.find('#sure').value = ' Tabularia '
     await p.find('#sure').do('input')
+    assert(!p.button(T['ui.remove_all']).disabled)
     await p.button(T['ui.remove_all']).do('click')
     Object.assign(p.server, { status: { phase: 'absent' } })
     await p.tell({ ...plan, steps: [{ id: 'remove' }] }, { kind: 'start', step: 'remove' }, { kind: 'done', step: 'remove', msg: { key: 'done.removed' } }, { kind: 'finish' })

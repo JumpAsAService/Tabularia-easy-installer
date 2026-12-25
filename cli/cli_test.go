@@ -204,7 +204,7 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 }
 
 func TestTheUninstallWantsTheName(t *testing.T) {
-	for typed, want := range map[string]bool{"tabularia": true, "tabulari": false, "": false} {
+	for typed, want := range map[string]bool{"tabularia": true, " Tabularia ": true, "tabulari": false, "": false} {
 		f := newForm(t.Context(), i18n.Load("en"), install.Options{}, "")
 		m := &confirm{w: f.w, p: f.p, name: "tabularia", field: f.fields[fEmail]}
 		m.field.Focus()
@@ -212,6 +212,9 @@ func TestTheUninstallWantsTheName(t *testing.T) {
 		m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		if m.yes != want {
 			t.Errorf("%q: %v", typed, m.yes)
+		}
+		if v := ansi.Strip(m.View().Content); !m.over && (!strings.Contains(v, "not «tabularia»") || !strings.Contains(v, "esc to keep")) {
+			t.Errorf("%q is not said to be wrong:\n%s", typed, v)
 		}
 	}
 }

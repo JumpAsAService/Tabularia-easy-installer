@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 
 	"charm.land/bubbles/v2/textinput"
@@ -14,9 +16,13 @@ type confirm struct {
 	text  string
 	field textinput.Model
 	width int
+	wrong bool // it was not the name
 	yes   bool
 	over  bool
 }
+
+// named: Tabularia is written with its capital everywhere, and its installation without.
+func (m *confirm) named() bool { return strings.EqualFold(strings.TrimSpace(m.field.Value()), m.name) }
 
 func (m *confirm) Init() tea.Cmd { return tea.Batch(m.field.Focus(), tea.RequestBackgroundColor) }
 
@@ -35,12 +41,14 @@ func (m *confirm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.over = true
 			return m, tea.Quit
 		case "enter":
-			if m.yes = m.field.Value() == m.name; m.yes || m.field.Value() == "" {
+			if m.yes = m.named(); m.yes || m.field.Value() == "" {
 				m.over = true
 				return m, tea.Quit
 			}
+			m.wrong = true
 			return m, nil
 		}
+		m.wrong = false
 	}
 	var cmd tea.Cmd
 	m.field, cmd = m.field.Update(msg)
@@ -58,10 +66,14 @@ func (m *confirm) View() tea.View {
 		value = m.field.Value()
 	}
 	s += "       " + ink(m.p.warn, m.w.T("ui.uninstall_type", "name", m.name)) + "  " + value + "\n"
-	if !m.over && m.field.Value() == m.name {
-		s += "       " + ink(m.p.muted, m.w.T("cli.confirm_hint")) + "\n"
-	} else if !m.over {
-		s += "\n"
+	switch {
+	case m.over:
+	case m.wrong:
+		s += indent(ink(m.p.bad, wrap(m.w.T("cli.not_the_name", "name", m.name), width-7)), 7) + "\n"
+	case m.named():
+		s += "       " + ink(m.p.muted, m.w.T("cli.confirm_hint")+" · "+m.w.T("cli.keep_hint")) + "\n"
+	default:
+		s += "       " + ink(m.p.muted, m.w.T("cli.keep_hint")) + "\n"
 	}
 	return tea.NewView(s)
 }
