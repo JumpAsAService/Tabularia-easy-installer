@@ -120,6 +120,29 @@ const stories = {
     const p = await open({ state: { running: true, action: 'install' } })
     await p.tell(plan, { kind: 'start', step: 'checks' })
     assert(p.sees(T['doing.checks']) && p.sees(T['ui.usual']) && p.sees(T['ui.stop_note']) && !p.button(T['ui.quit'], p.bar), p.panel.seen)
+    await p.button(T['ui.stop_run']).do('click')
+    assert(!p.sees(T['ui.stop_note']), p.panel.seen) // the work does not go on any more
+  },
+  async 'how to begin is said once'() {
+    let p = await open({ state: { running: true, action: 'install' } })
+    p.server.status = { ...running, samples: 'ready' }
+    await p.tell(plan, { kind: 'start', step: 'open' }, { kind: 'done', step: 'open', msg: { key: 'done.open' } }, { kind: 'finish' })
+    assert(p.sees(T['ui.installed_in']) && p.sees(T['ui.first_tour']), p.panel.seen)
+    p = await open({ status: { ...running, samples: 'ready' } })
+    assert(!p.sees(T['ui.first']) && p.sees(T['ui.tomorrow']), p.panel.seen)
+  },
+  async 'the drawing shows what is there'() {
+    const none = { checks: 0, keys: 0, cluster: 0, images: 0, app: 0, open: 0 }, all = Object.fromEntries(Object.keys(none).map((k) => [k, 1]))
+    for (const [status, want] of [
+      [{ phase: 'partial', begun: true, open: true }, { ...none, checks: 1, keys: 1 }],
+      [{ phase: 'partial', open: true }, { ...none, checks: 1, keys: 1, cluster: 1 }],
+      [{ ...running, phase: 'starting' }, { ...all, open: 0 }], [running, all],
+    ]) {
+      await open({ status })
+      const boxes = [...document.getElementById('canvas').children].filter((k) => k.className.startsWith('node '))
+      const got = Object.fromEntries(Object.keys(want).map((id) => [id, +boxes.find((k) => k.textContent.startsWith(T[`step.${id}`])).className.includes(' done')]))
+      assert.deepEqual(got, want, JSON.stringify(status))
+    }
   },
   async 'a box that is looked at does not take the work out of sight'() {
     const p = await open({ state: { running: true, action: 'install' } })

@@ -56,7 +56,7 @@
   "brief.door": "for the browser",
   "brief.backup": "the database",
   "brief.app": "{version}",
-  "brief.open": "{url}",
+  "brief.open": "in the browser",
   "brief.clickhouse": "one more engine",
   "brief.samples": "folder «Sample»",
   "brief.servers": "more engines",

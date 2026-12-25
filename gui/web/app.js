@@ -227,7 +227,9 @@ function steps() {
   }
   const plan = S.plan.filter((p) => !optional.includes(p.id) || wants(p.id))
   const drawn = new Set(plan.map((p) => p.id))
-  return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: up && (!optional.includes(p.id) || p.id === 'samples' || connected(part(p.id))) ? 'done' : 'waiting', quiet: true }))
+  const s = S.status, half = view() === 'partial' && ['checks', 'keys', ...(s.begun ? [] : ['cluster', ...(s.open ? [] : ['images', 'database', 'queue', 'storage'])])] // of one not finished, what is there for sure
+  const stands = (id) => (half ? half.includes(id) : up && !(id === 'open' && s.phase === 'starting') && (!optional.includes(id) || id === 'samples' || connected(part(id))))
+  return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: stands(p.id) ? 'done' : 'waiting', quiet: true }))
 }
 
 function depth(list) {
@@ -307,7 +309,7 @@ function drawCanvas() {
 
 function says(s) {
   // a node is narrow: it names the thing, and the panel tells the story
-  const brief = S.text[`brief.${s.id}`] && t(`brief.${s.id}`, { version: (!run && S.status.version) || S.version, url: view() !== 'setup' && S.status.url ? S.status.url.replace('http://', '') : `localhost:${answers.port || S.options.port}` })
+  const brief = S.text[`brief.${s.id}`] && t(`brief.${s.id}`, { version: (!run && S.status.version) || S.version })
   if (s.state === 'failed') return t('ui.node_failed')
   if (s.state === 'stopped') return t('ui.node_stopped')
   if (s.state === 'waiting' && run && !run.end) return t('ui.waiting')
@@ -646,8 +648,9 @@ const local = () => `http://localhost:${S.options.port}`
 /** What to do first, how to find it tomorrow, and that nothing here has to stay open. */
 function whatNext() {
   const first = { ready: 'ui.first_tour', loading: 'ui.first_soon' }[S.status.samples] ?? 'ui.first_empty'
-  return h('dl.next', {}, [['ui.first', first], ['ui.tomorrow', S.desktop ? 'ui.tomorrow_desktop' : 'ui.tomorrow_engine'], ['ui.this_page', 'ui.this_page_closes']]
-    .map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how, { url: local() }))]).flat())
+  const newly = run ? run.action === 'install' && !run.wasThere : S.action === 'install' // the days after they know
+  return h('dl.next', {}, [(newly || S.status.samples === 'loading') && ['ui.first', first], ['ui.tomorrow', S.desktop ? 'ui.tomorrow_desktop' : 'ui.tomorrow_engine'], ['ui.this_page', 'ui.this_page_closes']]
+    .filter(Boolean).map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how, { url: local() }))]).flat())
 }
 
 /** The colleagues: a switch, and when it is on what they are told, what to do and what to know. */
@@ -758,7 +761,8 @@ const views = {
 
   working() {
     const top = h('h1', { tabIndex: -1 }), lead = h('p.lead'), body = h('div.now'), clock = h('time.clock'), field = h('div'), figures = h('div.figures', {}, h('span'), h('span.small'))
-    const stop = button('wide', 'square', t('ui.stop_run'), async () => { stop.disabled = true; stop.lastChild.textContent = `${t('ui.stopping')}…`; await call('/api/stop', {}) })
+    const note = h('p.small', {}, t('ui.stop_note'))
+    const stop = button('wide', 'square', t('ui.stop_run'), async () => { stop.disabled = note.hidden = true; stop.lastChild.textContent = `${t('ui.stopping')}…`; await call('/api/stop', {}) })
     const bits = 32 * 7
     let cells = null
     tick = () => {
@@ -805,7 +809,7 @@ const views = {
       return [top, lead, field, figures, body, ...access('plain'), h('div.foot', {}, stop)]
     }
     return [top, lead, field, figures, body,
-      ['install', 'upgrade'].includes(run.action) && h('div.foot', {}, h('p.small', {}, t('ui.stop_note')), stop)]
+      ['install', 'upgrade'].includes(run.action) && h('div.foot', {}, note, stop)]
   },
 
   failed() {
