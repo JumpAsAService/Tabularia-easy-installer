@@ -130,7 +130,7 @@ function listen(mine) {
     if (e.kind !== 'finish') return
     here.close()
     if (!e.problem && answers.extras) answers.extras = Object.fromEntries(Object.entries(answers.extras).filter(([id]) => e.without?.some((s) => part(s) === id)))
-    if (!e.problem) keys = action === 'uninstall' ? null : (await call('/api/keys')).data
+    keys = action === 'uninstall' && !e.problem ? null : (await call('/api/keys')).data // also after a problem: Tabularia may be there
     await refresh()
     if (mine === way && document.activeElement === document.body) $('team')?.focus({ preventScroll: true }) // the panel is drawn again
     if (S.status.phase === 'absent') look() // the form is back, and it shows the checks
@@ -628,12 +628,12 @@ const link = (url) => h('a.url', { href: url, target: '_blank', rel: 'noopener' 
 function access(look = 'primary') {
   const s = S.status
   const rows = [h('dt', {}, t('ui.sign_in')), h('dd', {}, s.email), h('div.tools', {}, copy(() => s.email))]
-  if (keys?.password) {
+  if (keys?.password) { // chosen, or made here
     const code = h('code', {}, '•'.repeat(16))
     let open = false
     const eye = h('button.quiet.icon', { type: 'button', 'aria-label': t('ui.show'), onclick: () => { open = !open; code.textContent = open ? keys.password : '•'.repeat(16); eye.replaceChildren(icon(open ? 'eye-off' : 'eye')); eye.setAttribute('aria-label', t(open ? 'ui.hide' : 'ui.show')) } }, icon('eye'))
     rows.push(h('dt', {}, t('ui.password')), h('dd', {}, code), h('div.tools', {}, eye, copy(() => keys.password)))
-  } else rows.push(h('dt', {}, t('ui.password')), h('dd.dim', {}, t('ui.your_password')), h('span'))
+  }
   return [
     link(s.url),
     h('dl.pass', {}, rows),

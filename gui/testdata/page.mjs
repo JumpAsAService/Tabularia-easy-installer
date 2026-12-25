@@ -174,6 +174,13 @@ const stories = {
     const all = p.panel.textContent
     assert(all.indexOf(T['ui.share_folder']) < all.indexOf(T['ui.share_copy']), all) // the message says they can sign in
   },
+  async 'opened again after an upgrade that fell, the password is there'() {
+    const p = await open({ state: { failed: true, action: 'upgrade' }, status: { ...running, version: '1.0.0', upgrade: state.version } })
+    await p.tell(plan, { kind: 'start', step: 'images' }, { kind: 'failed', step: 'images', problem: { code: 'no_network' } }, { kind: 'finish', problem: { code: 'no_network' } })
+    assert(p.sees(T['ui.still_running']) && p.button(T['ui.show']), p.panel.seen)
+    await p.button(T['ui.show']).do('click')
+    assert(p.sees('the-first-one'), p.panel.seen)
+  },
   async 'an empty Tabularia can still have the sample data'() {
     const p = await open({ status: running, options: { samples: 'none' } })
     assert(p.sees(T['ui.this_page_closes']), p.panel.seen)
