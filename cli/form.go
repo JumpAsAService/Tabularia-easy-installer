@@ -40,7 +40,7 @@ type form struct {
 	size    int   // of the sample data, in sizes
 	rows    []int // what is asked, in the order of the screen
 	extras  install.Extras
-	slot    int // the component the row of the components stands on
+	slot    int // what the row of the components stands on, in slots
 	sheet   *sheet
 	adding  bool            // to an installation that is there: only the components
 	has     map[string]bool // what it has already
@@ -95,7 +95,7 @@ func (f *form) add(stored install.Extras) *form {
 	for id, list := range stored {
 		f.has[id] = len(list) > 0
 	}
-	f.extras, f.rows, f.at = install.Extras{}, []int{fExtras, fPassword, fGo}, fExtras
+	f.extras, f.rows, f.at, f.slot = install.Extras{}, []int{fExtras, fPassword, fGo}, fExtras, 1
 	f.fields[fPassword].Placeholder = ""
 	return f
 }
@@ -224,8 +224,8 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return f, nil
 			}
 		case "enter":
-			if f.at == fExtras {
-				return f, f.open(f.slots()[min(f.slot, len(f.slots())-1)])
+			if f.at == fExtras && f.slot > 0 {
+				return f, f.open(f.slots()[f.slot])
 			}
 			if f.at != fGo {
 				if f.at < fSamples && f.problem(f.at) != nil {
@@ -235,6 +235,7 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return f, f.step(1)
 			}
 			if f.adding && len(f.extras) == 0 {
+				f.slot = 1
 				return f, f.move(fExtras)
 			}
 			for i := range f.fields {
@@ -325,7 +326,7 @@ func (f *form) View() tea.View {
 			for _, s := range f.slots() {
 				names = append(names, f.slotName(s))
 			}
-			value = f.choice(names, min(f.slot, len(names)-1), here, width-col-8)
+			value = f.choice(names, f.slot, here, width-col-8)
 		default:
 			value = f.fields[i].View()
 		}
@@ -363,7 +364,7 @@ func (f *form) View() tea.View {
 	}
 	b.WriteString("\n " + mark + strings.Repeat(" ", col+2) + button + "\n")
 	keys := w.T("cli.keys_form")
-	if f.at == fSamples || f.at == fLang {
+	if f.at == fSamples || f.at == fLang || f.at == fExtras && f.slot == 0 {
 		keys = w.T("cli.keys_choice")
 	} else if f.at == fExtras {
 		keys = w.T("cli.keys_extras")
@@ -397,7 +398,7 @@ func (f *form) choice(names []string, chosen int, here bool, width int) string {
 	if row := strings.Join(all, "   "); lipgloss.Width(row) <= width {
 		return row
 	}
-	return ink(f.p.muted, "‹ ") + all[chosen] + ink(f.p.muted, " ›")
+	return ink(f.p.muted, "‹ ") + cut(all[chosen], width-4) + ink(f.p.muted, " ›")
 }
 
 // sizeAbout says what the chosen size brings, on as many lines as the longest of them takes: the button
@@ -430,7 +431,7 @@ func (f *form) settled(i int) string {
 		return f.w.T("size." + sizes[f.size].ID)
 	}
 	if i == fExtras {
-		return f.chosenExtras()
+		return cmp.Or(f.chosenExtras(), ink(f.p.muted, f.w.T("ui.extras_none")))
 	}
 	v := f.fields[i].Value()
 	if i == fPassword {

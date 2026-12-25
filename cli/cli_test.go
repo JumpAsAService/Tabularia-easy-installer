@@ -96,8 +96,6 @@ func press(f *form, keys ...string) {
 		switch k {
 		case "enter":
 			m = tea.KeyPressMsg{Code: tea.KeyEnter}
-		case "tab":
-			m = tea.KeyPressMsg{Code: tea.KeyTab}
 		}
 		f.Update(m)
 	}
@@ -145,9 +143,26 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 	}
 	f.width = 80
 	press(f, "enter")
-	if v := ansi.Strip(f.View().Content); f.at != fExtras || len(f.options().Extras) != 0 || !strings.Contains(v, "Your own S3 storage") {
+	if v := ansi.Strip(f.View().Content); f.at != fExtras || len(f.options().Extras) != 0 || !strings.Contains(v, "‹ none ›") {
 		t.Fatalf("field %d, components %v: none is what one gets without choosing\n%s", f.at, f.options().Extras, v)
 	}
+	if press(f, "enter"); f.at != fGo || f.sheet != nil {
+		t.Fatalf("field %d: Enter goes on here too", f.at)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	if v := ansi.Strip(f.View().Content); !strings.Contains(v, "Your own S3 storage") {
+		t.Fatalf("the storage is not the first:\n%s", v)
+	}
+	if press(f, "enter", "enter"); f.sheet == nil {
+		t.Fatal("chosen, it is not asked about")
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyEscape})
+	if press(f, "enter"); f.at != fGo || len(f.options().Extras) != 0 {
+		t.Fatalf("field %d, components %v: left, and it came back", f.at, f.options().Extras)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	press(f, "enter")
 	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "Nothing to fill in") {
@@ -166,10 +181,10 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 	}
 	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	press(f, "enter")
-	if v := ansi.Strip(f.View().Content); f.sheet != nil || f.options().Extras.Where() != install.Here || !strings.Contains(v, "✓ ClickHouse engine") {
+	if v := ansi.Strip(f.View().Content); f.sheet != nil || f.options().Extras.Where() != install.Here || !strings.Contains(v, "‹ ClickHouse engine ›") {
 		t.Fatalf("%v\n%s", f.options().Extras, v)
 	}
-	press(f, "tab")
+	press(f, "enter")
 	if f.at != fGo {
 		t.Fatalf("stopped at field %d", f.at)
 	}
@@ -215,8 +230,8 @@ func TestAddingAsksOnlyForWhatIsMissing(t *testing.T) {
 	}
 	for _, width := range []int{48, 80} {
 		f.width = width
-		for i := range f.slots() {
-			f.open(f.slots()[i])
+		for _, s := range f.slots()[1:] {
+			f.open(s)
 			f.sheet.tried = true
 			for _, l := range strings.Split(f.View().Content, "\n") {
 				if lipgloss.Width(l) > width {

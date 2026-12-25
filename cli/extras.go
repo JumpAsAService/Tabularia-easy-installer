@@ -15,7 +15,8 @@ import (
 )
 
 // slot is one thing the row of the components can stand on: a component, or one more of
-// those there can be many of.
+// those there can be many of. The first is none of them: the answer as it is, from which one
+// goes on.
 type slot struct {
 	c  install.Component
 	at int // among its answers; as many as they are for one more
@@ -24,7 +25,7 @@ type slot struct {
 // slots are what can be filled in. What the installation has already, and cannot be asked
 // again, is not offered.
 func (f *form) slots() []slot {
-	var out []slot
+	out := []slot{{}}
 	for _, c := range install.Components {
 		if f.adding && (c.First || c.ID == install.ClickHouse && f.has[c.ID]) {
 			continue
@@ -41,6 +42,9 @@ func (f *form) slots() []slot {
 }
 
 func (f *form) slotName(s slot) string {
+	if s.c.ID == "" {
+		return cmp.Or(f.chosenExtras(), f.w.T("ui.extras_none"))
+	}
 	name := f.w.T("extra." + s.c.ID)
 	if a := f.answersOf(s); a != nil {
 		if s.c.Many > 0 {
@@ -60,24 +64,20 @@ func (f *form) answersOf(s slot) install.Answers {
 
 // extrasAbout is what the chosen component is for, and which ones there will be.
 func (f *form) extrasAbout(width int) string {
-	var about []string
-	all := f.slots()
-	for _, s := range all {
+	about, all := []string{f.w.T("ui.extras_about")}, f.slots()
+	for _, s := range all[1:] {
 		about = append(about, f.w.T("extra."+s.c.ID+".about"))
 	}
-	return tallest(about, min(f.slot, len(all)-1), width)
+	return tallest(about, f.slot, width)
 }
 
-// chosenExtras lists the components asked for, for the form once it is over.
+// chosenExtras lists the components asked for.
 func (f *form) chosenExtras() string {
 	var names []string
 	for _, c := range install.Components {
 		if n := len(f.extras[c.ID]); n > 0 {
 			names = append(names, f.w.T("extra."+c.ID))
 		}
-	}
-	if len(names) == 0 {
-		return ink(f.p.muted, f.w.T("ui.extras_none"))
 	}
 	return strings.Join(names, ", ")
 }
@@ -115,6 +115,9 @@ func (f *form) open(s slot) tea.Cmd {
 	f.sheet = sh
 	return sh.focus(0)
 }
+
+// close takes the row back to the answer: from there one goes on.
+func (f *form) close() { f.sheet, f.slot = nil, 0 }
 
 // questions are those that make sense with the answers so far.
 func (s *sheet) questions() []install.Field {
@@ -181,7 +184,7 @@ func (s *sheet) key(msg tea.KeyPressMsg) tea.Cmd {
 		s.f.over = true
 		return tea.Quit
 	case "esc":
-		s.f.sheet = nil
+		s.f.close()
 		return nil
 	case "ctrl+d":
 		if s.slot.at < len(s.f.extras[s.c.ID]) {
@@ -190,7 +193,7 @@ func (s *sheet) key(msg tea.KeyPressMsg) tea.Cmd {
 				delete(s.f.extras, s.c.ID)
 			}
 		}
-		s.f.sheet = nil
+		s.f.close()
 		return s.f.look()
 	case "tab", "down":
 		return s.focus(s.at + 1)
@@ -215,7 +218,8 @@ func (s *sheet) key(msg tea.KeyPressMsg) tea.Cmd {
 		if bad := s.problems(); len(bad) > 0 {
 			return s.focus(max(0, slices.IndexFunc(qs, func(q install.Field) bool { return bad[q.ID] != nil })))
 		}
-		s.f.extras, s.f.sheet = s.asked(), nil
+		s.f.extras = s.asked()
+		s.f.close()
 		return s.f.look() // a server made here wants its own disk and memory
 	}
 	return s.typed(msg)
