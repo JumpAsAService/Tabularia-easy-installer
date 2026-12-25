@@ -36,6 +36,7 @@ type Status struct {
 	Phase   Phase     `json:"phase"`
 	Name    string    `json:"name"`
 	URL     string    `json:"url,omitempty"`
+	Shared  *Shared   `json:"shared,omitempty"` // the colleagues can come in, and how; nil: they cannot
 	Email   string    `json:"email,omitempty"`
 	Version string    `json:"version,omitempty"`
 	Since   time.Time `json:"since,omitzero"`
@@ -75,7 +76,11 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 	case st.Making != 0 || !st.owns(node):
 		s.Phase = Partial
 		return s, nil
-	case !node.State.Running:
+	}
+	if s.Shared = shared(ctx, name); s.Shared != nil {
+		s.URL = cmp.Or(s.Shared.URL, s.URL)
+	}
+	if !node.State.Running {
 		s.Phase = Asleep
 		return s, nil
 	}
@@ -257,6 +262,14 @@ func RemoveSteps(name string, h Home) []engine.Step {
 			}
 			if err != nil {
 				return engine.Msg{}, err
+			}
+			if st != nil { // first: nobody comes in to something that is going away
+				if err := unshare(ctx, name); err != nil {
+					return engine.Msg{}, err
+				}
+				if st.Network != 0 {
+					docker(ctx, "image", "rm", shareImage())
+				}
 			}
 			if st != nil && node != nil {
 				kind := cluster.NewProvider(cluster.ProviderWithDocker(), cluster.ProviderWithLogger(kindLog{r}))

@@ -1,0 +1,230 @@
+package install
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"maps"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/i18n"
+)
+
+// Tabularia answers on this computer only, and the ports of its node are settled when it is
+// made. The colleagues come in through a container of their own, next to the node: it is
+// turned on and off at any time, and there is nothing in it to lose.
+
+const (
+	StepShare   = "share"
+	StepUnshare = "unshare"
+	sharePort   = 8081                       // of this computer: this one or one of the next, and from then on always that
+	shareLabel  = "tabularia-installer.node" // on the container: the node it leads to
+)
+
+func shareName(cluster string) string { return cluster + "-network" }
+
+// Shared is how the colleagues come in.
+type Shared struct {
+	Port int    `json:"port"`
+	URL  string `json:"url,omitempty"` // empty: this computer is in no network of theirs
+}
+
+// shared says whether they can now. What Docker says counts, not what was asked for.
+func shared(ctx context.Context, name string) *Shared {
+	c, err := inspect(ctx, shareName(name))
+	if err != nil || !c.shares() || !c.State.Running {
+		return nil
+	}
+	s := &Shared{Port: c.port("8080")}
+	if ip := lan(); ip != "" {
+		s.URL = fmt.Sprintf("http://%s:%d", ip, s.Port)
+	}
+	return s
+}
+
+// Address is where Tabularia is to be opened. When the colleagues can come in it is theirs,
+// for everybody: the links one makes in Tabularia begin with the address one is at.
+func Address(ctx context.Context, name string, st *State) string {
+	if s := shared(ctx, name); s != nil && s.URL != "" {
+		return s.URL
+	}
+	return URL(st.Port)
+}
+
+// lan is the address of this computer on the way out to the others: there are many, and the
+// rest are of Docker or of nobody. Nothing is sent to know it. A public one is not given:
+// nobody is let in from there.
+var lan = func() string {
+	c, err := net.Dial("udp4", "192.0.2.1:9") // nobody's, by the rules of the internet
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	ip := c.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
+	if !ip.IsPrivate() && !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+		return ""
+	}
+	return ip.String()
+}
+
+// shares: the container was made here. No other is touched.
+func (c *container) shares() bool { return c != nil && c.Config.Labels[shareLabel] != "" }
+
+// ShareSteps lets the colleagues in. Done again it changes nothing, or puts right what is
+// not as it should be.
+func ShareSteps(name string, h Home) []engine.Step {
+	return []engine.Step{
+		// the door must believe what the container says of who comes in: one made by an older
+		// installer does not
+		{ID: StepDoor, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			st, node, err := ours(ctx, name, h)
+			switch {
+			case err != nil:
+				return engine.Msg{}, err
+			case st.gone(node):
+				return engine.Msg{}, engine.Fail("cluster_gone", nil)
+			case node == nil || st.Making != 0:
+				return engine.Msg{}, engine.Fail("not_finished", nil)
+			case !node.State.Running:
+				return engine.Msg{}, engine.Fail("share_asleep", nil)
+			case st.against() != 0: // with another version goes another door
+				return engine.M("done.service", "what", URL(st.Port)), nil
+			}
+			return service(h, StepDoor, "door", URL(st.Port), nil).Do(ctx, r)
+		}},
+		{ID: StepShare, Needs: []string{StepDoor}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+			port, err := share(ctx, name, h, r)
+			if err != nil {
+				return engine.Msg{}, err
+			}
+			r.Note(engine.M("note.answering"))
+			if err := answers(ctx, port, time.Minute); err != nil {
+				return engine.Msg{}, engine.Fail("no_answer", err, "url", URL(port))
+			}
+			return engine.M("done.share", "port", port), nil
+		}},
+	}
+}
+
+// UnshareSteps keeps them out again. The port stays theirs, for the next time.
+func UnshareSteps(name string, h Home) []engine.Step {
+	return []engine.Step{{ID: StepUnshare, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+		if _, _, err := ours(ctx, name, h); err != nil {
+			return engine.Msg{}, err
+		}
+		if err := unshare(ctx, name); err != nil {
+			return engine.Msg{}, err
+		}
+		return engine.M("done.unshare"), nil
+	}}}
+}
+
+func unshare(ctx context.Context, name string) error {
+	c, err := inspect(ctx, shareName(name))
+	if err != nil {
+		return trouble(ctx, err)
+	}
+	if !c.shares() {
+		return nil
+	}
+	if _, err := docker(ctx, "rm", "--force", c.ID); err != nil {
+		return engine.Fail("unexpected", err)
+	}
+	return nil
+}
+
+// share has the container there, as it should be, and gives its port.
+func share(ctx context.Context, name string, h Home, r *engine.Reporter) (int, error) {
+	st, node, err := ours(ctx, name, h)
+	if err != nil {
+		return 0, err
+	}
+	if node == nil {
+		return 0, engine.Fail("cluster_gone", nil)
+	}
+	is, err := inspect(ctx, shareName(name))
+	if err != nil {
+		return 0, trouble(ctx, err)
+	}
+	if is != nil && !is.shares() {
+		return 0, engine.Fail("share_taken", nil, "name", shareName(name))
+	}
+	image, config := shareImage(), shareConfig(name, st.Lang)
+	port := st.Network
+	if is != nil {
+		if port == 0 { // of an installation that lost its files
+			port = is.port("8080")
+		}
+		if is.State.Running && is.Config.Image == image && is.Config.Labels[shareLabel] == node.ID && slices.Contains(is.Config.Env, "CADDYFILE="+config) {
+			return port, nil
+		}
+	}
+	// before anything is taken away: without the image the old one goes on working
+	r.Note(engine.M("note.service"))
+	if err := fetch(ctx, image, r); err != nil {
+		return 0, err
+	}
+	if err := unshare(ctx, name); err != nil {
+		return 0, err
+	}
+	networks := slices.Sorted(maps.Keys(node.NetworkSettings.Networks))
+	if len(networks) == 0 {
+		return 0, engine.Fail("cluster_failed", fmt.Errorf("%s is in no network", h.Node()))
+	}
+	run := func(port int) error {
+		_, err := docker(ctx, "run", "--detach", "--name", shareName(name), "--label", shareLabel+"="+node.ID,
+			"--network", networks[0], "--publish", fmt.Sprintf("0.0.0.0:%d:8080", port), "--restart", "unless-stopped",
+			// it reads and passes on: for that it can be nobody, and write nothing
+			"--user", "65534:65534", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp",
+			"--memory", "128m", "--log-driver", "local",
+			// not a file of this computer: some Dockers see only a few of its folders
+			"--env", "CADDYFILE="+config, image, "sh", "-c", `printf %s "$CADDYFILE" >/tmp/Caddyfile && exec caddy run --config /tmp/Caddyfile --adapter caddyfile`)
+		if err != nil {
+			unshare(context.WithoutCancel(ctx), name) // Docker leaves there what it could not start
+		}
+		return err
+	}
+	given := port
+	for port = cmp.Or(given, freeFrom(sharePort)); ; port = freeFrom(port + 1) {
+		err := run(port)
+		if err == nil {
+			break
+		}
+		taken := kindProblem(err, port).Code == "port_taken"
+		switch {
+		case ctx.Err() != nil:
+			return 0, ctx.Err()
+		case taken && given != 0: // the colleagues have it already: no other will do
+			return 0, engine.Fail("share_port", err, "port", port)
+		case !taken || port > sharePort+100:
+			return 0, engine.Fail("unexpected", err)
+		}
+	}
+	if st.Network != port {
+		st.Network = port
+		if err := h.write("state.json", st); err != nil {
+			return 0, engine.Fail("cannot_write", err, "dir", string(h))
+		}
+	}
+	return port, nil
+}
+
+// shareImage is the program that is the door too: one version to follow.
+func shareImage() string {
+	b, _ := assets.ReadFile("assets/door.yaml")
+	return imagesOf(string(b))[0]
+}
+
+// shareConfig is what the container does, with its two pages in the person's language.
+func shareConfig(name, lang string) string {
+	b, _ := assets.ReadFile("assets/network.caddy")
+	w := i18n.Load(lang)
+	return strings.NewReplacer("NODE", nodeName(name)+":"+strconv.Itoa(doorPort), "LANGUAGE", w.Lang,
+		"OUTSIDE", w.T("ui.page_outside"), "ASLEEP", w.T("ui.page_asleep")).Replace(string(b))
+}

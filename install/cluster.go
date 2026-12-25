@@ -75,13 +75,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		}
 	}
 	r.Note(engine.M("note.node_image"))
-	if err := insist(ctx, defaults.Image, r, func() error {
-		return pullOnHost(ctx, defaults.Image, func(layers *tally) {
-			if cur, tot := layers.sum(); tot > 0 {
-				r.Progress(cur, tot, "bytes")
-			}
-		})
-	}); err != nil {
+	if err := fetch(ctx, defaults.Image, r); err != nil {
 		return err
 	}
 	st.Making, st.NodeID = o.Port, ""

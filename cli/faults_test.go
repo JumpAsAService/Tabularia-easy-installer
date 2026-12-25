@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"flag"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/tabularia-installer/i18n"
 	"github.com/JumpAsAService/tabularia-installer/install"
 )
 
@@ -189,10 +192,60 @@ func must[T any](v T, err error) T {
 func TestSomebodyElsesTabularia(t *testing.T) {
 	home(t, "")
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":true},"HostConfig":{"PortBindings":{"30080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}}}]';; `)
-	for _, c := range [][]string{{"status"}, {"start"}, {"stop"}, {"upgrade"}, {"add", "--yes"}, {"uninstall", "--yes"}} {
+	for _, c := range [][]string{{"status"}, {"start"}, {"stop"}, {"upgrade"}, {"add", "--yes"}, {"share"}, {"unshare"}, {"uninstall", "--yes"}} {
 		if code, out := main(t, append(c, "--lang", "en", "--plain")...); code != 1 || !strings.Contains(out, "Another user") {
 			t.Errorf("%v: %d\n%s", c, code, out)
 		}
+	}
+}
+
+// The colleagues are at another address than this computer: it is said wherever one looks
+// for it, with how to change it.
+func TestWhereTheColleaguesComeIn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	defer srv.Close()
+	port := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
+	dir := home(t, strings.Replace(finished, "18080", port, 1))
+	h := install.Home(filepath.Join(dir, "tabularia"))
+	const node = `[{"Id":"abc","State":{"Running":true}}]`
+	docker(t, `inspect) echo '`+node+`';; `)
+	_, out := main(t, "status", "--lang", "en", "--plain")
+	if !strings.Contains(out, "http://localhost:"+port) || !strings.Contains(out, " upgrade\n") {
+		t.Errorf("closed:\n%s", out)
+	}
+	os.WriteFile(filepath.Join(string(h), "state.json"), []byte(strings.NewReplacer("18080", port, "1.0.0", install.Version).Replace(finished)), 0o600)
+	if _, out = main(t, "status", "--lang", "en", "--plain"); !strings.Contains(out, " share\n") {
+		t.Errorf("closed, and how to open it:\n%s", out)
+	}
+
+	docker(t, `inspect) case "$4" in *-network) echo '[{"Id":"net","State":{"Running":true},"Config":{"Labels":{"tabularia-installer.node":"abc"}},"HostConfig":{"PortBindings":{"8080/tcp":[{"HostIp":"0.0.0.0","HostPort":"8099"}]}}}]';; *) echo '`+node+`';; esac;; `)
+	st := must(h.State())
+	theirs := install.Address(t.Context(), install.DefaultName, st)
+	var b strings.Builder
+	a := &app{w: i18n.Load("en"), opts: install.Options{Name: install.DefaultName}, home: h, out: &b, plain: true}
+	a.shared(a.palette())
+	a.back(a.palette(), "back")
+	a.ready(a.palette())
+	_, out = main(t, "status", "--lang", "en", "--plain")
+	if theirs == install.URL(st.Port) { // a computer in no network: their address is not known, the port is
+		if !strings.Contains(b.String(), "port is 8099") || !strings.Contains(out, "port is 8099") {
+			t.Errorf("%s\n%s", b.String(), out)
+		}
+	} else if strings.Contains(b.String(), install.URL(st.Port)) || strings.Count(b.String(), theirs) < 3 || !strings.Contains(out, theirs) || !strings.HasSuffix(theirs, ":8099") {
+		t.Errorf("not everywhere %s:\n%s\n%s", theirs, b.String(), out)
+	}
+	for _, want := range []string{"1. In Administration", "2. In Administration", "3. In Explore", "allow port 8099", "must stay on", "not encrypted", " unshare\n"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("%q is not said:\n%s", want, b.String())
+		}
+	}
+	if !strings.Contains(out, " unshare\n") || strings.Contains(b.String(), " share\n") {
+		t.Errorf("how to close it:\n%s\n%s", out, b.String())
+	}
+
+	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
+	if code, out := main(t, "share", "--lang", "en", "--plain"); code != 1 || !strings.Contains(out, "Tabularia is stopped") {
+		t.Errorf("%d %s", code, out)
 	}
 }
 

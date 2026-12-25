@@ -147,6 +147,13 @@ func Main(args []string) int {
 		return a.operate(ctx, a.w.T("ui.stop"), install.StopSteps(a.opts.Name, a.home), func(p palette) {
 			a.say("\n  %s\n\n%s\n\n    %s\n\n", bold(a.w.T("ui.asleep")), indent(a.stopped(), 4), ink(p.muted, a.w.T("cli.start_with", "command", a.command("start"))))
 		})
+	case "share":
+		return a.operate(ctx, a.w.T("ui.share"), install.ShareSteps(a.opts.Name, a.home), a.shared)
+	case "unshare":
+		return a.operate(ctx, a.w.T("ui.share"), install.UnshareSteps(a.opts.Name, a.home), func(p palette) {
+			st, _ := a.home.State()
+			a.say("\n  %s %s\n\n    %s\n\n", ink(p.good, markDone), bold(a.w.T("ui.unshared")), link(p, install.URL(st.Port)))
+		})
 	case "uninstall":
 		return a.uninstall(ctx)
 	default:
@@ -248,6 +255,7 @@ func (a *app) help() {
 		{"install", w.T("cli.help_install")}, {"ui", w.T("cli.help_ui")}, {"check", w.T("cli.help_check")},
 		{"upgrade", w.T("cli.help_upgrade", "version", install.Version)}, {"add", w.T("cli.help_add")}, {"components", w.T("cli.help_components")},
 		{"status", w.T("cli.help_status")}, {"stop", w.T("cli.help_stop")}, {"start", w.T("cli.help_start")},
+		{"share", w.T("cli.help_share")}, {"unshare", w.T("cli.help_unshare")},
 		{"uninstall", w.T("cli.help_uninstall")}, {"version", w.T("cli.help_version")},
 	})
 	list(w.T("cli.options"), [][2]string{
@@ -455,7 +463,7 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 			// needs to know where, and how to sign in
 			if k, err := a.home.Keys(); err == nil && st.NodeID != "" {
 				if s, _ := install.StatusOf(context.WithoutCancel(ctx), a.opts.Name, a.home); s.Phase == install.Running {
-					a.say("  %s %s\n\n%s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")), indent(access(a.w, p, st, k), 4))
+					a.say("  %s %s\n\n%s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")), indent(access(a.w, p, a.address(st), st, k), 4))
 				}
 			}
 			a.say("  %s\n\n", ink(p.muted, a.w.T("cli.go_on", "command", a.command("install"))))
@@ -486,33 +494,82 @@ func (a *app) ready(p palette) {
 	if st == nil || err != nil {
 		return
 	}
-	w := a.w
-	a.say("\n  %s %s\n\n%s\n", ink(p.good, markDone), bold(w.T("ui.installed_in")), indent(access(w, p, st, k), 4))
+	w, url := a.w, a.address(st)
+	a.say("\n  %s %s\n\n%s\n", ink(p.good, markDone), bold(w.T("ui.installed_in")), indent(access(w, p, url, st, k), 4))
 	if st.Samples != "" && st.Samples != install.NoSamples {
 		a.say("\n%s\n", indent(wrap(w.T("samples."+cmp.Or(a.samples(), install.SamplesLoading)), a.width()-6), 4))
 	}
 	more := w.T("ui.more")
-	if x, _ := a.home.Extras(); len(x[install.Scripts]) > 0 {
+	if a.scripts() {
 		more = w.T("ui.more_scripts")
 	}
 	for _, s := range []string{w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")} {
 		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
 	}
 	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))
+	if url == install.URL(st.Port) {
+		a.say("%s\n\n", indent(w.T("cli.share_with", "command", a.command("share")), 4))
+	}
 	if !a.plain && !a.quiet && !a.yes {
-		OpenBrowser(install.URL(st.Port))
+		OpenBrowser(url)
 	}
 }
 
+// address is where Tabularia is to be opened now.
+func (a *app) address(st *install.State) string {
+	return install.Address(context.Background(), a.opts.Name, st)
+}
+
 // access is the address and how to sign in.
-func access(w words, p palette, st *install.State, k *install.Keys) string {
-	url, password := install.URL(st.Port), ink(p.muted, w.T("ui.your_password"))
+func access(w words, p palette, url string, st *install.State, k *install.Keys) string {
+	password := ink(p.muted, w.T("ui.your_password"))
 	if k.AdminMade {
 		password = bold(k.AdminPassword)
 	}
 	lead := w.T("ui.sign_in")
-	return lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url) + "\n" +
+	return link(p, url) + "\n" +
 		ink(p.muted, lead) + "  " + st.Email + "\n" + pad("", lipgloss.Width(lead)) + "  " + password
+}
+
+func link(p palette, url string) string {
+	return lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url)
+}
+
+// shared is what whoever lets the colleagues in has to tell them, to do and to know.
+func (a *app) shared(p palette) {
+	s, err := install.StatusOf(context.Background(), a.opts.Name, a.home)
+	if err != nil || s.Shared == nil {
+		return
+	}
+	w := a.w
+	text := func(s string) { a.say("%s\n\n", indent(wrap(s, a.width()-6), 4)) }
+	a.say("\n  %s %s\n\n", ink(p.good, markDone), bold(w.T("ui.shared")))
+	if s.Shared.URL == "" {
+		text(w.T("ui.share_lost", "port", s.Shared.Port))
+	} else {
+		text(w.T("ui.share_on", "url", link(p, s.Shared.URL)))
+	}
+	a.say("    %s\n", w.T("ui.share_steps"))
+	list := func(mark func(int) string, keys ...string) {
+		for i, k := range keys {
+			m := mark(i) + " "
+			a.say("    %s%s\n", m, strings.TrimPrefix(indent(wrap(w.T(k, "port", s.Shared.Port), a.width()-6-len(m)), 4+len(m)), strings.Repeat(" ", 4+len(m))))
+		}
+		a.say("\n")
+	}
+	list(func(i int) string { return fmt.Sprintf("%d.", i+1) }, "ui.share_users", "ui.share_group", "ui.share_folder")
+	list(func(int) string { return "-" }, "ui.share_awake", "ui.share_plain", "ui.share_try")
+	if a.scripts() {
+		st, _ := a.home.State()
+		text(w.T("ui.share_notebooks", "url", install.URL(st.Port)))
+	}
+	a.say("    %s\n\n", ink(p.muted, w.T("cli.unshare_with", "command", a.command("unshare"))))
+}
+
+// scripts says whether the scripts were connected, and the notebooks with them.
+func (a *app) scripts() bool {
+	x, _ := a.home.Extras()
+	return len(x[install.Scripts]) > 0
 }
 
 // samples says how the sample data is now, which the end of the run may not know: who did
@@ -528,9 +585,8 @@ func (a *app) back(p palette, title string) {
 	if st == nil {
 		return
 	}
-	url := install.URL(st.Port)
-	a.say("\n  %s %s\n\n    %s\n    %s\n\n", ink(p.good, markDone), bold(title),
-		lipgloss.NewStyle().Foreground(p.accent).Bold(true).Underline(true).Hyperlink(url).Render(url), st.Email)
+	url := a.address(st)
+	a.say("\n  %s %s\n\n    %s\n    %s\n\n", ink(p.good, markDone), bold(title), link(p, url), st.Email)
 	if !a.plain && !a.quiet && !a.yes {
 		OpenBrowser(url)
 	}
@@ -564,6 +620,10 @@ func (a *app) status(ctx context.Context) int {
 		mark, key, next = ink(p.warn, markWarn), "ui.partial", w.T("cli.go_on", "command", a.command("install"))
 	case install.Gone:
 		mark, key, next = ink(p.warn, markWarn), "problem.cluster_gone.title", wrap(w.T("problem.cluster_gone.fix"), a.width()-6)+"\n\n"+w.T("cli.empty_with", "command", a.command("install --yes"))
+	case install.Running:
+		if next = w.T("cli.share_with", "command", a.command("share")); s.Shared != nil {
+			next = w.T("cli.unshare_with", "command", a.command("unshare"))
+		}
 	case install.Asleep:
 		mark, key, next = ink(p.muted, markStopped), "ui.asleep", a.stopped()+"\n\n"+w.T("cli.start_with", "command", a.command("start"))
 	case install.Waking:
@@ -574,6 +634,9 @@ func (a *app) status(ctx context.Context) int {
 	a.say("\n  %s %s\n", mark, bold(w.T(key)))
 	if s.Phase == install.Running {
 		a.say("\n    %s\n    %s\n", ink(p.accent, s.URL), s.Email)
+		if s.Shared != nil && s.Shared.URL == "" {
+			a.say("%s\n", indent(wrap(w.T("ui.share_lost", "port", s.Shared.Port), a.width()-6), 4))
+		}
 	}
 	if s.Phase != install.Absent {
 		facts := []string{"Tabularia " + s.Version, w.T("ui.since", "date", s.Since.Local().Format(time.DateOnly))}

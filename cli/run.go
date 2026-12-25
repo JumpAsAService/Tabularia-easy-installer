@@ -105,7 +105,7 @@ func (m *runner) View() tea.View {
 		if m.access == "" {
 			st, _ := m.home.State()
 			if k, err := m.home.Keys(); err == nil && st != nil {
-				m.access = access(m.w, m.p, st, k)
+				m.access = access(m.w, m.p, install.Address(context.Background(), st.Name, st), st, k)
 			}
 		}
 		b.WriteString("\n" + indent(ink(m.p.muted, wrap(m.w.T("ui.samples_wait"), width-4)), 2) + "\n\n" + indent(m.access, 2) + "\n")

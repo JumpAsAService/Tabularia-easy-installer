@@ -187,6 +187,17 @@ func pullOnHost(ctx context.Context, ref string, tell func(*tally)) error {
 	return err
 }
 
+// fetch has an image in this computer's Docker.
+func fetch(ctx context.Context, ref string, r *engine.Reporter) error {
+	return insist(ctx, ref, r, func() error {
+		return pullOnHost(ctx, ref, func(layers *tally) {
+			if cur, tot := layers.sum(); tot > 0 {
+				r.Progress(cur, tot, "bytes")
+			}
+		})
+	})
+}
+
 // handOver gives the node an image this computer's Docker has. Not with kind's own way: it
 // asks for every platform of the image, and Docker Desktop has only downloaded one.
 func handOver(ctx context.Context, node, ref string) error {
@@ -311,7 +322,7 @@ func (t *tally) sum() (cur, tot int64) {
 	return
 }
 
-// container is what docker says of the node; nil when there is none.
+// container is what docker says of the node, or of the one next to it; nil when there is none.
 type container struct {
 	ID    string
 	State struct {
@@ -321,6 +332,22 @@ type container struct {
 	HostConfig struct {
 		PortBindings map[string][]struct{ HostIp, HostPort string }
 	}
+	Config struct {
+		Image  string
+		Env    []string
+		Labels map[string]string
+	}
+	NetworkSettings struct{ Networks map[string]struct{} }
+}
+
+// port is the port of this computer that leads to one of the container's.
+func (c *container) port(inside string) int {
+	for _, b := range c.HostConfig.PortBindings[inside+"/tcp"] {
+		if p, err := strconv.Atoi(b.HostPort); err == nil {
+			return p
+		}
+	}
+	return 0
 }
 
 // door is the port of this computer the node was made to answer on; 0 is a node that was

@@ -27,7 +27,7 @@ const (
 	StepSamples  = "samples"
 )
 
-// URL of the installation.
+// URL of the installation, for this computer. For everybody it is Address.
 func URL(port int) string { return fmt.Sprintf("http://localhost:%d", port) }
 
 // Steps is the installation as a graph. What does not depend on each other goes on
@@ -99,7 +99,7 @@ func Steps(o Options, h Home) []engine.Step {
 				}
 				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Open: true, Since: time.Now()}
 				if st != nil {
-					now.Making, now.Backup = st.Making, st.Backup
+					now.Making, now.Backup, now.Network = st.Making, st.Backup, st.Network
 				}
 				st = &now
 				if err := errors.Join(h.write("keys.json", k), h.write("state.json", st)); err != nil {
@@ -246,6 +246,11 @@ func Steps(o Options, h Home) []engine.Step {
 			}
 			if refs, err := chartImages(v); o.Upgrade && err == nil {
 				sweep(ctx, node, refs)
+			}
+			if o.Upgrade && shared(ctx, o.Name) != nil { // their way in may be another too
+				if _, err := share(ctx, o.Name, h, r); err != nil {
+					r.Log(err.Error())
+				}
 			}
 			return engine.M("done.open", "url", URL(o.Port)), nil
 		}},

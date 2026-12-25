@@ -153,6 +153,7 @@ type State struct {
 	Open    bool      `json:"open,omitempty"`    // Tabularia was never installed in it: the components can still change
 	Pending []string  `json:"pending,omitempty"` // components asked for later, that Tabularia was not given yet
 	Making  int       `json:"making,omitempty"`  // the port of the cluster being created; 0: none is
+	Network int       `json:"network,omitempty"` // the port the colleagues come in by, once they did
 	Since   time.Time `json:"since"`
 }
 

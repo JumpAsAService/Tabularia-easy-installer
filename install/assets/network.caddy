@@ -1,0 +1,53 @@
+# The way in for the colleagues (share.go): a container next to the node, open to the network.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+(page) {
+	header Content-Type "text/html; charset=utf-8"
+	header Cache-Control no-store
+	respond <<HTML
+		<!doctype html>
+		<html lang="LANGUAGE">
+		<meta charset="utf-8">
+		<meta name="viewport" content="width=device-width, initial-scale=1">
+		<meta name="color-scheme" content="light dark">
+		{args[1]}
+		<title>Tabularia</title>
+		<body style="display: grid; place-content: center; min-height: 90vh; margin: 16px; font: 17px/1.5 system-ui, sans-serif; text-align: center">
+		<h1 style="font-size: 22px">Tabularia</h1>
+		<p>{args[2]}</p>
+		HTML {args[0]}
+}
+
+:8080 {
+	# Docker opens its ports before the firewall of the computer has a say: on one with a
+	# public address the whole internet would be let in. The last network is that of some VPNs
+	@outside not remote_ip private_ranges 100.64.0.0/10
+	handle @outside {
+		error 403
+	}
+	handle {
+		reverse_proxy NODE {
+			transport http {
+				network_proxy none
+			}
+			# the door is up and what is behind it is not. Tabularia's own 502 have something to say
+			@silent {
+				status 502
+				header Content-Length 0
+			}
+			handle_response @silent {
+				error 502
+			}
+		}
+	}
+	handle_errors 403 {
+		import page 403 "" "OUTSIDE"
+	}
+	handle_errors {
+		import page 503 `<meta http-equiv="refresh" content="5">` "ASLEEP"
+	}
+}
