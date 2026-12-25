@@ -137,14 +137,28 @@ const stories = {
     p = await open({ status: { ...running, samples: 'ready' } })
     assert(!p.sees(T['ui.first']) && p.sees(T['ui.tomorrow']), p.panel.seen)
   },
+  async 'the last thing said while the sample data arrives is not another'() {
+    const p = await open({ state: { running: true, action: 'install' } })
+    await p.tell(plan, { kind: 'start', step: 'open' }, { kind: 'done', step: 'open', msg: { key: 'done.open' } }, { kind: 'start', step: 'samples' })
+    assert(p.sees(T['ui.stop_note']) && !p.sees(T['ui.samples_wait']), p.panel.seen) // stopping would still leave it out
+    await p.tell({ kind: 'note', step: 'samples', msg: { key: 'note.samples_alone' } })
+    assert(p.sees(T['ui.samples_wait']) && p.button(T['ui.samples_leave']), p.panel.seen)
+    Object.assign(p.server, { late: 2000, status: { ...running, samples: 'ready' } })
+    await p.tell({ kind: 'done', step: 'samples', msg: { key: 'done.samples' } }, { kind: 'finish' })
+    assert(p.sees(T['ui.samples_wait']) && !p.sees(T['ui.stop_run']), p.panel.seen)
+    await p.pass(2000)
+    assert(p.sees(T['ui.first_tour']) && !p.sees(T['ui.samples_wait']), p.panel.seen)
+  },
   async 'the drawing shows what is there'() {
     const none = { checks: 0, keys: 0, cluster: 0, images: 0, app: 0, open: 0 }, all = Object.fromEntries(Object.keys(none).map((k) => [k, 1]))
-    for (const [status, want] of [
+    const some = { options: { samples: 'small' } }
+    for (const [status, want, more] of [
+      [{ ...running, samples: 'ready' }, { ...all, samples: 1 }, some], [{ ...running, samples: 'failed' }, { ...all, samples: 0 }, some], [running, { ...all, samples: 0 }, some],
       [{ phase: 'gone' }, none], [{ phase: 'partial', begun: true, open: true }, { ...none, checks: 1, keys: 1 }],
       [{ phase: 'partial', open: true }, { ...none, checks: 1, keys: 1, cluster: 1 }],
       [{ ...running, phase: 'starting' }, { ...all, open: 0 }], [running, all],
     ]) {
-      await open({ status })
+      await open({ status, ...more })
       const boxes = [...document.getElementById('canvas').children].filter((k) => k.className.startsWith('node '))
       const got = Object.fromEntries(Object.keys(want).map((id) => [id, +boxes.find((k) => k.textContent.startsWith(T[`step.${id}`])).className.includes(' done')]))
       assert.deepEqual(got, want, JSON.stringify(status))

@@ -229,7 +229,7 @@ function steps() {
   const plan = S.plan.filter((p) => !optional.includes(p.id) || wants(p.id))
   const drawn = new Set(plan.map((p) => p.id))
   const s = S.status, half = s.phase === 'partial' && view() === 'partial' && ['checks', 'keys', ...(s.begun ? [] : ['cluster', ...(s.open ? [] : ['images', 'database', 'queue', 'storage'])])] // of one not finished, what is there for sure
-  const stands = (id) => (half ? half.includes(id) : up && !(id === 'open' && s.phase === 'starting') && (!optional.includes(id) || id === 'samples' || connected(part(id))))
+  const stands = (id) => (half ? half.includes(id) : up && !(id === 'open' && s.phase === 'starting') && (id === 'samples' ? s.samples === 'ready' : !optional.includes(id) || connected(part(id))))
   return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: stands(p.id) ? 'done' : 'waiting', quiet: true }))
 }
 
@@ -405,8 +405,8 @@ function drawLog() {
 let shown = '' // the view on the screen: it is built again only when it changes
 let tick = null
 
-/** Tabularia answers, and what is left goes on without us. */
-const onlySamples = () => !!run?.alone && !run.end && run.steps.get('open')?.state === 'done' && run.steps.get('samples')?.state === 'running'
+/** Tabularia answers, and what is left goes on without us: until the page says that it is over. */
+const onlySamples = () => !!run?.alone && !run.seen && !run.end?.problem && run.steps.get('open')?.state === 'done' && ['running', 'done'].includes(run.steps.get('samples')?.state)
 
 let redo = false // the answers are being changed
 /** Without Docker there is nothing to ask: first it. */
