@@ -2,7 +2,11 @@
 
 package install
 
-import "golang.org/x/sys/unix"
+import (
+	"runtime"
+
+	"golang.org/x/sys/unix"
+)
 
 func diskFree(dir string) (int64, error) {
 	var s unix.Statfs_t
@@ -13,3 +17,5 @@ func diskFree(dir string) (int64, error) {
 }
 
 func systemZone() string { return "" } // /etc/localtime said it already
+
+func processor() string { return runtime.GOARCH }

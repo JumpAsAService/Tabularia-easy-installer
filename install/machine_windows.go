@@ -1,6 +1,8 @@
 package install
 
 import (
+	"debug/pe"
+	"runtime"
 	_ "time/tzdata" // Windows has none that Go can read
 	"unsafe"
 
@@ -33,4 +35,14 @@ func systemZone() string {
 		return ""
 	}
 	return windows.UTF16ToString(name[:])
+}
+
+// processor is the one this computer has. There is one program for every Windows, and an ARM
+// one runs it as if it were an Intel: the Docker to download is not the same.
+func processor() string {
+	var program, computer uint16
+	if windows.IsWow64Process2(windows.CurrentProcess(), &program, &computer) == nil && computer == pe.IMAGE_FILE_MACHINE_ARM64 {
+		return "arm64"
+	}
+	return runtime.GOARCH
 }

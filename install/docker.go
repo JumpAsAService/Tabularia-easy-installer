@@ -65,9 +65,9 @@ func (d dockerInfo) arch() string {
 func DesktopURL() string {
 	switch runtime.GOOS {
 	case "windows":
-		return "https://desktop.docker.com/win/main/" + runtime.GOARCH + "/Docker%20Desktop%20Installer.exe"
+		return "https://desktop.docker.com/win/main/" + processor() + "/Docker%20Desktop%20Installer.exe"
 	case "darwin":
-		return "https://desktop.docker.com/mac/main/" + runtime.GOARCH + "/Docker.dmg"
+		return "https://desktop.docker.com/mac/main/" + processor() + "/Docker.dmg"
 	}
 	return ""
 }
