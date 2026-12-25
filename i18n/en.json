@@ -386,6 +386,8 @@
   "ui.unshared": "Now Tabularia opens on this computer only.",
   "ui.share_on": "They come in at {url}. Use this address yourself too: the links you share begin with it.",
   "ui.share_lost": "The address of this computer in the network cannot be found. Ask your IT for it: the port is {port}.",
+  "ui.share_copy": "Copy the message for them",
+  "ui.share_message": "You can try Tabularia here: {url}\nIt opens in the browser, on the company's network or through the VPN. Sign in with the e-mail and the password I gave you.",
   "ui.share_steps": "How to give them access, in Tabularia",
   "ui.share_users": "In Administration → Users, create a user for each of them.",
   "ui.share_group": "In Administration → Groups, create a group and add them to it.",

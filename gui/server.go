@@ -44,7 +44,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	good    map[string]bool // for one opening: in the addresses given to a browser, which other people of this computer may see
-	action  string          // of the last run: install, start, stop, uninstall
+	action  string          // of the last run: install, start, stop, share, uninstall
 	events  []engine.Event
 	news    chan struct{} // closed and made again at each event
 	running bool
@@ -333,6 +333,10 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		steps = install.StartSteps(s.opts.Name, s.home)
 	case "stop":
 		steps = install.StopSteps(s.opts.Name, s.home)
+	case "share":
+		steps = install.ShareSteps(s.opts.Name, s.home)
+	case "unshare":
+		steps = install.UnshareSteps(s.opts.Name, s.home)
 	case "uninstall":
 		if ask.Name != s.opts.Name {
 			reply(w, http.StatusUnprocessableEntity, nil)

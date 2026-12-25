@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -156,6 +157,27 @@ func TestGoingOnFromThePage(t *testing.T) {
 	}
 	if o := s.options(); o.Email != "ada@example.com" || o.Samples != "small" || o.Password != "chosen by a person" {
 		t.Errorf("the answers were lost: %+v", o)
+	}
+}
+
+// The switch for the colleagues is an order like the others, and what went wrong comes back.
+func TestTheSwitchForTheColleagues(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no Docker
+	s, c, at := serve(t)
+	os.WriteFile(filepath.Join(string(s.home), "state.json"), []byte(`{"name":"gui-test","port":18099,"email":"ada@example.com","nodeId":"abc"}`), 0o600)
+	for _, action := range []string{"share", "unshare"} {
+		if n, b := post(t, c, at+"/api/run", at, `{"action":"`+action+`"}`); n != http.StatusAccepted {
+			t.Fatal(action, n, b)
+		}
+		res, err := c.Get(at + "/api/events")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if !strings.Contains(string(b), `"id":"`+action+`"`) || !strings.Contains(string(b), "docker_missing") {
+			t.Errorf("%s:\n%s", action, b)
+		}
 	}
 }
 

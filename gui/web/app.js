@@ -76,6 +76,7 @@ async function call(path, body, tries = 3) {
 
 // ── the run ──
 let run = null // { action, steps: Map, log: [], end, at }
+let way = null // the same, of the switch that lets the colleagues in: it goes on inside the panel, and the rest of the page stays as it is
 let picked = null
 let checks = null
 let keys = null
@@ -83,7 +84,7 @@ let source = null
 
 const fresh = (action) => ({ action, steps: new Map(), log: [], end: null, at: Date.now(), last: 0 })
 
-function take(e) {
+function take(run, e) {
   const s = run.steps.get(e.step)
   switch (e.kind) {
     case 'plan':
@@ -105,20 +106,22 @@ function take(e) {
 }
 
 function follow(action) {
-  const wasThere = S.status.phase === 'running'
-  run = { ...fresh(action), wasThere }
-  listen(run)
+  const mine = fresh(action)
+  if (['share', 'unshare'].includes(action)) way = mine
+  else run = Object.assign(mine, { wasThere: S.status.phase === 'running' })
+  listen(mine)
   render()
 }
 function listen(mine) {
+  const old = () => mine !== run && mine !== way
   source?.close()
   const here = source = new EventSource('/api/events')
   here.onmessage = async (m) => {
     const e = JSON.parse(m.data)
-    if (mine !== run || e.seq <= mine.last) return // told again after a reconnection
+    if (old() || e.seq <= mine.last) return // told again after a reconnection
     mine.last = e.seq
     const { action } = mine
-    take(e)
+    take(mine, e)
     later()
     if (e.kind === 'done' && e.step === 'open' && action === 'install') { // it can be used already
       keys = (await call('/api/keys')).data
@@ -129,10 +132,11 @@ function listen(mine) {
     if (!e.problem && answers.extras) answers.extras = Object.fromEntries(Object.entries(answers.extras).filter(([id]) => e.without?.some((s) => part(s) === id)))
     if (!e.problem) keys = action === 'uninstall' ? null : (await call('/api/keys')).data
     await refresh()
+    if (mine === way && document.activeElement === document.body) $('team')?.focus({ preventScroll: true }) // the panel is drawn again
     if (S.status.phase === 'absent') look() // the form is back, and it shows the checks
   }
   here.onerror = async () => {
-    if (here !== source || mine !== run || mine.end || lost) return
+    if (here !== source || old() || mine.end || lost) return
     here.close() // some browsers open it again by themselves, some give up for good
     const r = await call('/api/state')
     if (r.ok && here === source) setTimeout(() => here === source && listen(mine), 500)
@@ -149,7 +153,9 @@ setInterval(async () => {
   if (!back) return
   lost = false
   await refresh()
-  if (S.running) { if (run && !run.end) listen(run); else follow(S.action) }
+  const mine = [way, run].find((r) => r && !r.end) // it may be over by now: the end is told again too
+  if (mine) listen(mine)
+  else if (S.running) follow(S.action)
 }, 3000)
 
 let due = 0
@@ -159,7 +165,7 @@ async function refresh() {
   const r = await call(`/api/state?lang=${localStorage.lang ?? ''}`)
   if (!r.ok) return
   S = r.data
-  if (run?.end) run.seen = true
+  for (const r of [run, way]) if (r?.end) r.seen = true
   document.documentElement.lang = S.lang
   document.title = t('ui.title')
   render()
@@ -290,7 +296,7 @@ function drawCanvas() {
 
 function says(s) {
   // a node is narrow: it names the thing, and the panel tells the story
-  const brief = S.text[`brief.${s.id}`] && t(`brief.${s.id}`, { version: (!run && S.status.version) || S.version, url: `localhost:${answers.port || S.options.port}` })
+  const brief = S.text[`brief.${s.id}`] && t(`brief.${s.id}`, { version: (!run && S.status.version) || S.version, url: view() !== 'setup' && S.status.url ? S.status.url.replace('http://', '') : `localhost:${answers.port || S.options.port}` })
   if (s.state === 'failed') return t('ui.node_failed')
   if (s.state === 'stopped') return t('ui.node_stopped')
   if (s.state === 'waiting' && run && !run.end) return t('ui.waiting')
@@ -407,7 +413,7 @@ function view() {
 }
 
 function drawPanel() {
-  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}`
+  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${keys?.password ?? ''}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
   const box = $('panel')
   if (id !== shown) {
     const same = shown.split('/')[0] === v
@@ -423,13 +429,15 @@ function drawPanel() {
 const heading = (name, text, cls = '') => h(`h1`, {}, h(`span${cls && '.' + cls}`, { style: null }, icon(name)), text)
 const command = (c) => h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, h('code', {}, c), copy(() => c)))
 const details = (p) => p.detail && p.detail !== 'stopped' && h('details', {}, h('summary', {}, t('ui.details')), h('pre', { tabIndex: 0 }, p.detail))
-function copy(what) {
-  const b = h('button.quiet.icon', { type: 'button', title: t('ui.copy'), 'aria-label': t('ui.copy'), onclick: async () => {
+function copy(what, text) {
+  const word = text ?? t('ui.copy')
+  const b = h(text ? 'button.plain' : 'button.quiet.icon', { type: 'button', title: text ? null : word, onclick: async () => {
     await navigator.clipboard.writeText(what())
-    b.replaceChildren(icon('check'))
-    b.setAttribute('aria-label', t('ui.copied'))
-    setTimeout(() => { b.replaceChildren(icon('copy')); b.setAttribute('aria-label', t('ui.copy')) }, 1400)
-  } }, icon('copy'))
+    draw('check', t('ui.copied'))
+    setTimeout(draw, 1400, 'copy', word)
+  } })
+  const draw = (name, word) => { b.replaceChildren(icon(name), text ? word : ''); b.setAttribute('aria-label', word) }
+  draw('copy', word)
   return b
 }
 const flags = () => (S.options.name === 'tabularia' ? '' : ` --name ${S.options.name}`)
@@ -614,6 +622,24 @@ function access() {
   ]
 }
 
+/** The colleagues: a switch, and when it is on what they are told, what to do and what to know. */
+function team() {
+  const s = S.status, on = !!s.shared, busy = way && !way.seen, wrong = way?.end?.problem
+  const args = { url: s.shared?.url, port: s.shared?.port }
+  const flip = h('input', { type: 'checkbox', role: 'switch', id: 'team', checked: busy ? !on : on, disabled: busy || s.phase === 'starting', 'aria-describedby': 'team-about',
+    onchange: () => { flip.disabled = true; act(on ? 'unshare' : 'share') } })
+  const tell = h('p.small', { id: 'team-about' }, on ? t(s.shared.url ? 'ui.share_on' : 'ui.share_lost', args) : t('ui.unshared'))
+  if (busy) tick = () => { const now = [...way.steps.values()].find((x) => x.state === 'running'); if (now) tell.textContent = says(now) }
+  return h('section.team', {}, h('label', { htmlFor: 'team' }, icon('users'), h('b', {}, t('ui.share')), flip), tell,
+    !busy && wrong && h('div', {}, h('p.bad', {}, title(wrong)), h('p', {}, remedy(wrong)), details(wrong)),
+    on && !busy && [
+      s.shared.url && copy(() => t('ui.share_message', args), t('ui.share_copy')),
+      h('details', { open: way?.action === 'share' }, h('summary', {}, t('ui.share_steps')), h('ol', {}, ['users', 'group', 'folder'].map((k) => h('li', {}, t(`ui.share_${k}`))))),
+      h('ul', {}, ['awake', 'plain', 'try'].map((k) => h('li', {}, t(`ui.share_${k}`, args)))),
+      connected('scripts') && h('p.small', {}, t('ui.share_notebooks', { url: `http://localhost:${S.options.port}` })),
+    ])
+}
+
 const views = {
   setup() {
     answers.email ||= S.options.email; answers.port ||= S.options.port; answers.samples ||= S.options.samples || 'none'; answers.extras ??= structuredClone(S.options.extras ?? {})
@@ -775,7 +801,7 @@ const views = {
     const now = run?.action === 'install' && run.end, wasThere = run?.wasThere, newer = run?.action === 'upgrade' && run.end
     return [
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now && wasThere ? 'ui.running_now' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
-      ...access(),
+      ...access(), team(),
       without(), upgrade(), newer && saved(), newer && news(),
       s.samples && h('p', {}, t(`samples.${s.samples}`)),
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
@@ -866,7 +892,7 @@ await refresh()
 if (S) {
   // why it stopped is not lost with the tab, until it is put right
   if (S.running || (S.failed && (S.status.phase === 'partial' || (S.action === 'upgrade' && S.status.upgrade)))) follow(S.action)
-  else {
+  if (!run) {
     if (S.status.phase !== 'absent') keys = (await call('/api/keys')).data
     render()
     if (view() === 'setup') look()

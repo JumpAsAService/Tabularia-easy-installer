@@ -209,6 +209,15 @@ details pre, .cmd { margin: 10px 0 0; padding: 10px 12px; background: var(--bg-s
 .offer { display: grid; gap: 10px; padding: 14px; background: var(--bg-soft); border: 1px solid var(--control-border); border-radius: 10px; }
 .offer b { display: flex; align-items: center; gap: 8px; } .offer b svg { width: 17px; height: 17px; color: var(--accent); }
 .offer p { color: var(--muted); font-size: 13px; } .offer .row { align-items: center; gap: 14px; } .offer .row > a { flex: none; }
+/* the colleagues: a switch, and under it what it opens */
+.team { display: grid; gap: 10px; padding: 14px; background: var(--bg-soft); border: 1px solid var(--border-soft); border-radius: 10px; }
+.team label { display: flex; align-items: center; gap: 8px; cursor: pointer; } .team label b { flex: 1; font-weight: 600; } .team label svg { color: var(--accent); }
+.team .small { overflow-wrap: anywhere; } .team div details { margin-top: 10px; }
+.team ol, .team ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 13px; color: var(--muted); } .team ol { margin-top: 8px; }
+#team { appearance: none; flex: none; position: relative; width: 38px; height: 22px; margin: 0; border: 1px solid var(--control-border); border-radius: 11px; background: var(--panel-2); cursor: pointer; transition: background-color var(--dur-2), border-color var(--dur-2); }
+#team::after { content: ''; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 7px; background: var(--muted); transition: transform var(--dur-3) var(--ease-out), background-color var(--dur-2); }
+#team:checked { background: var(--accent); border-color: var(--accent); } #team:checked::after { transform: translateX(16px); background: var(--on-accent); }
+#team:disabled { opacity: .6; cursor: default; }
 .sure { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border-soft); }
 
 .panel > * { animation: arrive var(--dur-3) var(--ease-out) backwards; }
@@ -231,4 +240,4 @@ details pre, .cmd { margin: 10px 0 0; padding: 10px 12px; background: var(--bg-s
   *, ::before, ::after { animation: none !important; transition-duration: .01ms !important; }
   .edges path.work { stroke-dasharray: none; }
 }
-@media (forced-colors: active) { .field-of i.in { background: Highlight; forced-color-adjust: none; } }
+@media (forced-colors: active) { #team { appearance: auto; } #team::after { content: none; } .field-of i.in { background: Highlight; forced-color-adjust: none; } }
