@@ -118,7 +118,7 @@ whoever comes from a public address is refused.
 | The installation has stopped | Press **Try again** or **Go on**. If the page is closed, open the program again. What was done is kept |
 | Docker is not running | Open Docker Desktop: the page goes on by itself |
 | Tabularia does not open | Open Docker Desktop and wait a couple of minutes. Then open the installer: it says how Tabularia is, and what to press |
-| You forgot the password | Open the installer. If you changed it in Tabularia, only you know the new one |
+| You forgot the password | Open the installer. On a server, `tabularia-installer status` says which file it is in. If you changed it in Tabularia, only you know the new one |
 | A download stops, on the company's network | Ask your IT to allow `docker.io` and `docker.com`, with all their subdomains |
 | Your colleagues cannot come in | The computer must be on and awake, on the same network, with the port allowed in the firewall. In another network its address is another: open the installer and send them the new one |
 | Tabularia is no longer in Docker | Its container was deleted, and the work in it is lost. The page lets you start again from empty |

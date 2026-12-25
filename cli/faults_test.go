@@ -169,7 +169,7 @@ func TestStoppedAndOlder(t *testing.T) {
 	home(t, finished)
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
 	_, out := main(t, "status", "--lang", "en", "--plain")
-	for _, want := range []string{"«tabularia-control-plane»", " start\n", " upgrade\n"} {
+	for _, want := range []string{"«tabularia-control-plane»", " start\n", " upgrade\n", "in keys.json: «administratorPassword»"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("%q is not there:\n%s", want, out)
 		}

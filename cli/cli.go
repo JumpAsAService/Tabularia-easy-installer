@@ -702,7 +702,7 @@ func (a *app) status(ctx context.Context) int {
 		if s.Memory > 0 {
 			facts = append(facts, w.T("ui.memory_used", "memory", s.Memory))
 		}
-		a.say("    %s\n    %s\n", ink(p.muted, strings.Join(facts, " · ")), ink(p.muted, s.Files))
+		a.say("    %s\n    %s\n    %s\n", ink(p.muted, strings.Join(facts, " · ")), ink(p.muted, s.Files), ink(p.muted, w.T("cli.password_at")))
 	}
 	if s.Samples != "" {
 		a.say("\n    %s\n", w.T("samples."+s.Samples))

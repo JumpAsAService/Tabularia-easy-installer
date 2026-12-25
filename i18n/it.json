@@ -586,6 +586,7 @@
   "cli.upgrade_with": "C'è la {version}. Per aggiornarla: {command}",
   "cli.samples_with": "Per completarli: {command}",
   "cli.left": "È rimasto tutto com'era.",
+  "cli.password_at": "La password è lì, in keys.json: «administratorPassword».",
   "cli.gui_at": "L'installer si apre nel browser. Se non succede, copia lì questo indirizzo:",
   "cli.gui_away": "Qui non c'è un browser. Per installare da questo terminale:\n{command}\n\nPer usare la pagina, scrivi sul tuo computer:\nssh -L {port}:127.0.0.1:{port} utente@server\ne poi apri lì:",
   "cli.gui_there": "L'installer è già aperto, a questo indirizzo:",
