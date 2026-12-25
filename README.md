@@ -29,6 +29,9 @@ first, and says what is missing and what to do, before it changes anything.
 
     tabularia-installer install
 
+On a server, put it first where the terminal finds it: `sudo install tabularia-installer /usr/local/bin/`.
+Otherwise write `./tabularia-installer`, from the folder it is in.
+
 It asks for your e-mail, a password (or makes one), a port and whether you want sample
 data. To install from a script:
 

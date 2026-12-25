@@ -638,7 +638,7 @@ const views = {
     const wrap = h('div.with'); f.password.input.replaceWith(wrap); wrap.append(f.password.input, eye)
     const go = h('button.primary.wide', { type: 'submit' }, t('ui.install'))
     const cmd = h('code')
-    const terminal = () => { const wanted = Object.keys(answers.extras); cmd.textContent = `tabularia-installer install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${answers.samples === 'none' ? '' : ` --samples ${answers.samples}`}${!wanted.length ? '' : wanted.join() === 'clickhouse' && answers.extras.clickhouse[0].where === 'cluster' ? ' --clickhouse cluster' : ' --components FILE'}${flags()}` }
+    const terminal = () => { const wanted = Object.keys(answers.extras); cmd.textContent = `${S.program} install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port}${answers.samples === 'none' ? '' : ` --samples ${answers.samples}`}${!wanted.length ? '' : wanted.join() === 'clickhouse' && answers.extras.clickhouse[0].where === 'cluster' ? ' --clickhouse cluster' : ' --components FILE'}${flags()}` }
     terminal()
     const size = sizes(() => { terminal(); look(true) })
     const optionals = parts(false, () => { terminal(); look(true) })
@@ -749,7 +749,7 @@ const views = {
     const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && button('plain.wide', null, t('ui.extras_fix'), add))
     return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)),
       again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), go, other, ...(usable ? access() : []), again === 'upgrade' && saved(), details(p),
-      command(`tabularia-installer ${again}${flags()}`)]
+      command(`${S.program} ${again}${flags()}`)]
   },
 
   docker() {

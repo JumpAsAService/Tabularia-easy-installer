@@ -155,6 +155,37 @@ func TestStoppedAndOlder(t *testing.T) {
 	}
 }
 
+// A program that was only downloaded is not found by its name, and what is told to be
+// written must work.
+func TestTheCommandsCanBeWritten(t *testing.T) {
+	bin, me := t.TempDir(), must(os.Executable())
+	t.Setenv("PATH", bin)
+	was := os.Args[0]
+	t.Cleanup(func() { os.Args[0] = was })
+	for typed, want := range map[string]string{"./tabularia-installer": "./tabularia-installer start", "/My Files/tabularia-installer": `"/My Files/tabularia-installer" start`} {
+		os.Args[0] = typed
+		if got := (&app{opts: install.Options{Name: install.DefaultName}}).command("start"); got != want {
+			t.Errorf("%s, want %s", got, want)
+		}
+	}
+	other := filepath.Join(bin, program)
+	os.WriteFile(other, []byte("an older one"), 0o755)
+	if self() == program && runtime.GOOS != "windows" {
+		t.Error("another version would be called")
+	}
+	os.Remove(other)
+	if os.Symlink(me, other) == nil && self() != program && runtime.GOOS != "windows" {
+		t.Errorf("it is in the PATH, and is called %s", self())
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
 func TestSomebodyElsesTabularia(t *testing.T) {
 	home(t, "")
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":true},"HostConfig":{"PortBindings":{"30080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}}}]';; `)

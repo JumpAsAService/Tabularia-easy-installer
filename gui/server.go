@@ -29,6 +29,8 @@ var web embed.FS
 // Server holds one installation and the run in progress, if any. The run belongs to the
 // server and not to the page: closing the browser does not stop it.
 type Server struct {
+	Program string // how the terminal calls this one: the page writes the same commands
+
 	opts  install.Options // under mu: a run settles them
 	home  install.Home
 	lang  string
@@ -56,7 +58,7 @@ func Listen(o install.Options, h install.Home, lang, build string) (*Server, err
 	if err != nil {
 		return nil, err
 	}
-	return &Server{opts: o, home: h, lang: lang, given: o.Password, build: build, l: l, key: rand.Text(), pass: rand.Text(), good: map[string]bool{},
+	return &Server{Program: "tabularia-installer", opts: o, home: h, lang: lang, given: o.Password, build: build, l: l, key: rand.Text(), pass: rand.Text(), good: map[string]bool{},
 		quit: make(chan struct{}), news: make(chan struct{})}, nil
 }
 
@@ -230,7 +232,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 	reply(w, http.StatusOK, map[string]any{
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
-		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
+		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "program": s.Program, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
 		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "minPassword": install.MinPassword},
 		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL,
 	})

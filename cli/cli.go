@@ -170,8 +170,24 @@ func parse(fs *flag.FlagSet, args []string) (words []string, err error) {
 // say prints with the colours this terminal can show: none on a file or a pipe.
 func (a *app) say(format string, args ...any) { lipgloss.Fprintf(a.out, format, args...) }
 
+// self is what to write to call this program: its name, where the terminal finds it by that,
+// or what was written this time. It is often a file in the folder of the downloads.
+func self() string {
+	if there, err := exec.LookPath(program); err == nil {
+		me, _ := os.Executable()
+		a, no := os.Stat(there)
+		if b, err := os.Stat(me); no == nil && err == nil && os.SameFile(a, b) {
+			return program
+		}
+	}
+	if strings.Contains(os.Args[0], " ") {
+		return `"` + os.Args[0] + `"`
+	}
+	return os.Args[0]
+}
+
 func (a *app) command(c string) string {
-	s := program + " " + c
+	s := self() + " " + c
 	if a.opts.Name != install.DefaultName {
 		s += " --name " + a.opts.Name
 	}
@@ -316,7 +332,7 @@ func (a *app) add(ctx context.Context) int {
 		return a.none(ctx)
 	} else if a.said.Extras == nil {
 		if a.yes || a.plain || a.json {
-			fmt.Fprintln(os.Stderr, a.w.T("cli.need_components"))
+			fmt.Fprintln(os.Stderr, a.w.T("cli.need_components", "command", a.command("components")))
 			return 2
 		}
 		if st, err := a.home.State(); err == nil { // one that was refused is not there: it can be asked again, another way
@@ -633,6 +649,7 @@ func (a *app) ui(ctx context.Context) int {
 	if err != nil {
 		return a.fail(err)
 	}
+	s.Program = self()
 	a.say("\n%s\n\n    %s\n\n    %s\n    %s\n", indent(header(p, a.w.T("ui.title")), 2), a.w.T("cli.gui_at"),
 		ink(p.accent, s.Address()), ink(p.muted, a.w.T("cli.gui_close")))
 	if !a.quiet {
