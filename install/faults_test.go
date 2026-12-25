@@ -173,16 +173,43 @@ func TestAClusterOfSomebodyElse(t *testing.T) {
 		if x.mine {
 			continue
 		}
-		if err := makeCluster(context.Background(), opts(), h, engine.NewReporter("x", func(engine.Event) {})); codeOf(err) != "cluster_not_ours" {
+		whose := "installed_by_other"
+		if !strings.Contains(x.node, "30080") {
+			whose = "cluster_not_ours"
+		}
+		if err := makeCluster(context.Background(), opts(), h, engine.NewReporter("x", func(engine.Event) {})); codeOf(err) != whose {
 			t.Errorf("%s: making: %v", name, err)
 		}
 		// uninstalling takes our files, when they are all there is of ours
 		err := engine.Run(context.Background(), RemoveSteps("test", h), func(engine.Event) {})
-		if left := codeOf(err) == "cluster_not_ours"; left != (x.st.NodeID != "") {
+		if left := codeOf(err) == whose; left != (x.st.NodeID != "") {
 			t.Errorf("%s: uninstalling: %v", name, err)
 		}
 		if b, _ := os.ReadFile(asked); strings.Contains(string(b), "rm ") || strings.Contains(string(b), "stop") {
 			t.Errorf("%s: it was touched:\n%s", name, b)
+		}
+	}
+}
+
+// Installed with sudo, or by a colleague on the same server: it is not «not installed».
+func TestSomebodyElsesTabularia(t *testing.T) {
+	none := Home(filepath.Join(t.TempDir(), "test"))
+	for want, script := range map[string]string{
+		"installed_by_other": node("abc", "18080"),
+		"":                   `inspect) echo '[{"Id":"def","State":{"Running":true}}]';; `, // a kind of their own
+	} {
+		pretend(t, by(goodInfo, script))
+		if s, err := StatusOf(t.Context(), "test", none); s.Phase != Absent || codeOf(err) != want {
+			t.Errorf("%s %v, want %q", s.Phase, err, want)
+		}
+		_, _, err := ours(t.Context(), "test", none)
+		if codeOf(err) != cmp.Or(want, "not_installed") {
+			t.Errorf("stop, start, uninstall: %v", err)
+		}
+		for _, c := range Checks(t.Context(), opts(), none) {
+			if c.ID == "cluster" && c.Problem.Code != cmp.Or(want, "cluster_not_ours") {
+				t.Errorf("the checks: %+v", c.Problem)
+			}
 		}
 	}
 }

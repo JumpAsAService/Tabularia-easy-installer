@@ -136,7 +136,7 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	case nodeErr != nil:
 		add("cluster", Blocked, engine.M("found.cluster_unknown"), trouble(ctx, nodeErr))
 	case node != nil && !mine:
-		add("cluster", Blocked, engine.M("found.cluster_taken", "name", o.Name), engine.Fail("cluster_not_ours", nil, "name", o.Name))
+		add("cluster", Blocked, engine.M("found.cluster_taken", "name", o.Name), engine.AsProblem(notOurs(o.Name, node)))
 	case mine:
 		add("cluster", Fine, engine.M("found.cluster_mine", "name", o.Name), nil)
 	default:

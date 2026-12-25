@@ -63,7 +63,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		return err
 	} else if node != nil {
 		if !st.owns(node) {
-			return engine.Fail("cluster_not_ours", nil, "name", o.Name)
+			return notOurs(o.Name, node)
 		}
 		if st.Making == 0 { // it was finished once, so there may be data in it
 			return engine.Fail("cluster_failed", errors.New("the cluster is there and does not answer"))

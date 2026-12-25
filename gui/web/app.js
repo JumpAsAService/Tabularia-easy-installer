@@ -751,7 +751,7 @@ const views = {
   },
 
   docker() {
-    return [heading('triangle-alert', title(S.problem), 'bad'), h('p', {}, remedy(S.problem)), button('primary.wide', 'refresh-cw', t('ui.recheck'), refresh), details(S.problem)]
+    return [heading('triangle-alert', title(S.problem), 'bad'), h('p', {}, remedy(S.problem)), button('primary.wide', 'refresh-cw', t('ui.recheck'), async () => { await refresh(); if (view() === 'setup') look() }), details(S.problem)]
   },
 
   partial() {
@@ -866,6 +866,6 @@ if (S) {
   else {
     if (S.status.phase !== 'absent') keys = (await call('/api/keys')).data
     render()
-    if (S.status.phase === 'absent') look()
+    if (view() === 'setup') look()
   }
 }

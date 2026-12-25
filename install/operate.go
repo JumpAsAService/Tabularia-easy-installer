@@ -1,10 +1,12 @@
 package install
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,8 +52,11 @@ type Status struct {
 func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 	s := Status{Phase: Absent, Name: name}
 	st, err := h.State()
-	if err != nil || st == nil {
+	if err != nil {
 		return s, err
+	}
+	if st == nil {
+		return s, others(ctx, name)
 	}
 	s.URL, s.Email, s.Version, s.Since, s.Files = URL(st.Port), st.Email, st.Version, st.Since, string(h)
 	s.Backup, s.Begun, s.Open, s.Pending = st.Backup, st.NodeID == "", st.Open, st.Pending
@@ -135,16 +140,36 @@ func ours(ctx context.Context, name string, h Home) (*State, *container, error) 
 		return nil, nil, err
 	}
 	if st == nil {
-		return nil, nil, engine.Fail("not_installed", nil)
+		return nil, nil, cmp.Or(others(ctx, name), error(engine.Fail("not_installed", nil)))
 	}
 	node, err := inspect(ctx, nodeName(name))
 	if err != nil {
 		return nil, nil, trouble(ctx, err)
 	}
 	if node != nil && !st.owns(node) {
-		return nil, nil, engine.Fail("cluster_not_ours", nil, "name", name)
+		return nil, nil, notOurs(name, node)
 	}
 	return st, node, nil
+}
+
+// notOurs says of whom a node is, as far as it can be seen: one with Tabularia's door was
+// made by this program, for another user of this computer or with sudo.
+func notOurs(name string, node *container) error {
+	if node.door() != 0 {
+		return engine.Fail("installed_by_other", nil)
+	}
+	return engine.Fail("cluster_not_ours", nil, "name", name)
+}
+
+// others is said to who has no installation where somebody else has one. When Docker does
+// not answer there is nothing to say.
+func others(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if node, err := inspect(ctx, nodeName(name)); err == nil && node != nil && node.door() != 0 {
+		return notOurs(name, node)
+	}
+	return nil
 }
 
 // StopSteps frees the memory; the data stays in the node's disk.
@@ -227,7 +252,7 @@ func RemoveSteps(name string, h Home) []engine.Step {
 	return []engine.Step{
 		{ID: "remove", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 			st, node, err := ours(ctx, name, h)
-			if st, _ := h.State(); err != nil && st != nil && st.NodeID == "" && engine.AsProblem(err).Code == "cluster_not_ours" {
+			if st, _ := h.State(); err != nil && st != nil && st.NodeID == "" && slices.Contains([]string{"cluster_not_ours", "installed_by_other"}, engine.AsProblem(err).Code) {
 				err = nil // ours never came to be: only its files are left, and that cluster stays
 			}
 			if err != nil {

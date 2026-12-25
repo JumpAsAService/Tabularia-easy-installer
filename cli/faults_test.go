@@ -143,6 +143,16 @@ func TestTheClusterIsGone(t *testing.T) {
 	}
 }
 
+func TestSomebodyElsesTabularia(t *testing.T) {
+	home(t, "")
+	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":true},"HostConfig":{"PortBindings":{"30080/tcp":[{"HostIp":"127.0.0.1","HostPort":"18080"}]}}}]';; `)
+	for _, c := range [][]string{{"status"}, {"start"}, {"stop"}, {"upgrade"}, {"add", "--yes"}, {"uninstall", "--yes"}} {
+		if code, out := main(t, append(c, "--lang", "en", "--plain")...); code != 1 || !strings.Contains(out, "Another user") {
+			t.Errorf("%v: %d\n%s", c, code, out)
+		}
+	}
+}
+
 func TestLongDetails(t *testing.T) {
 	if s := "a\nb"; shorten(s, 5) != s {
 		t.Error("short ones stay")

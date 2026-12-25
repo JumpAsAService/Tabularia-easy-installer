@@ -312,7 +312,7 @@ func (a *app) install(ctx context.Context) int {
 // add connects components to an installation that is there.
 func (a *app) add(ctx context.Context) int {
 	if o, there := install.Settled(a.opts, a.home); !there {
-		return a.fail(engine.Fail("not_installed", nil))
+		return a.none(ctx)
 	} else if a.said.Extras == nil {
 		if a.yes || a.plain || a.json {
 			fmt.Fprintln(os.Stderr, a.w.T("cli.need_components"))
@@ -336,6 +336,12 @@ func (a *app) add(ctx context.Context) int {
 	return a.install(ctx)
 }
 
+// none says that this person has no installation, or that it is somebody else's.
+func (a *app) none(ctx context.Context) int {
+	_, err := install.StatusOf(ctx, a.opts.Name, a.home)
+	return a.fail(cmp.Or(err, error(engine.Fail("not_installed", nil))))
+}
+
 // differs: an answer was given that is not the installation's, and cannot become so. To
 // leave it unsaid would make somebody look for Tabularia where it is not. The password may
 // have changed in Tabularia since, and the sample data needs the one of now.
@@ -347,7 +353,7 @@ func (a *app) differs(o install.Options) bool {
 func (a *app) upgrade(ctx context.Context) int {
 	o, there := install.Settled(a.opts, a.home)
 	if !there {
-		return a.fail(engine.Fail("not_installed", nil))
+		return a.none(ctx)
 	}
 	o.Upgrade = true
 	switch s, err := install.StatusOf(ctx, o.Name, a.home); {
@@ -571,7 +577,7 @@ func (a *app) uninstall(ctx context.Context) int {
 	if st, err := a.home.State(); err != nil {
 		return a.fail(err)
 	} else if st == nil {
-		return a.fail(engine.Fail("not_installed", nil))
+		return a.none(ctx)
 	}
 	if !a.yes {
 		if a.plain || a.json {
