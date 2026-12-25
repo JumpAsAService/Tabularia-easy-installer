@@ -63,6 +63,37 @@ func post(t *testing.T, c *http.Client, url, origin, body string) (int, string) 
 	return res.StatusCode, string(b)
 }
 
+// The browser was closed and opened again. If it still has the cookie the page is there, if
+// not it is told what to do, in its language.
+func TestBackFromTheHistory(t *testing.T) {
+	s, _, at := serve(t)
+	res, err := http.DefaultTransport.RoundTrip(must(http.NewRequest(http.MethodGet, s.Address(), nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if c := res.Cookies(); len(c) != 1 || c[0].MaxAge <= 0 {
+		t.Errorf("the browser forgets it when it closes: %v", c)
+	}
+	s.lang = ""
+	req := must(http.NewRequest(http.MethodGet, at, nil))
+	req.Header.Set("Accept-Language", "it")
+	if res, err = http.DefaultClient.Do(req); err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if b, _ := io.ReadAll(res.Body); res.StatusCode != http.StatusForbidden || !strings.Contains(string(b), "Apri di nuovo il programma") {
+		t.Errorf("%s\n%s", res.Status, b)
+	}
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
+
 func TestNobodyElseGetsIn(t *testing.T) {
 	s, mine, at := serve(t)
 	stranger := &http.Client{}
@@ -74,6 +105,9 @@ func TestNobodyElseGetsIn(t *testing.T) {
 	}{
 		"no cookie":                      {stranger, "/", "", 403},
 		"no cookie, the keys":            {stranger, "/api/keys", "", 403},
+		"no cookie, the state":           {stranger, "/api/state", "", 403},
+		"no cookie, only the clothes":    {stranger, "/app.css", "", 200},
+		"clothes, by a name that points": {mine, "/app.css", "evil.example", 403},
 		"a wrong key":                    {stranger, "/?key=guess", "", 403},
 		"a name that points here":        {mine, "/", "evil.example", 403},
 		"a name that points here, keyed": {stranger, "/?key=" + s.key, "evil.example", 403},

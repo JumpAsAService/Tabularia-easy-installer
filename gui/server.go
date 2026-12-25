@@ -11,9 +11,11 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"html/template"
 	"io/fs"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -158,8 +160,13 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		if r.Host != host {
 			http.Error(w, "wrong host", http.StatusForbidden)
+			return
+		}
+		if slices.Contains(clothes, r.URL.Path) {
+			next.ServeHTTP(w, r)
 			return
 		}
 		if k := r.URL.Query().Get("key"); r.URL.Path == "/" && k != "" {
@@ -169,15 +176,17 @@ func (s *Server) guard(next http.Handler) http.Handler {
 				return
 			}
 			if !s.opens(k) {
-				http.Error(w, "open the address the terminal shows", http.StatusForbidden)
+				s.shut(w, r)
 				return
 			}
-			http.SetCookie(w, &http.Cookie{Name: cookie(host), Value: s.pass, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			// it outlives a browser that is closed while the work goes on; the pass itself ends with
+			// this program
+			http.SetCookie(w, &http.Cookie{Name: cookie(host), Value: s.pass, Path: "/", MaxAge: 7 * 24 * 60 * 60, HttpOnly: true, SameSite: http.SameSiteStrictMode})
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
 		if c, err := r.Cookie(cookie(host)); err != nil || !same(c.Value, s.pass) {
-			http.Error(w, "open the address the terminal shows", http.StatusForbidden)
+			s.shut(w, r)
 			return
 		}
 		if r.Method != http.MethodGet && r.Header.Get("Origin") != "http://"+host {
@@ -186,6 +195,24 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// clothes are what the page wears, also the one for who is kept out: there is nothing of
+// anybody's in them.
+var clothes = []string{"/app.css", "/plex.woff2", "/favicon.svg"}
+
+var outside = template.Must(template.New("").Parse(`<!doctype html>
+<html lang="{{.Lang}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{index .Text "ui.title"}}</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/app.css">
+<main class="outside"><h1>{{index .Text "ui.outside"}}</h1><p>{{index .Text "ui.outside_fix"}}</p></main></html>
+`))
+
+// shut keeps out who has no key, and says how to have one: most often it is the person
+// themselves, who came back from the history of the browser.
+func (s *Server) shut(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	outside.Execute(w, s.words(r))
 }
 
 // cookie has the port in its name: the browser gives the cookies of 127.0.0.1 to every

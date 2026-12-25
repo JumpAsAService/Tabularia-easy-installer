@@ -455,6 +455,8 @@
   "ui.lost": "The installer is closed",
   "ui.lost_fix": "Start tabularia-installer ui again in the terminal. An installation in progress goes on from where it was.",
   "ui.quit": "Close the installer",
+  "ui.outside": "This page opens from the program",
+  "ui.outside_fix": "Open the program you downloaded again: it brings you back to where you were.",
   "ui.theme": "Light or dark",
   "ui.language": "Language",
   "ui.language_name": "English",

@@ -455,6 +455,8 @@
   "ui.lost": "L'installer è chiuso",
   "ui.lost_fix": "Avvia di nuovo tabularia-installer ui nel terminale. Un'installazione in corso continua da dove era.",
   "ui.quit": "Chiudi l'installer",
+  "ui.outside": "Questa pagina si apre dal programma",
+  "ui.outside_fix": "Apri di nuovo il programma che hai scaricato: ti riporta dov'eri.",
   "ui.theme": "Chiaro o scuro",
   "ui.language": "Lingua",
   "ui.language_name": "Italiano",

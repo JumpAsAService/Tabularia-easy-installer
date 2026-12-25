@@ -224,6 +224,10 @@ details pre, .cmd { margin: 10px 0 0; padding: 10px 12px; background: var(--bg-s
 @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
 .panel.still > * { animation: none; }
 
+/* who has no key to the page */
+.outside { display: grid; grid-row: 1 / -1; grid-template-columns: minmax(0, 420px); place-content: center; gap: 10px; padding: 24px; }
+.outside h1 { font-size: 19px; line-height: 1.3; } .outside p { color: var(--muted); }
+
 /* a narrow window: the flow goes down instead of across, and the panel comes first,
    because it is where one acts */
 @media (max-width: 1360px) { main { grid-template-columns: minmax(0, 1fr) 340px; } }
