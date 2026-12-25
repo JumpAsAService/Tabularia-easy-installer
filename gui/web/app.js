@@ -228,7 +228,7 @@ function steps() {
   }
   const plan = S.plan.filter((p) => !optional.includes(p.id) || wants(p.id))
   const drawn = new Set(plan.map((p) => p.id))
-  const s = S.status, half = view() === 'partial' && ['checks', 'keys', ...(s.begun ? [] : ['cluster', ...(s.open ? [] : ['images', 'database', 'queue', 'storage'])])] // of one not finished, what is there for sure
+  const s = S.status, half = s.phase === 'partial' && view() === 'partial' && ['checks', 'keys', ...(s.begun ? [] : ['cluster', ...(s.open ? [] : ['images', 'database', 'queue', 'storage'])])] // of one not finished, what is there for sure
   const stands = (id) => (half ? half.includes(id) : up && !(id === 'open' && s.phase === 'starting') && (!optional.includes(id) || id === 'samples' || connected(part(id))))
   return plan.map((p) => ({ ...p, needs: (p.needs ?? []).filter((n) => drawn.has(n)), state: stands(p.id) ? 'done' : 'waiting', quiet: true }))
 }

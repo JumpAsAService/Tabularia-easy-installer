@@ -140,7 +140,7 @@ const stories = {
   async 'the drawing shows what is there'() {
     const none = { checks: 0, keys: 0, cluster: 0, images: 0, app: 0, open: 0 }, all = Object.fromEntries(Object.keys(none).map((k) => [k, 1]))
     for (const [status, want] of [
-      [{ phase: 'partial', begun: true, open: true }, { ...none, checks: 1, keys: 1 }],
+      [{ phase: 'gone' }, none], [{ phase: 'partial', begun: true, open: true }, { ...none, checks: 1, keys: 1 }],
       [{ phase: 'partial', open: true }, { ...none, checks: 1, keys: 1, cluster: 1 }],
       [{ ...running, phase: 'starting' }, { ...all, open: 0 }], [running, all],
     ]) {
