@@ -35,6 +35,9 @@ const (
 	needMem, wantMem   = 4 * gb, 8 * gb
 	freeMem            = 3 * gb
 	needDisk, wantDisk = 8 * gb, 15 * gb
+
+	// Docker Desktop takes half of the memory: this is a computer with 16 GB, as it comes
+	wantMemDesktop = 7 * gb
 )
 
 // Checks looks at this computer. It changes nothing.
@@ -68,7 +71,7 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	}
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}
 	add := func(id string, l Level, found engine.Msg, p *engine.Problem) {
-		if l == Blocked && there && (id == "cpu" || id == "memory" || id == "network" || id == "disk" && o.Samples == st.Samples) {
+		if l == Blocked && there && (id == "cpu" || id == "memory" || id == "disk" && o.Samples == st.Samples) {
 			l = Warning
 		}
 		if l == Fine {
@@ -80,15 +83,21 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	add("cpu", level(int64(info.NCPU), needCPU, wantCPU), engine.M("found.cpu", "n", info.NCPU),
 		engine.Fail("few_cpus", nil, "want", wantCPU))
 
-	mem := level(info.MemTotal, needMem*95/100, wantMem*95/100) // the kernel keeps a part for itself
+	want := int64(wantMem)
+	code := "little_memory"
+	if info.desktop() {
+		want = wantMemDesktop
+		code = "little_memory_desktop"
+	}
+	mem := level(info.MemTotal, needMem*95/100, want*95/100) // the kernel keeps a part for itself
+	if mem == Blocked {
+		want = needMem
+		code = "no_memory"
+	}
 	free, known := availableMemory()
 	switch {
 	case mem != Fine:
-		code := "little_memory"
-		if info.desktop() {
-			code = "little_memory_desktop"
-		}
-		add("memory", mem, engine.M("found.memory", "bytes", info.MemTotal), engine.Fail(code, nil, "want", int64(wantMem)))
+		add("memory", mem, engine.M("found.memory", "bytes", info.MemTotal), engine.Fail(code, nil, "want", want))
 	case known && !info.desktop() && free < freeMem+size.Memory:
 		add("memory", Warning, engine.M("found.memory_free", "bytes", info.MemTotal, "free", free),
 			engine.Fail("busy_memory", nil, "want", freeMem+size.Memory))
@@ -96,15 +105,17 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 		add("memory", Fine, engine.M("found.memory", "bytes", info.MemTotal), nil)
 	}
 
-	if !info.desktop() {
-		if disk, ok := freeDisk(info.DockerRootDir); ok {
-			code := "little_disk"
-			if size.ID != "" && disk >= needDisk {
-				code = "little_disk_samples" // it is their size that does not fit
-			}
-			add("disk", level(disk, needDisk+size.Disk, wantDisk+size.Disk), engine.M("found.disk", "bytes", disk),
-				engine.Fail(code, nil, "want", wantDisk+size.Disk))
+	dir, worst := info.disk()
+	if disk, ok := freeDisk(dir); ok {
+		code := "little_disk"
+		if size.ID != "" && disk >= needDisk {
+			code = "little_disk_samples" // it is their size that does not fit
 		}
+		l := level(disk, needDisk+size.Disk, wantDisk+size.Disk)
+		if l == Blocked {
+			l = worst
+		}
+		add("disk", l, engine.M("found.disk", "bytes", disk), engine.Fail(code, nil, "want", wantDisk+size.Disk))
 	}
 
 	// the cluster and the port: ours are not in the way
@@ -138,7 +149,8 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	}
 
 	if err := reachRegistry(ctx); err != nil {
-		add("network", Blocked, engine.M("found.network_none"), engine.Fail("no_network", err))
+		// only worth knowing: it is Docker that downloads, and it may know a proxy we do not
+		add("network", Warning, engine.M("found.network_none"), engine.Fail("no_network", err))
 	} else {
 		add("network", Fine, engine.M("found.network"), nil)
 	}

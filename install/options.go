@@ -111,13 +111,15 @@ const maxPassword = 72 // bytes, as many as bcrypt reads
 var knownPasswords = []string{"administrator", "change-me-in-production", "change-me-2026", "123456789012"}
 
 // FreePort is the first port from 8080 nobody is using on this computer.
-func FreePort() int {
-	for p := firstPort; p < firstPort+100; p++ {
+func FreePort() int { return freeFrom(firstPort) }
+
+func freeFrom(first int) int {
+	for p := first; p < first+100; p++ {
 		if portFree(p) {
 			return p
 		}
 	}
-	return firstPort
+	return first
 }
 
 func portFree(p int) bool {

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -29,12 +30,24 @@ type dockerInfo struct {
 	OperatingSystem string
 	OSType          string
 	Architecture    string
+	CgroupVersion   string
 	ServerErrors    []string
 }
 
-// desktop: Docker runs in a virtual machine, whose disk cannot be measured from here.
+// desktop: Docker runs in a virtual machine, with a part of this computer's memory.
 func (d dockerInfo) desktop() bool {
 	return runtime.GOOS != "linux" || strings.Contains(d.OperatingSystem, "Docker Desktop")
+}
+
+// disk is where Docker keeps its things, and the worst that can be said when it is full.
+// The disk of a virtual machine is a file, as a rule among the person's own: what is free
+// there is the most it can grow, not what it has.
+func (d dockerInfo) disk() (dir string, worst Level) {
+	if !d.desktop() {
+		return d.DockerRootDir, Blocked
+	}
+	home, _ := os.UserHomeDir()
+	return home, Warning
 }
 
 func (d dockerInfo) arch() string {
@@ -47,7 +60,36 @@ func (d dockerInfo) arch() string {
 	return d.Architecture
 }
 
+// dockerDirs are where Docker's installers put the command.
+var dockerDirs = func() []string {
+	if runtime.GOOS == "windows" {
+		bin := filepath.Join("resources", "bin")
+		return []string{filepath.Join(os.Getenv("ProgramFiles"), "Docker", "Docker", bin), filepath.Join(os.Getenv("LocalAppData"), "Programs", "DockerDesktop", bin)}
+	}
+	home, _ := os.UserHomeDir()
+	return []string{filepath.Join(home, ".docker", "bin"), "/usr/local/bin", "/Applications/Docker.app/Contents/Resources/bin"}
+}
+
+// findDocker looks for the command also where it was installed after this program was
+// opened: the PATH is still the one of then. It is changed here for kind too, which calls
+// docker by itself.
+func findDocker() error {
+	_, err := exec.LookPath("docker")
+	if err == nil {
+		return nil
+	}
+	for _, dir := range dockerDirs() {
+		if _, no := exec.LookPath(filepath.Join(dir, "docker")); no == nil {
+			return os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+dir)
+		}
+	}
+	return err
+}
+
 func docker(ctx context.Context, args ...string) (string, error) {
+	if err := findDocker(); err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	var out, errs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errs
@@ -64,7 +106,7 @@ func docker(ctx context.Context, args ...string) (string, error) {
 // askDocker tells the ways Docker can be unusable apart: each has its own remedy.
 func askDocker(ctx context.Context) (dockerInfo, *engine.Problem) {
 	var d dockerInfo
-	if _, err := exec.LookPath("docker"); err != nil {
+	if findDocker() != nil {
 		return d, engine.Fail("docker_missing", nil)
 	}
 	if host := dockerHost(ctx); !here(host) {

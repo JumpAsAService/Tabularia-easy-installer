@@ -4,9 +4,12 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -17,8 +20,10 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kuberuntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
-	"sigs.k8s.io/kind/pkg/exec"
+	kubetesting "k8s.io/client-go/testing"
+	kindexec "sigs.k8s.io/kind/pkg/exec"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 )
@@ -93,9 +98,42 @@ func TestWithoutDocker(t *testing.T) {
 			t.Errorf("%s: something was written", want)
 		}
 	}
-	t.Setenv("PATH", t.TempDir())
+	nowhere(t)
 	if _, p := askDocker(context.Background()); p == nil || p.Code != "docker_missing" {
 		t.Errorf("no docker at all: %v", p)
+	}
+}
+
+// nowhere: Docker is not installed, wherever these tests run.
+func nowhere(t *testing.T) (its string) {
+	its = t.TempDir()
+	was := dockerDirs
+	t.Cleanup(func() { dockerDirs = was })
+	dockerDirs = func() []string { return []string{filepath.Join(its, "other"), its} }
+	t.Setenv("PATH", t.TempDir())
+	return its
+}
+
+// Docker installed while the installer is open is found without opening it again, and by
+// kind too.
+func TestDockerInstalledMeanwhile(t *testing.T) {
+	pretend(t, by(goodInfo))
+	script, err := exec.LookPath("docker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	its := nowhere(t)
+	if _, p := askDocker(context.Background()); p == nil || p.Code != "docker_missing" {
+		t.Fatalf("%v", p)
+	}
+	if err := os.Symlink(script, filepath.Join(its, "docker")); err != nil {
+		t.Fatal(err)
+	}
+	if d, p := askDocker(context.Background()); p != nil || d.NCPU != 8 {
+		t.Errorf("it is there now: %+v %v", d, p)
+	}
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Errorf("not in the PATH, where kind looks: %v", err)
 	}
 }
 
@@ -207,6 +245,47 @@ func TestGoingOnNeedsLess(t *testing.T) {
 	}
 }
 
+// The network and the disk of a computer with Docker Desktop are seen from the wrong side:
+// they are worth knowing, and never in the way.
+func TestWhatOnlyWarns(t *testing.T) {
+	was := http.DefaultClient.Transport
+	t.Cleanup(func() { http.DefaultClient.Transport = was })
+	http.DefaultClient.Transport = noWay{}
+	asked := func(info string) map[string]Check {
+		pretend(t, by(strings.Replace(goodInfo, `"OSType"`, info+`,"OSType"`, 1), noNode))
+		got := map[string]Check{}
+		for _, c := range Checks(context.Background(), opts(), Home(filepath.Join(t.TempDir(), "test"))) {
+			got[c.ID] = c
+		}
+		return got
+	}
+	if c := asked(`"x":1`)["network"]; c.Level != Warning || c.Problem.Code != "no_network" {
+		t.Errorf("%+v", c)
+	}
+	const desktop = `"OperatingSystem":"Docker Desktop"`
+	if c := asked(desktop)["disk"]; c.Level != Fine && c.Level != Warning {
+		t.Errorf("the disk of Docker Desktop: %+v", c)
+	}
+	if dir, worst := (dockerInfo{OperatingSystem: "Docker Desktop", DockerRootDir: "/var/lib/docker"}).disk(); worst != Warning || dir == "/var/lib/docker" {
+		t.Errorf("a folder of the virtual machine: %s, at worst %s", dir, worst)
+	}
+	// the second MemTotal is the one that counts
+	for mib, want := range map[int]string{3500: "no_memory", 5000: "little_memory_desktop", 7600: ""} {
+		c := asked(fmt.Sprintf(`"MemTotal":%d,`, mib<<20) + desktop)["memory"]
+		got := ""
+		if c.Problem != nil {
+			got = c.Problem.Code
+		}
+		if got != want || (c.Level == Blocked) != (want == "no_memory") {
+			t.Errorf("Docker Desktop with %d MiB: %s %q", mib, c.Level, got)
+		}
+	}
+}
+
+type noWay struct{}
+
+func (noWay) RoundTrip(*http.Request) (*http.Response, error) { return nil, errors.New("i/o timeout") }
+
 func TestTwoInstallers(t *testing.T) {
 	h := remember(t, State{})
 	left := filepath.Join(string(h), ".new-123")
@@ -256,11 +335,13 @@ func must[T any](v T, err error) T {
 	return v
 }
 
+const someKubeconfig = `{"apiVersion":"v1","kind":"Config","current-context":"a","contexts":[{"name":"a","context":{"cluster":"a","user":"a"}}],"clusters":[{"name":"a","cluster":{"server":"https://127.0.0.1:7"}}],"users":[{"name":"a","user":{}}]}`
+
 func TestHelmGoesNowhereElse(t *testing.T) {
 	t.Setenv("HELM_KUBEAPISERVER", "https://work.example.com:6443")
 	t.Setenv("HELM_KUBETOKEN", "theirs")
 	h := Home(t.TempDir())
-	h.writeRaw("kubeconfig", []byte(`{"apiVersion":"v1","kind":"Config","current-context":"a","contexts":[{"name":"a","context":{"cluster":"a","user":"a"}}],"clusters":[{"name":"a","cluster":{"server":"https://127.0.0.1:7"}}],"users":[{"name":"a","user":{}}]}`))
+	h.writeRaw("kubeconfig", []byte(someKubeconfig))
 	c, err := h.helmCluster().ToRESTConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -370,6 +451,93 @@ func TestAFileBusyForAMoment(t *testing.T) {
 	}
 }
 
+// Docker brings the node back by itself, but not after «Stop», and a Docker that refuses to
+// be told is no reason to stop.
+func TestTheNodeComesBackUnlessStopped(t *testing.T) {
+	for name, refuses := range map[string]string{"told": "", "refused": "exit 1"} {
+		asked := pretend(t, by(goodInfo, `start) :;; `, `update) `+refuses+`;; `))
+		h := remember(t, State{NodeID: "abc"})
+		h.writeRaw("kubeconfig", []byte(someKubeconfig))
+		if err := wake(t.Context(), "test", &container{ID: "abc"}, h); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if b, _ := os.ReadFile(asked); !strings.Contains(string(b), "update --restart unless-stopped abc\nstart abc\n") {
+			t.Errorf("%s:\n%s", name, b)
+		}
+	}
+}
+
+// After a restart the port may be somebody else's. Choosing another is not a way out: the
+// node was made with that one.
+func TestTheirPortIsTakenAtTheStart(t *testing.T) {
+	const off = `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; update) :;; `
+	for name, said := range map[string]string{
+		"a program":       "Bind for 127.0.0.1:18080 failed: port is already allocated",
+		"kept by Windows": "listen tcp 127.0.0.1:16443: bind: An attempt was made to access a socket in a way forbidden by its access permissions.",
+	} {
+		pretend(t, by(goodInfo, off, `start) echo "`+said+`" >&2; exit 1;; `))
+		err := engine.Run(t.Context(), StartSteps("test", remember(t, State{NodeID: "abc"})), func(engine.Event) {})
+		if codeOf(err) != "port_busy" || !strings.Contains(engine.AsProblem(err).Detail, said) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// Two gigabytes of images: the one of the node is nobody's any more.
+func TestUninstallingTakesTheImageOfTheNode(t *testing.T) {
+	asked := pretend(t, by(goodInfo, node("abc", "18080"), `ps) :;; rm) :;; `))
+	if err := engine.Run(t.Context(), RemoveSteps("test", remember(t, State{NodeID: "abc"})), func(engine.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(asked); !strings.Contains(string(b), "image rm kindest/node:") {
+		t.Errorf("still there:\n%s", b)
+	}
+}
+
+// Kubernetes says nothing of why it does not start: Docker knows.
+func TestWhyTheClusterDidNotStart(t *testing.T) {
+	const fails = `inspect) [ "$2" = --type=image ] || { echo "No such container" >&2; exit 1; };; image|network|ps|rm) :;; run) echo "the kubelet is not running" >&2; exit 1;; `
+	info := func(cgroup string) string {
+		return strings.Replace(goodInfo, `"OSType"`, `"CgroupVersion":"`+cgroup+`","OSType"`, 1)
+	}
+	for want, script := range map[string]string{
+		"old_linux":      by(info("1"), fails),
+		"cluster_failed": by(info("2"), fails),
+		"docker_stopped": `[ -f "$0.off" ] && { echo "Cannot connect to the Docker daemon" >&2; exit 1; }; [ "$1" = run ] && touch "$0.off"` + "\n" + by(info("2"), fails),
+	} {
+		pretend(t, script)
+		err := makeCluster(t.Context(), opts(), remember(t, State{}), engine.NewReporter("x", func(engine.Event) {}))
+		if codeOf(err) != want {
+			t.Errorf("%v, want %s", err, want)
+		}
+	}
+}
+
+// Docker closed half way: said in a minute, and not after the quarter of an hour that is
+// given to a slow start.
+func TestTheClusterGoesSilent(t *testing.T) {
+	was := patience
+	t.Cleanup(func() { patience = was })
+	patience = 2
+	k := &clients{Interface: fake.NewClientset()}
+	k.Interface.(*fake.Clientset).PrependReactor("*", "*", func(kubetesting.Action) (bool, kuberuntime.Object, error) {
+		return true, nil, errors.New("connection refused")
+	})
+	r := engine.NewReporter("x", func(engine.Event) {})
+
+	pretend(t, `echo "Cannot connect to the Docker daemon" >&2; exit 1`)
+	if err := k.waitFor(t.Context(), "a", "app=x", time.Minute, func(int, int, []string) {}); codeOf(err) != "docker_stopped" {
+		t.Errorf("the services: %v", err)
+	}
+	if err := k.watchSamples(t.Context(), r); codeOf(err) != "docker_stopped" {
+		t.Errorf("the sample data: %v", err)
+	}
+	pretend(t, by(goodInfo))
+	if err := k.watchSamples(t.Context(), r); codeOf(err) != "cluster_failed" {
+		t.Errorf("Docker is there: %v", err)
+	}
+}
+
 func TestWhatKindSays(t *testing.T) {
 	for said, want := range map[string]string{
 		"Error: Bind for 127.0.0.1:8080 failed: port is already allocated":                                                      "port_taken",
@@ -378,7 +546,7 @@ func TestWhatKindSays(t *testing.T) {
 		"write /var/lib/docker/x: no space left on device":                                                                      "disk_full",
 		"exit status 1": "cluster_failed",
 	} {
-		p := kindProblem(&exec.RunError{Command: []string{"docker", "run"}, Output: []byte(said), Inner: errors.New("exit status 125")}, 8080)
+		p := kindProblem(&kindexec.RunError{Command: []string{"docker", "run"}, Output: []byte(said), Inner: errors.New("exit status 125")}, 8080)
 		if p.Code != want || !strings.Contains(p.Detail, said) {
 			t.Errorf("%s: %+v", said, p)
 		}

@@ -2,11 +2,13 @@ package install
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
+	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/cluster"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
@@ -127,6 +129,7 @@ func StopSteps(name string, h Home) []engine.Step {
 		if node == nil {
 			return engine.Msg{}, engine.Fail("not_finished", nil)
 		}
+		stays(ctx, node.ID) // one made by an older installer would be up again at the next restart
 		// The containers first, all together, so that the database closes its files well:
 		// a node that is only stopped leaves them running until its own patience ends.
 		docker(ctx, "exec", node.ID, "sh", "-c", "systemctl stop kubelet; crictl ps -q | xargs -r crictl stop --timeout 25")
@@ -152,10 +155,14 @@ func StartSteps(name string, h Home) []engine.Step {
 				return engine.Msg{}, engine.Fail("not_finished", nil)
 			}
 			if !node.State.Running && !portFree(st.Port) {
-				return engine.Msg{}, engine.Fail("port_taken", nil, "port", st.Port)
+				return engine.Msg{}, engine.Fail("port_busy", fmt.Errorf("port %d", st.Port))
 			}
 			if err := wake(ctx, name, node, h); err != nil {
-				return engine.Msg{}, engine.Fail("unexpected", err)
+				p := kindProblem(err, st.Port)
+				if p.Code == "port_taken" { // which would have them choose another
+					p = engine.Fail("port_busy", err)
+				}
+				return engine.Msg{}, p
 			}
 			k, err := connect(h)
 			if err != nil {
@@ -197,6 +204,7 @@ func RemoveSteps(name string, h Home) []engine.Step {
 				if err := kind.Delete(name, h.Kubeconfig()); err != nil {
 					return engine.Msg{}, engine.Fail("unexpected", err)
 				}
+				docker(ctx, "image", "rm", defaults.Image) // almost 1 GB: Docker refuses if another cluster uses it
 			}
 			if x, _ := h.Extras(); x.has(Storage) {
 				return engine.M("done.remove_storage", "name", name, "bucket", x.one(Storage)["bucket"]), nil

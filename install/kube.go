@@ -214,6 +214,7 @@ func (k *clients) waitFor(ctx context.Context, ns, selector string, limit time.D
 	ctx, cancel := context.WithTimeoutCause(ctx, limit, errSlow)
 	defer cancel()
 	var last error
+	silent := 0
 	k.again(ctx, ns, selector)
 	for {
 		ds, err := k.AppsV1().Deployments(ns).List(ctx, metav1.ListOptions{LabelSelector: selector})
@@ -238,8 +239,12 @@ func (k *clients) waitFor(ctx context.Context, ns, selector string, limit time.D
 				return p
 			}
 		}
-		if err != nil {
-			last = err
+		if err == nil {
+			silent = 0
+		} else if last, silent = err, silent+1; silent%patience == 0 {
+			if _, p := askDocker(ctx); p != nil && ctx.Err() == nil {
+				return p
+			}
 		}
 		if pause(ctx, time.Second) != nil {
 			if errors.Is(context.Cause(ctx), errSlow) {
@@ -251,6 +256,11 @@ func (k *clients) waitFor(ctx context.Context, ns, selector string, limit time.D
 }
 
 var errSlow = errors.New("slow")
+
+// patience is how many times in a row the cluster may give no answer before it is asked
+// why: about a minute, as much as a Docker that updates itself is away. Not the time on the
+// clock, which on Windows goes on while the computer sleeps.
+var patience = 60
 
 func component(d *appsv1.Deployment) string {
 	if c := d.Labels["app.kubernetes.io/component"]; c != "" {

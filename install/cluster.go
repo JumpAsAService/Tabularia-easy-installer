@@ -19,8 +19,39 @@ import (
 
 func nodeName(cluster string) string { return cluster + "-control-plane" }
 
-// doorPort is where the door listens on the node (assets/door.yaml).
-const doorPort = 30080
+const (
+	doorPort = 30080 // where the door listens on the node (assets/door.yaml)
+	apiPort  = 16443 // of this computer, for the installer's way into the cluster: this one or one of the next
+)
+
+// oldLinux lets Kubernetes start where Linux still has the first version of the cgroups:
+// left to itself it refuses to. Elsewhere it changes nothing.
+const oldLinux = "kind: KubeletConfiguration\nfailCgroupV1: false\n"
+
+// stays has the node come back when Docker does, unless somebody stopped it. kind has it
+// come back anyway. Docker may refuse: it is no reason to stop.
+func stays(ctx context.Context, node string) {
+	docker(ctx, "update", "--restart", "unless-stopped", node)
+}
+
+// clusterOn is the cluster, answering on that port of this computer and of no other.
+func clusterOn(port int) *v1alpha4.Cluster {
+	return &v1alpha4.Cluster{
+		Nodes: []v1alpha4.Node{{
+			Role:  v1alpha4.ControlPlaneRole,
+			Image: defaults.Image,
+			ExtraPortMappings: []v1alpha4.PortMapping{{
+				ContainerPort: doorPort, HostPort: int32(port), ListenAddress: "127.0.0.1", Protocol: v1alpha4.PortMappingProtocolTCP,
+			}},
+		}},
+		// kind would take any port, for good: of the high ones Windows keeps some for itself,
+		// others at every restart, and then the node could not start again
+		Networking:           v1alpha4.Networking{APIServerPort: int32(freeFrom(apiPort))},
+		KubeadmConfigPatches: []string{oldLinux},
+		// where to take the images of a registry of ours, or of a company's (trust)
+		ContainerdConfigPatches: []string{trustsRegistry},
+	}
+}
 
 func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) error {
 	st, err := h.State()
@@ -83,17 +114,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		}
 	}()
 	err = kind.Create(o.Name,
-		cluster.CreateWithV1Alpha4Config(&v1alpha4.Cluster{
-			Nodes: []v1alpha4.Node{{
-				Role:  v1alpha4.ControlPlaneRole,
-				Image: defaults.Image,
-				ExtraPortMappings: []v1alpha4.PortMapping{{
-					ContainerPort: doorPort, HostPort: int32(o.Port), ListenAddress: "127.0.0.1", Protocol: v1alpha4.PortMappingProtocolTCP,
-				}},
-			}},
-			// where to take the images of a registry of ours, or of a company's (trust)
-			ContainerdConfigPatches: []string{trustsRegistry},
-		}),
+		cluster.CreateWithV1Alpha4Config(clusterOn(o.Port)),
 		cluster.CreateWithKubeconfigPath(h.Kubeconfig()),
 		cluster.CreateWithDisplayUsage(false), cluster.CreateWithDisplaySalutation(false))
 	close(made)
@@ -108,12 +129,19 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		return ctx.Err()
 	}
 	if err != nil {
-		return kindProblem(err, o.Port)
+		p := kindProblem(err, o.Port)
+		if info, off := askDocker(ctx); off != nil {
+			return off
+		} else if p.Code == "cluster_failed" && info.CgroupVersion == "1" {
+			return engine.Fail("old_linux", err)
+		}
+		return p
 	}
 	node, err := inspect(ctx, nodeName(o.Name))
 	if err != nil || node == nil {
 		return engine.Fail("cluster_failed", errors.Join(err, errors.New("the node is not there")))
 	}
+	stays(ctx, node.ID)
 	r.Note(engine.M("note.kind_wait"))
 	k, err := connect(h)
 	if err != nil {
@@ -173,6 +201,7 @@ func clusterThere(ctx context.Context, o Options, h Home) bool {
 // wake starts the node, and what a stop interrupted half way left off in it. The way into
 // the cluster is written again when its file was lost.
 func wake(ctx context.Context, name string, node *container, h Home) error {
+	stays(ctx, node.ID)
 	if !node.State.Running {
 		if _, err := docker(ctx, "start", node.ID); err != nil {
 			return err

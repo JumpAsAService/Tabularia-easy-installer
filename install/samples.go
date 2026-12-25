@@ -162,15 +162,21 @@ func (k *clients) watchSamples(ctx context.Context, r *engine.Reporter) error {
 	var pod string
 	var told int
 	var tale *story
-	heard := time.Now()
+	silent := 0
 	for {
 		job, err := k.samplesJob(ctx)
 		switch {
 		case err == nil && job == nil:
 			return engine.Fail("samples_failed", errors.New("the Job is gone"))
 		case err == nil:
-			heard = time.Now()
-		case time.Since(heard) > 2*time.Minute:
+			silent = 0
+		default:
+			if silent++; silent < patience {
+				break
+			}
+			if _, p := askDocker(ctx); p != nil {
+				return p
+			}
 			return engine.Fail("cluster_failed", err)
 		}
 		end := batchv1.JobConditionType("")
