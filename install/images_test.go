@@ -30,6 +30,9 @@ func TestEveryImageIsInTheStep(t *testing.T) {
 	}
 	files, _ := assets.ReadDir("assets")
 	for _, f := range files {
+		if f.Name() == "metrics.yaml" { // from another registry, which a company may close: nothing waits for it
+			continue
+		}
 		b, _ := assets.ReadFile("assets/" + f.Name())
 		for _, i := range imagesOf(strings.ReplaceAll(string(b), ":VERSION", ":"+Version)) {
 			if filepath.Ext(f.Name()) == ".yaml" && !slices.Contains(refs, i) {

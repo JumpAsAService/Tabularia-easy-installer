@@ -31,7 +31,7 @@ func TestOwnLicence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{string(own), "SIL OPEN FONT LICENSE", "Lucide Contributors", "The Go Authors"} {
+	for _, s := range []string{string(own), "SIL OPEN FONT LICENSE", "Lucide Contributors", "metrics-server v0.9.2", "The Go Authors"} {
 		if !strings.Contains(Text, s) {
 			t.Errorf("LICENSES.txt lacks %.40q", s)
 		}

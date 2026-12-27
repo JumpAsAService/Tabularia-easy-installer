@@ -244,6 +244,9 @@ func Steps(o Options, h Home) []engine.Step {
 				if err != nil {
 					return engine.Msg{}, err
 				}
+				if err := k.apply(ctx, "metrics.yaml"); err != nil { // Tabularia does without
+					r.Log(fmt.Sprintf("no figures of memory and processor: %v", err))
+				}
 				if a := o.Extras.one(Scripts); a != nil {
 					keys, err := h.Keys()
 					if err != nil {

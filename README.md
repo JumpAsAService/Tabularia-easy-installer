@@ -246,7 +246,9 @@ PostgreSQL, Valkey, an S3 storage and Tabularia in it. kind and Helm are inside 
 cluster it did not create. Podman, and a Docker on another computer, are recognised and refused.
 
 - The images come from Docker Hub: 1.1 GB, and 0.3 for the sample data. Where only Docker gets out, through a proxy
-  or with certificates of the company, they come through it.
+  or with certificates of the company, they come through it. Only what measures the memory and the processor of each
+  part, for the page **Administration → Cluster**, comes from `registry.k8s.io`: where that is closed the page goes
+  without those figures, and the rest works.
 - Tabularia uses about 2 GB of memory at rest. Its workers share three quarters of what Docker has, and what does not
   fit goes to the disk.
 - It answers on `127.0.0.1` only, in clear. `share` adds a container next to the cluster, `tabularia-network`, with

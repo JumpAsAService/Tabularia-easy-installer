@@ -46,6 +46,7 @@ func main() {
 	add("Go standard library "+strings.TrimPrefix(run("go", "env", "GOVERSION"), "go"), read(filepath.Join(run("go", "env", "GOROOT"), "LICENSE")))
 	add("IBM Plex Sans (the letters of the page)", read("gui/web/plex-OFL.txt"))
 	add("Lucide (the icons of the page)", read("scripts/licenses/lucide.txt"))
+	add("metrics-server v0.9.2 (its manifest, changed)", read("scripts/licenses/metrics-server.txt"))
 
 	found := map[string]bool{}
 	for _, p := range used {
