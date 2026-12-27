@@ -50,7 +50,7 @@ type Server struct {
 	mu      sync.Mutex
 	good    map[string]bool // for one opening: in the addresses given to a browser, which other people of this computer may see
 	action  string          // of the last run: install, save, start, stop, share, uninstall
-	copied  bool            // it was an installation from a copy
+	copied  string          // and the copy it installed from
 	events  []engine.Event
 	news    chan struct{} // closed and made again at each event
 	running bool
@@ -365,16 +365,16 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var steps []engine.Step
-	from := copied != nil
+	from := ""
 	switch ask.Action {
 	case "install":
-		if from {
+		if copied != nil {
 			if bad := copied.Validate(); len(bad) > 0 {
 				reply(w, http.StatusUnprocessableEntity, bad)
 				return
 			}
 			steps = install.Steps(*copied, s.home)
-			copied.Extras, copied.From = nil, "" // the installation's, from here on
+			from, copied.Extras, copied.From = copied.From, nil, "" // the installation's, from here on
 			s.opts = *copied
 			break
 		}
@@ -408,7 +408,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			reply(w, http.StatusUnprocessableEntity, bad)
 			return
 		}
-		steps, from = install.Steps(o, s.home), o.From != ""
+		steps, from = install.Steps(o, s.home), o.From
 		o.Extras, o.From = nil, "" // from here on they are the installation's, which writes how each went
 		s.opts = o
 	case "upgrade":

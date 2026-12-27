@@ -55,6 +55,9 @@ func FromCopy(ctx context.Context, o Options, h Home, file string) (Options, *en
 			return o, trouble(ctx, err)
 		}
 		if !st.gone(node) {
+			if st.From == "" && st.Back.Equal(c.Made) {
+				return o, engine.Fail("copy_back", nil)
+			}
 			if k, err := h.Keys(); st.From == "" || err != nil || k.Fernet != c.keys.Fernet {
 				return o, engine.Fail("copy_live", nil)
 			}
@@ -105,7 +108,7 @@ func refillStep(o Options, h Home, memory func() int64) engine.Step {
 		if st == nil || st.From == "" {
 			return engine.M("done.refill"), nil
 		}
-		if err := refill(ctx, o, h, r, memory); ctx.Err() != nil {
+		if err := refill(ctx, o, h, st, r, memory); ctx.Err() != nil {
 			return engine.Msg{}, ctx.Err()
 		} else if p := (*engine.Problem)(nil); errors.As(err, &p) {
 			return engine.Msg{}, p
@@ -120,12 +123,13 @@ func refillStep(o Options, h Home, memory func() int64) engine.Step {
 	}}
 }
 
-func refill(ctx context.Context, o Options, h Home, r *engine.Reporter, memory func() int64) error {
+func refill(ctx context.Context, o Options, h Home, st *State, r *engine.Reporter, memory func() int64) error {
 	c, p := openCopy(o.From)
 	if p != nil {
 		return p
 	}
 	defer c.Close()
+	st.Back = c.Made
 	k, err := connect(h)
 	if err != nil {
 		return err

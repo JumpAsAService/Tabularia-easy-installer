@@ -427,6 +427,38 @@ const stories = {
     await p.button(T['ui.from']).do('click')
     assert(p.find('#path'), p.panel.seen)
   },
+  async 'once the data is back, trying again is not starting from the copy'() {
+    const p = await open({ state: { copies: { dir: '/c', shows: true, files: [{ file: '/c/a.tabularia', bytes: 5e6, made: '2026-12-27T10:00:00Z', version: '1.0.0', email: 'bob@example.com' }] } } })
+    await p.button(T['ui.from_have']).do('click')
+    await p.button(T['ui.from_go']).do('click')
+    const from = { ...plan, steps: [...state.plan, { id: 'refill', needs: ['storage'] }] }
+    const missing = { code: 'samples_sign_in' }
+    p.server.status = { ...running, samples: 'failed' }
+    await p.tell(from, { kind: 'start', step: 'refill' }, { kind: 'done', step: 'refill', msg: { key: 'done.refill' } }, { kind: 'start', step: 'samples' }, { kind: 'failed', step: 'samples', problem: missing }, { kind: 'finish', problem: missing })
+    for (const [password, refuse] of [['short', () => [422, { password: { code: 'short_password', args: { min: 12 } } }]], ['the one of now', () => 0]]) {
+      p.find('#now').value = password
+      await p.find('#now').do('input')
+      p.server.refuse = refuse
+      await p.button(T['ui.again']).do('click')
+      const order = p.server.posted.at(-1)[1]
+      assert.deepEqual([order.action, order.from, order.password], ['install', undefined, password])
+    }
+    p.server.seq = 0
+    p.server.status = { ...running, samples: 'ready' }
+    await p.tell(plan, { kind: 'start', step: 'samples' }, { kind: 'done', step: 'samples', msg: { key: 'done.samples' } }, { kind: 'finish' })
+    assert(p.sees(T['ui.running_now']) && p.sees(T['ui.password_now']), p.panel.seen) // the one kept here is the old one
+  },
+  async 'stopped at the checks and opened again, the copy is still the one'() {
+    const problem = { code: 'little_memory', args: { found: 1, min: 2 } }
+    for (const phase of ['absent', 'gone']) {
+      const p = await open({ state: { failed: true, action: 'install', copies: { dir: '/c', shows: true, from: '/c/a.tabularia', files: null } }, status: { phase } })
+      await p.tell({ ...plan, steps: [...state.plan, { id: 'refill', needs: ['storage'] }] }, { kind: 'start', step: 'checks' }, { kind: 'failed', step: 'checks', problem }, { kind: 'finish', problem })
+      assert(!p.find('#email') && p.sees(T['problem.little_memory.title']) && p.button(T['ui.from']), p.panel.seen)
+      assert([...p.panel.all()].some((k) => k.tag === 'code' && k.textContent.includes('install --from "/c/a.tabularia"')), p.panel.textContent)
+      await p.button(T['ui.again']).do('click')
+      assert.equal(p.server.posted.at(-1)[1].from, '/c/a.tabularia')
+    }
+  },
 }
 const { log } = console
 let bad = 0

@@ -81,7 +81,7 @@ func Steps(o Options, h Home) []engine.Step {
 				if node, err := inspect(ctx, node); err == nil && st.gone(node) && o.From != "" {
 					there = false // or with those of the copy
 				} else if err == nil && st.gone(node) {
-					st.Version, st.Since, st.Open, st.Pending, renew = Version, time.Now(), true, nil, true
+					st.Version, st.Since, st.Open, st.Pending, st.Back, renew = Version, time.Now(), true, nil, time.Time{}, true
 					o.Extras = o.Extras.kept()
 				}
 			}

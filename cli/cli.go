@@ -402,7 +402,10 @@ func (a *app) fromCopy(ctx context.Context) int {
 		p = o.Validate()["port"]
 	}
 	if p != nil {
-		return a.fail(p)
+		if a.fail(p); p.Code == "copy_back" {
+			a.say("  %s\n\n", a.w.T("cli.go_on", "command", a.command("install")))
+		}
+		return 1
 	}
 	if s := o.Extras[install.Storage]; len(s) > 0 && !a.json {
 		a.say("\n%s\n", indent(wrap(a.w.T("ui.from_outside", "bucket", s[0]["bucket"]), a.width()-4), 2))
@@ -588,21 +591,22 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 		}
 		if pr.Code == "older_here" {
 			a.say("  %s\n\n", a.w.T("cli.upgrade_with", "version", install.Version, "command", a.command("upgrade")))
-		} else if st, _ := a.home.State(); st != nil && title == a.w.T("ui.setup_title") {
+		} else if st, _ := a.home.State(); (st != nil || a.opts.From != "") && title == a.w.T("ui.setup_title") {
 			// when only the sample data is missing Tabularia is there, and whoever installed it
 			// needs to know where, and how to sign in
-			if k, err := a.home.Keys(); err == nil && st.NodeID != "" {
+			if k, err := a.home.Keys(); err == nil && st != nil && st.NodeID != "" {
 				if s, _ := install.StatusOf(context.WithoutCancel(ctx), a.opts.Name, a.home); s.Phase == install.Running {
 					a.say("  %s %s\n\n%s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")), indent(access(a.w, p, a.address(st), st, k), 4))
 				}
 			}
-			next, again := "cli.go_on", a.command("install")
+			next, again := "cli.go_on", a.command("install"+a.copyUnkept(ctx, st))
 			switch pr.Code {
 			case "samples_sign_in":
 				next = "cli.sign_in_with"
 			case "copy_missing", "copy_broken":
 				next, again = "cli.from_with", a.command("install --from FILE")
 			}
+			again = strings.ReplaceAll(again, " ", "\u00a0") // wrap keeps it on one line, and puts the spaces back
 			a.say("%s\n\n", indent(ink(p.muted, wrap(a.w.T(next, "command", again), a.width()-4)), 2))
 		} else if title == a.w.T("ui.upgrade", "version", install.Version) {
 			safe := a.w.T("ui.data_there")
@@ -629,6 +633,20 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 	return min(len(without), 1)
 }
 
+// copyUnkept is how to say again which copy to start from, when it ended before the
+// installation could remember it.
+func (a *app) copyUnkept(ctx context.Context, st *install.State) string {
+	from := a.opts.From
+	if from == "" || st != nil && (st.From == from || !st.Back.IsZero() && !install.Lost(context.WithoutCancel(ctx), a.opts.Name, a.home)) {
+		return ""
+	}
+	said := ` --from "` + from + `"`
+	if a.said.Port != 0 {
+		said += fmt.Sprintf(" --port %d", a.said.Port)
+	}
+	return said
+}
+
 // ready is what a person needs now: the address and how to sign in.
 func (a *app) ready(p palette) {
 	st, _ := a.home.State()
@@ -638,8 +656,11 @@ func (a *app) ready(p palette) {
 	}
 	w, url := a.w, a.address(st)
 	a.say("\n  %s %s\n\n%s\n", ink(p.good, markDone), bold(w.T("ui.installed_in")), indent(access(w, p, url, st, k), 4))
+	if a.opts.From != "" || !st.Back.IsZero() { // the password kept here is the one of the first time
+		a.say("%s\n", indent(ink(p.muted, wrap(w.T("ui.password_now"), a.width()-6)), 4))
+	}
 	if a.opts.From != "" {
-		a.say("%s\n\n%s\n", indent(ink(p.muted, wrap(w.T("ui.password_now"), a.width()-6)), 4), indent(wrap(w.T("ui.first_copy"), a.width()-6), 4))
+		a.say("\n%s\n", indent(wrap(w.T("ui.first_copy"), a.width()-6), 4))
 	}
 	if st.Samples != "" && st.Samples != install.NoSamples {
 		a.say("\n%s\n", indent(wrap(w.T("samples."+cmp.Or(a.samples(), install.SamplesLoading)), a.width()-6), 4))

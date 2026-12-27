@@ -1,7 +1,9 @@
 package gui
 
 import (
+	"archive/zip"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -217,5 +219,39 @@ func TestTryingAgainKeepsTheComponents(t *testing.T) {
 		if has != x.want {
 			t.Errorf("%s: the engine is in the plan: %v", name, has)
 		}
+	}
+}
+
+// It ended at the checks, before the installation remembered anything: a page opened again has
+// to know which copy it was, or its form would install an empty Tabularia.
+func TestThePageKnowsWhichCopy(t *testing.T) {
+	t.Setenv("PATH", t.TempDir()) // no Docker
+	s, c, at := serve(t)
+	file := filepath.Join(t.TempDir(), "a.tabularia")
+	f := must(os.Create(file))
+	z := zip.NewWriter(f)
+	for _, p := range [][2]string{{"keys.json", `{"encryptionKey":"k"}`}, {"components.json", "{}"}, {"database.dump", "d"}, {"files.tar", "f"},
+		{"copy.json", `{"format":1,"version":"` + install.Version + `","made":"2026-12-27T10:30:00Z","name":"x","email":"bob@example.com","port":18081}`}} {
+		io.WriteString(must(z.Create(p[0])), p[1])
+	}
+	z.Close()
+	f.Close()
+	body, _ := json.Marshal(map[string]string{"action": "install", "from": file})
+	if n, b := post(t, c, at+"/api/run", at, string(body)); n != http.StatusAccepted {
+		t.Fatal(n, b)
+	}
+	s.mu.Lock()
+	over := s.over
+	s.mu.Unlock()
+	<-over
+	res := must(c.Get(at + "/api/state"))
+	defer res.Body.Close()
+	var got struct {
+		Failed bool
+		Copies struct{ From string }
+		Status install.Status
+	}
+	if err := json.NewDecoder(res.Body).Decode(&got); err != nil || !got.Failed || got.Copies.From != file || got.Status.Phase != install.Absent {
+		t.Errorf("%v %+v", err, got)
 	}
 }

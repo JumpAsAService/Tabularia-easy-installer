@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"flag"
@@ -441,5 +442,73 @@ func TestCopiesFromTheTerminal(t *testing.T) {
 	}
 	if code, out := main(t, "save", "--json"); code != 1 || !strings.Contains(out, `"copy_asleep"`) {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+// aCopy is one as «Save a copy» makes them, as far as it is looked at before the work begins.
+func aCopy(t *testing.T) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "my copy.tabularia")
+	f := must(os.Create(file))
+	defer f.Close()
+	z := zip.NewWriter(f)
+	for _, p := range [][2]string{{"keys.json", `{"encryptionKey":"k"}`}, {"components.json", "{}"}, {"database.dump", "d"}, {"files.tar", "f"},
+		{"copy.json", `{"format":1,"version":"` + install.Version + `","made":"2026-12-27T10:30:00Z","name":"tabularia","email":"bob@example.com","port":18081}`}} {
+		io.WriteString(must(z.Create(p[0])), p[1])
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// It ended at the checks, before anything was remembered: what to write next still has the
+// copy in it, or they would get an empty Tabularia.
+func TestTheCopyIsNotForgotten(t *testing.T) {
+	const low = `info) echo '{"NCPU":8,"MemTotal":1000000000,"ServerVersion":"29.0","DockerRootDir":"/","OSType":"linux"}';; context) echo unix:///nowhere.sock;; `
+	for name, x := range map[string]struct {
+		state, node string
+		keeps       bool // it goes on by itself
+	}{
+		"a new computer":        {"", noNode, false},
+		"gone":                  {finished, noNode, false},
+		"gone, after a copy":    {strings.Replace(finished, "{", `{"back":"2026-12-01T10:00:00Z",`, 1), noNode, false},
+		"stopped after a while": {`{"name":"tabularia","port":18081,"email":"bob@example.com","from":"FILE"}`, noNode, true},
+	} {
+		file := aCopy(t)
+		home(t, strings.Replace(x.state, "FILE", file, 1))
+		docker(t, low+x.node)
+		code, out := main(t, "install", "--from", file, "--port", "18085", "--lang", "en", "--plain")
+		if again := strings.Contains(out, ` install --from "`+file+`" --port 18085`+"\n"); code != 1 || again == x.keeps || !strings.Contains(out, "To go on:") {
+			t.Errorf("%s: %d\n%s", name, code, out)
+		}
+	}
+
+	// and once its data is back, it is not named again
+	file := aCopy(t)
+	home(t, strings.Replace(finished, "{", `{"back":"2026-12-27T10:30:00Z",`, 1))
+	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":true}}]';; `)
+	if code, out := main(t, "install", "--from", file, "--lang", "en", "--plain"); code != 1 || !strings.Contains(out, "is here already") || !strings.Contains(out, " install\n") {
+		t.Errorf("%d\n%s", code, out)
+	}
+}
+
+// Stopped while it saved, there is nothing to go on with: no copy was made, and it says so.
+func TestASaveThatWasStopped(t *testing.T) {
+	home(t, finished)
+	w := i18n.Load("en")
+	ctx, stop := context.WithCancel(t.Context())
+	step := engine.Step{ID: install.StepCopy, Do: func(ctx context.Context, _ *engine.Reporter) (engine.Msg, error) {
+		stop()
+		return engine.Msg{}, ctx.Err()
+	}}
+	out := said(t, func() {
+		a := &app{w: w, opts: install.Options{Name: install.DefaultName}, home: must(install.HomeOf(install.DefaultName)), out: os.Stdout, plain: true}
+		if code := a.operate(ctx, w.T("ui.save"), []engine.Step{step}, func(palette) { t.Error("it was said to be saved") }); code != 1 {
+			t.Errorf("ended with %d", code)
+		}
+	})
+	if !strings.Contains(out, w.T("problem.copy_stopped.fix")) || strings.Contains(out, w.T("problem.stopped.fix")) || strings.Contains(out, "To go on") {
+		t.Error(out)
 	}
 }

@@ -157,6 +157,7 @@ type State struct {
 	Network int       `json:"network,omitempty"` // the port the colleagues come in by, once they did
 	Image   string    `json:"image,omitempty"`   // downloaded for them into this computer's Docker, which did not have it
 	From    string    `json:"from,omitempty"`    // the copy it starts from, until all of it is back
+	Back    time.Time `json:"back,omitzero"`     // when the copy its data came back from was made
 	Copy    *Saved    `json:"copy,omitempty"`    // the last one saved
 	Since   time.Time `json:"since"`
 }
