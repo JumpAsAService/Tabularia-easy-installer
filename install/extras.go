@@ -495,7 +495,7 @@ func (x Extras) merge(now Extras) Extras {
 // stays, because there may be flows that run on it. What is not in use yet is not settled,
 // and when it is not asked again it is not wanted any more.
 func settle(has, now Extras, st *State) (Extras, *engine.Problem) {
-	if st.Open && now != nil {
+	if st.Open && st.From == "" && now != nil { // a copy comes with its own
 		return now, nil
 	}
 	if now != nil {

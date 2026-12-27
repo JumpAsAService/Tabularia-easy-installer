@@ -81,7 +81,11 @@ func clickhouseTry(s3 Answers) string {
 // clickhouseStep has the engine there before Tabularia looks for it: made here, or the
 // person's, which must see the same storage.
 func clickhouseStep(o Options, h Home, memory func() int64) engine.Step {
-	return engine.Step{ID: ClickHouse, Needs: []string{StepStorage}, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
+	needs := []string{StepStorage}
+	if o.From != "" { // which starts the storage again
+		needs = append(needs, StepRefill)
+	}
+	return engine.Step{ID: ClickHouse, Needs: needs, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 		k, err := connect(h)
 		if err != nil {
 			return engine.Msg{}, err

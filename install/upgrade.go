@@ -34,15 +34,21 @@ func (st *State) against() int {
 	if st == nil || st.NodeID == "" {
 		return 0
 	}
-	here, err := semver.NewVersion(st.Version)
+	age, _ := compared(st.Version)
+	return age
+}
+
+// compared is a version next to the one this installer carries: negative when it is older.
+func compared(version string) (int, error) {
+	is, err := semver.NewVersion(version)
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	ours, err := semver.NewVersion(Version)
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	return here.Compare(ours)
+	return is.Compare(ours), nil
 }
 
 // Upgradable says whether the installation is older than what this installer carries.

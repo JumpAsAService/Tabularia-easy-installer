@@ -132,8 +132,27 @@ browser's cache, which remembers the encrypted one.
   Linux it comes back with Docker.
 - Open the installer again to see your password, or to stop Tabularia and free its memory. It recognises what is
   there. On a server the commands are `status`, `stop` and `start`.
-- **Your work has no other copy.** It is all in one container of Docker, `tabularia-control-plane`. Export what
-  matters, do not delete that container, and do not clean Docker up while Tabularia is stopped.
+- **All your work is in one place**, a container of Docker called `tabularia-control-plane`. Do not delete it, do not
+  clean Docker up while Tabularia is stopped, and [save a copy](#save-a-copy) now and then.
+
+## Save a copy
+
+Open the installer and press **Save a copy**. Tables, flows, reports, users and settings go into one file, in the
+folder `Tabularia-copies` of your own folder, while everybody goes on working. On a server:
+
+    tabularia-installer save
+
+- **Put the file somewhere else**: on another disk, or in a folder of the company. If the computer breaks, the copy in
+  it breaks too.
+- The file has your data and the passwords in it. Whoever has it can read them.
+
+To start again from a copy, on this computer or on another one, also with another system: open the installer and
+choose **Do you have a copy already? Start from it**, below **Install**. On a server:
+
+    tabularia-installer install --from tabularia-2026-12-27-1030.tabularia
+
+You sign in as you did when the copy was made. A copy never takes the place of a Tabularia that is there: save that
+one if you need it, uninstall it, then start from the copy. If your colleagues came in, let them in again.
 
 ## If something goes wrong
 
@@ -146,7 +165,7 @@ browser's cache, which remembers the encrypted one.
 | A download stops, on the company's network | Ask your IT to allow `docker.io` and `docker.com`, with all their subdomains |
 | The browser says that the connection is not private | The certificate was made here, and the browser does not know it: choose **Advanced**, then go on. With the company's certificate it does not happen |
 | Your colleagues cannot come in | The computer must be on and awake, on the same network, with the port allowed in the firewall. In another network its address is another: open the installer and send them the new one |
-| Tabularia is no longer in Docker | Its container was deleted, and the work in it is lost. The page lets you start again from empty |
+| Tabularia is no longer in Docker | Its container was deleted, with the work in it. The page lets you start again from a copy you saved, or from empty |
 
 If it is not enough, the page has **Details**, with a button to copy them for your IT.
 
@@ -166,8 +185,8 @@ Open the installer and press **Uninstall**, at the bottom of the page. On a serv
 
     tabularia-installer uninstall
 
-It asks for the name of the installation, because **it deletes all that you and your colleagues have done**. Then
-throw away the program too. Docker stays: remove it as any other program, if you do not need it.
+It asks for the name of the installation, because **it deletes all that you and your colleagues have done**. If you may
+need it again, save a copy first: the files in `Tabularia-copies` stay. Then throw away the program too. Docker stays: remove it as any other program, if you do not need it.
 
 ---
 
@@ -185,6 +204,8 @@ SSH. To install from a script:
 | `install` | installs, or goes on from where it stopped |
 | `ui` | the same, in the browser |
 | `check` | looks at this computer, changes nothing |
+| `save` | saves a copy of everything in a file. `--file` says where |
+| `install --from` | installs from a copy. The answers are in it: only `--port` and `--name` can be added |
 | `status` | says how the installation is |
 | `stop`, `start` | frees the memory and takes it back. Stopped, it stays so after a restart of the computer |
 | `share`, `unshare` | lets your colleagues in, and keeps them out again. `--https on` or `--certificate` encrypts their connection |
@@ -228,7 +249,20 @@ folder, under `backups`, and reads it to the end. Only then does it move to the 
 `upgrade` again: it goes on from there and keeps the first copy. The copy has projects, flows, connections and users,
 not the data of the datasources, which the upgrade does not touch.
 [Putting it back](https://github.com/JumpAsAService/Tabularia/blob/main/docs/deploy/upgrading.md#when-something-goes-wrong)
-takes a technical person. There is no way back to an older version, and `uninstall` removes the copies too.
+takes a technical person. There is no way back to an older version, and `uninstall` removes those copies too.
+
+A copy (`save`) is a zip with the keys, the components, a dump of the database, the files of the S3 storage made here
+and the images built for the scripts. It is made without stopping anything: the files are held as they were before the
+dump, with those that came during it. It has its final name only after it was read to the end, dump included.
+
+- What the scripts wrote for their own runs and the certificate of the colleagues' connection are not in it. The
+  sample databases are made again.
+- What was at work when the copy was made shows as stopped after a restart: run it again.
+- With an S3 storage of yours, the tables stay in your bucket and are **not** in the copy. Never have two Tabularias
+  work on one bucket.
+- A newer installer takes a copy of an older version, and upgrades it. An older installer refuses a newer copy.
+- On a computer with another kind of processor (Intel, ARM), the environments of the Python and R scripts have to be
+  built again.
 
 ## Sample data
 

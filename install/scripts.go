@@ -386,7 +386,7 @@ func letIn(ctx context.Context, h Home, a Answers, keys *Keys) error {
 		host, _, _ = strings.Cut(a["repository"], "/")
 		user, password = a["username"], a["password"]
 	}
-	if user == "" || a["where"] != Here && a[outcome] != "" { // it takes anybody, or they are there and we forgot them
+	if user == "" || a["where"] != Here && a[outcome] != "" && password == "" { // it takes anybody, or they are there and we forgot them
 		return nil
 	}
 	k, err := connect(h)

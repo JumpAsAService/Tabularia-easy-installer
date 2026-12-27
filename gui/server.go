@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,7 +35,8 @@ var web embed.FS
 // Server holds one installation and the run in progress, if any. The run belongs to the
 // server and not to the page: closing the browser does not stop it.
 type Server struct {
-	Program string // how the terminal calls this one: the page writes the same commands
+	Program string           // how the terminal calls this one: the page writes the same commands
+	Show    func(dir string) // opens a folder on this screen; nil: there is none
 
 	opts  install.Options // under mu: a run settles them
 	home  install.Home
@@ -49,7 +51,8 @@ type Server struct {
 
 	mu      sync.Mutex
 	good    map[string]bool // for one opening: in the addresses given to a browser, which other people of this computer may see
-	action  string          // of the last run: install, start, stop, share, uninstall
+	action  string          // of the last run: install, save, start, stop, share, uninstall
+	copied  bool            // it was an installation from a copy
 	events  []engine.Event
 	news    chan struct{} // closed and made again at each event
 	running bool
@@ -148,6 +151,7 @@ func (s *Server) handler() http.Handler {
 	m.HandleFunc("GET /api/keys", s.keys)
 	m.HandleFunc("GET /api/again", s.again)
 	m.HandleFunc("POST /api/run", s.run)
+	m.HandleFunc("POST /api/folder", s.folder)
 	m.HandleFunc("POST /api/stop", s.stop)
 	m.HandleFunc("POST /api/quit", s.leaves)
 	return s.guard(m)
@@ -259,11 +263,18 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		whole.Samples = install.Sizes[0].ID // the page hides that step until it is asked for
 	}
 	whole.Extras = install.Whole() // and these
+	whole.From = st.From
+	copies := map[string]any{"shows": s.Show != nil}
+	copies["dir"], _ = install.CopiesDir()
+	if st.Phase == install.Absent || st.Phase == install.Gone || st.Begun || st.From != "" { // where one can be started from
+		copies["files"] = install.Copies()
+	}
 	for _, x := range install.Steps(whole, s.home) {
 		plan = append(plan, engine.StepInfo{ID: x.ID, Needs: x.Needs})
 	}
 	s.mu.Lock()
 	running, action := s.running, s.action
+	copies["from"] = s.copied
 	failed := !running && len(s.events) > 0 && s.events[len(s.events)-1].Problem != nil
 	s.mu.Unlock()
 	https := map[string]string{"kind": install.InClear}
@@ -274,7 +285,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
 		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "program": s.Program, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
 		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "https": https, "minPassword": install.MinPassword},
-		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL, "desktop": install.DesktopURL(),
+		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL, "copies": copies, "desktop": install.DesktopURL(),
 	})
 }
 
@@ -305,8 +316,23 @@ func (s *Server) keys(w http.ResponseWriter, _ *http.Request) {
 	reply(w, http.StatusOK, map[string]string{"password": k.AdminPassword})
 }
 
+// folder opens the one of the copies, and no other: a page does not choose what is opened.
+func (s *Server) folder(w http.ResponseWriter, _ *http.Request) {
+	dir, err := install.CopiesDir()
+	if err == nil {
+		err = os.MkdirAll(dir, 0o700)
+	}
+	if err != nil || s.Show == nil {
+		reply(w, http.StatusNotFound, nil)
+		return
+	}
+	s.Show(dir)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type order struct {
 	Action   string         `json:"action"`
+	From     string         `json:"from"` // the copy to install from: the rest is in it
 	Email    string         `json:"email"`
 	Password string         `json:"password"`
 	Port     int            `json:"port"`
@@ -328,6 +354,16 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadRequest, nil)
 		return
 	}
+	var copied *install.Options
+	if ask.Action == "install" && ask.From != "" {
+		was := s.options()
+		o, p := install.FromCopy(r.Context(), install.Options{Name: was.Name, Port: ask.Port, Password: cmp.Or(ask.Password, s.given), Lang: i18n.Load(cmp.Or(ask.Lang, was.Lang)).Lang}, s.home, ask.From)
+		if p != nil {
+			reply(w, http.StatusUnprocessableEntity, map[string]*engine.Problem{"from": p})
+			return
+		}
+		copied = &o
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.running {
@@ -335,8 +371,19 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var steps []engine.Step
+	from := copied != nil
 	switch ask.Action {
 	case "install":
+		if from {
+			if bad := copied.Validate(); len(bad) > 0 {
+				reply(w, http.StatusUnprocessableEntity, bad)
+				return
+			}
+			steps = install.Steps(*copied, s.home)
+			copied.Extras, copied.From = nil, "" // the installation's, from here on
+			s.opts = *copied
+			break
+		}
 		o := s.opts
 		if ask.Samples != "" {
 			o.Samples = ask.Samples
@@ -367,8 +414,8 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 			reply(w, http.StatusUnprocessableEntity, bad)
 			return
 		}
-		steps = install.Steps(o, s.home)
-		o.Extras = nil // from here on they are the installation's, which writes how each went
+		steps, from = install.Steps(o, s.home), o.From != ""
+		o.Extras, o.From = nil, "" // from here on they are the installation's, which writes how each went
 		s.opts = o
 	case "upgrade":
 		o, there := install.Settled(s.opts, s.home)
@@ -378,6 +425,8 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		}
 		o.Upgrade = true
 		steps = install.Steps(o, s.home)
+	case "save":
+		steps = install.SaveSteps(s.opts.Name, s.home, "")
 	case "start":
 		steps = install.StartSteps(s.opts.Name, s.home)
 	case "stop":
@@ -401,6 +450,7 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusBadRequest, nil)
 		return
 	}
+	s.copied = from
 	s.begin(ask.Action, steps)
 	reply(w, http.StatusAccepted, map[string]string{"action": ask.Action})
 }

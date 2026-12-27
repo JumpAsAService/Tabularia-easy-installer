@@ -52,6 +52,17 @@ func Steps(o Options, h Home) []engine.Step {
 			if ctx.Err() != nil {
 				return engine.Msg{}, ctx.Err()
 			}
+			if o.From != "" { // to its end, before anything is made
+				c, p := openCopy(o.From)
+				if p != nil {
+					return engine.Msg{}, p
+				}
+				defer c.Close()
+				r.Note(engine.M("note.copy_check"))
+				if err := c.whole(ctx, r); err != nil {
+					return engine.Msg{}, err
+				}
+			}
 			if warn > 0 {
 				return engine.M("done.checks_warn", "n", warn), nil
 			}
@@ -67,7 +78,9 @@ func Steps(o Options, h Home) []engine.Step {
 			there := st != nil && st.NodeID != ""
 			renew := false
 			if there { // if the cluster is gone the next one is new, with the same way in
-				if node, err := inspect(ctx, node); err == nil && st.gone(node) {
+				if node, err := inspect(ctx, node); err == nil && st.gone(node) && o.From != "" {
+					there = false // or with those of the copy
+				} else if err == nil && st.gone(node) {
 					st.Version, st.Since, st.Open, st.Pending, renew = Version, time.Now(), true, nil, true
 					o.Extras = o.Extras.kept()
 				}
@@ -86,21 +99,25 @@ func Steps(o Options, h Home) []engine.Step {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
 				}
-				if st.Samples != o.Samples || st.Lang != o.Lang || renew {
-					st.Samples, st.Lang = o.Samples, o.Lang
+				if st.Samples != o.Samples || st.Lang != o.Lang || st.From != o.From || renew {
+					st.Samples, st.Lang, st.From = o.Samples, o.Lang, o.From
 					if err := h.write("state.json", st); err != nil {
 						return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 					}
 				}
 			} else {
-				if k, err = h.Keys(); err == nil {
+				if o.From != "" {
+					if k, err = h.copiedKeys(o.From, st); err != nil {
+						return engine.Msg{}, err
+					}
+				} else if k, err = h.Keys(); err == nil {
 					k = k.again(o.Password)
 				} else {
 					k = NewKeys(o.Password)
 				}
-				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Open: true, Since: time.Now()}
+				now := State{Name: o.Name, Port: o.Port, Email: o.Email, Version: Version, Samples: o.Samples, Lang: o.Lang, Open: true, From: o.From, Since: time.Now()}
 				if st != nil {
-					now.Making, now.Backup, now.Network, now.Image = st.Making, st.Backup, st.Network, st.Image
+					now.Making, now.Backup, now.Network, now.Image, now.Copy = st.Making, st.Backup, st.Network, st.Image, st.Copy
 				}
 				st = &now
 				if err := errors.Join(h.write("keys.json", k), h.write("state.json", st)); err != nil {
@@ -147,6 +164,9 @@ func Steps(o Options, h Home) []engine.Step {
 			}
 			if there {
 				return engine.M("done.keys_kept"), nil
+			}
+			if o.From != "" {
+				return engine.M("done.keys_copy"), nil
 			}
 			return engine.M("done.keys"), nil
 		}},
@@ -232,6 +252,11 @@ func Steps(o Options, h Home) []engine.Step {
 					if err := letIn(ctx, h, a, keys); err != nil {
 						return engine.Msg{}, engine.Fail("scripts_setup", err)
 					}
+					if a[outcome] != "" && a["password"] != "" { // it came with a copy
+						if err := h.told(Scripts, a, a[outcome] == "yes"); err != nil {
+							return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+						}
+					}
 				}
 				if st, err := h.State(); o.Upgrade && err == nil && st != nil {
 					if err := st.version(Version, h); err != nil {
@@ -264,15 +289,27 @@ func Steps(o Options, h Home) []engine.Step {
 	if o.Extras.has(Scripts) {
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
 		steps[i].Needs = append(steps[i].Needs, Scripts)
+		if o.From != "" { // before what waits for the copy
+			i = slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == ClickHouse || s.ID == StepApp })
+		}
 		steps = slices.Insert(steps, i, scriptsStep(&o, h))
+	}
+	if o.From != "" {
+		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
+		steps[i].Needs = append(steps[i].Needs, StepRefill)
+		i = slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == ClickHouse || s.ID == StepApp })
+		steps = slices.Insert(steps, i, refillStep(o, h, func() int64 { return memory }))
 	}
 	steps = append(steps, connections(o, h, func() int64 { return memory })...)
 	if o.Upgrade { // the sample data stays as it is
-		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
-		steps[i].Needs = append(steps[i].Needs, StepBackup)
 		if st, err := h.State(); err == nil && st != nil && st.Network != 0 {
 			steps = append(steps, reshareStep(o, h))
 		}
+		if o.From != "" { // the copy is there still
+			return steps
+		}
+		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
+		steps[i].Needs = append(steps[i].Needs, StepBackup)
 		return slices.Insert(steps, i, backupStep(h))
 	}
 	if o.size().ID != "" {
