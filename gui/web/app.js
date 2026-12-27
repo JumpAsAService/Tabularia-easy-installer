@@ -965,7 +965,7 @@ function facts() {
   const s = S.status
   return h('p.small.facts', {}, [`Tabularia ${s.version}`, t('ui.since', { date: new Date(s.since).toLocaleDateString(S.lang, { dateStyle: 'long' }) }), s.memory && t('ui.memory_used', { memory: s.memory })].filter(Boolean).join(' · '))
 }
-const company = () => h('p.small.foot', {}, h('span', {}, t('ui.company'), ' ', h('a', { href: S.guides, target: '_blank', rel: 'noopener' }, t('ui.support'))))
+const company = () => h('p.small.foot', {}, h('span', {}, t('ui.company'), ' ', h('a', { href: S.guides, target: '_blank', rel: 'noopener' }, t('ui.support')), ' · ', h('a', { href: '/licenses', target: '_blank', rel: 'noopener' }, t('ui.licenses'))))
 
 /** Uninstalling asks for the name, here and not in a window over everything. */
 function removal() {

@@ -192,6 +192,7 @@ SSH. To install from a script:
 | `components` | writes an example of the file for `--components` |
 | `upgrade` | takes an installation to the version this installer carries |
 | `uninstall` | removes the installation and its data. Files in an S3 storage of yours stay |
+| `licenses` | prints the licence of the installer, and those of the software it contains |
 
 `--plain` writes simple lines, `--json` one event per line, `--lang en|it` chooses the language, `--name` keeps a
 second installation apart from the first.
@@ -306,6 +307,7 @@ On Linux, with Go 1.27 or later:
     CGO_ENABLED=0 go build -o dist/tabularia-installer ./cmd/tabularia-installer      # one for this computer
     go test ./...
     scripts/chart.sh ../Tabularia 1.5.5      # only to change the version of Tabularia
+    go run ./scripts/licenses                # after a change of go.mod; a test says when it is needed
 
 | Folder | What is in it |
 |---|---|
@@ -313,11 +315,16 @@ On Linux, with Go 1.27 or later:
 | `install` | the steps: checks, keys, cluster, images, services, Tabularia |
 | `cli`, `gui` | the two faces of the same engine |
 | `i18n` | every sentence, in English and Italian |
+| `licenses` | the licences that go along with the program, inside it |
 
 ## Licence
 
 [AGPL-3.0](LICENSE), as Tabularia. Contributions from outside need a written agreement first: open an issue before you
 write code.
+
+The program contains software of others, each under its own licence: all the texts are inside it, under «Licences» at
+the foot of the page and in `tabularia-installer licenses`, and here in [licenses/LICENSES.txt](licenses/LICENSES.txt).
+What it downloads while it installs, as Docker or the images of PostgreSQL and MinIO, keeps the licence of who makes it.
 
 <!-- Where the files are to be downloaded from: the one address to change when they are published. -->
 [files]: #make-the-files

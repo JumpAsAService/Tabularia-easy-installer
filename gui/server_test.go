@@ -18,6 +18,7 @@ import (
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
 	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/tabularia-installer/licenses"
 )
 
 // serve starts a real server on a folder of its own, and gives a browser that has
@@ -135,6 +136,18 @@ func TestNobodyElseGetsIn(t *testing.T) {
 		if code, _ := post(t, mine, at+"/api/quit", origin, "{}"); code != 403 {
 			t.Errorf("origin %q was accepted: %d", origin, code)
 		}
+	}
+}
+
+func TestTheLicences(t *testing.T) {
+	_, c, at := serve(t)
+	res, err := c.Get(at + "/licenses")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	if b, _ := io.ReadAll(res.Body); string(b) != licenses.Text || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/plain") {
+		t.Errorf("%s, %d bytes of %s", res.Status, len(b), res.Header.Get("Content-Type"))
 	}
 }
 

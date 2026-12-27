@@ -26,6 +26,7 @@ import (
 	"github.com/JumpAsAService/tabularia-installer/gui"
 	"github.com/JumpAsAService/tabularia-installer/i18n"
 	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/tabularia-installer/licenses"
 )
 
 // Build is the version of the installer itself, set when it is built.
@@ -140,6 +141,8 @@ func Main(args []string) int {
 		a.help()
 	case "version":
 		fmt.Fprintf(a.out, "%s %s\nTabularia %s\n", program, Build, install.Version)
+	case "licenses":
+		fmt.Fprint(a.out, licenses.Text)
 	case "check":
 		return a.check(ctx)
 	case "install":
@@ -343,7 +346,7 @@ func (a *app) help() {
 		{"upgrade", w.T("cli.help_upgrade", "version", install.Version)}, {"add", w.T("cli.help_add")}, {"components", w.T("cli.help_components")},
 		{"status", w.T("cli.help_status")}, {"stop", w.T("cli.help_stop")}, {"start", w.T("cli.help_start")},
 		{"share", w.T("cli.help_share")}, {"unshare", w.T("cli.help_unshare")},
-		{"uninstall", w.T("cli.help_uninstall")}, {"version", w.T("cli.help_version")},
+		{"uninstall", w.T("cli.help_uninstall")}, {"version", w.T("cli.help_version")}, {"licenses", w.T("cli.help_licenses")},
 	})
 	list(w.T("cli.options"), [][2]string{
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},

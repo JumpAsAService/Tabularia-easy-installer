@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html/template"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -24,6 +25,7 @@ import (
 	"github.com/JumpAsAService/tabularia-installer/engine"
 	"github.com/JumpAsAService/tabularia-installer/i18n"
 	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/tabularia-installer/licenses"
 )
 
 //go:embed web
@@ -136,6 +138,10 @@ func (s *Server) handler() http.Handler {
 	files, _ := fs.Sub(web, "web")
 	m := http.NewServeMux()
 	m.Handle("GET /", http.FileServerFS(files))
+	m.HandleFunc("GET /licenses", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, licenses.Text)
+	})
 	m.HandleFunc("GET /api/state", s.state)
 	m.HandleFunc("GET /api/checks", s.checks)
 	m.HandleFunc("GET /api/events", s.stream)
