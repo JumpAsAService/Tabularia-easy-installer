@@ -20,7 +20,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"regexp"
@@ -68,8 +67,11 @@ func (h Home) HTTPSOf(kind, certificate, key, address string) (*HTTPS, *engine.P
 		return nil, engine.Fail("https_choice", nil)
 	}
 	if is, _ := h.HTTPS(); is != nil && is.Kind == Company {
-		if certificate == "" && key == "" {
+		switch {
+		case certificate == "" && key == "":
 			certificate = is.PEM
+		case key == "": // renewed with the same key, which is the last thing kept
+			key = is.PEM[max(0, strings.LastIndex(is.PEM, "-----BEGIN ")):]
 		}
 		if address == "" {
 			if s, p := company(certificate, key, is.Name); p == nil {
@@ -84,7 +86,8 @@ func (h Home) HTTPSOf(kind, certificate, key, address string) (*HTTPS, *engine.P
 func company(certificate, key, address string) (*HTTPS, *engine.Problem) {
 	var certs []*x509.Certificate
 	var private *pem.Block
-	for rest := []byte(certificate + "\n" + key); ; {
+	// some editors of Windows begin a file with a mark that is not seen
+	for rest := []byte(strings.ReplaceAll(certificate+"\n"+key, "\ufeff", "")); ; {
 		var b *pem.Block
 		if b, rest = pem.Decode(rest); b == nil {
 			break
@@ -157,6 +160,8 @@ func nameIn(c *x509.Certificate, address string) (string, *engine.Problem) {
 	}
 	name, list := hostOf(address), strings.Join(names, ", ")
 	switch {
+	case strings.Contains(name, "*"): // copied from what the certificate is good for: nobody can go there
+		return "", engine.Fail("https_which", nil, "names", list)
 	case name != "" && c.VerifyHostname(name) != nil:
 		return "", engine.Fail("https_address", nil, "names", list)
 	case name != "":
@@ -268,7 +273,7 @@ func (h Home) HTTPS() (*HTTPS, error) {
 }
 
 // settleHTTPS keeps what is asked for the connection, or gives what was: with a certificate
-// of ours that is good.
+// of ours that is good. Nil: nobody ever asked.
 func (h Home) settleHTTPS(asked *HTTPS) (*HTTPS, error) {
 	is, err := h.HTTPS()
 	switch {
@@ -282,7 +287,7 @@ func (h Home) settleHTTPS(asked *HTTPS) (*HTTPS, error) {
 		if err := os.Remove(h.file(httpsFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, engine.Fail("cannot_write", err, "dir", string(h))
 		}
-		return nil, nil
+		return asked, nil
 	case asked.Kind == MadeOwn && is != nil && is.Kind == MadeOwn && is.good():
 		return is, nil
 	case asked.Kind == MadeOwn:
@@ -326,15 +331,22 @@ func (s *HTTPS) client() (*http.Client, error) {
 	}}}}, nil
 }
 
-// leads says whether a name is known in the network. One that is not leads nobody here; a
-// network that does not answer in time says nothing.
+// leads says whether a name leads to this computer: it may be unknown in the network, or be
+// of the address of before. A network that does not answer in time says nothing.
 var leads = func(ctx context.Context, name string) bool {
-	if _, err := netip.ParseAddr(name); err == nil {
-		return true
-	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	_, err := net.DefaultResolver.LookupHost(ctx, name)
-	var no *net.DNSError
-	return !errors.As(err, &no) || !no.IsNotFound
+	found, err := net.DefaultResolver.LookupHost(ctx, name)
+	if err != nil {
+		var no *net.DNSError
+		return !errors.As(err, &no) || !no.IsNotFound
+	}
+	mine, err := net.InterfaceAddrs()
+	return err != nil || slices.ContainsFunc(found, func(at string) bool {
+		ip := net.ParseIP(at)
+		return ip.IsLoopback() || slices.ContainsFunc(mine, func(a net.Addr) bool {
+			n, ok := a.(*net.IPNet)
+			return ok && n.IP.Equal(ip)
+		})
+	})
 }

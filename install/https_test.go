@@ -71,6 +71,7 @@ func TestTheCompanysCertificate(t *testing.T) {
 	for what, files := range map[string][2]string{
 		"two files": {leaf + between, key}, "one file": {leaf + between + key, ""}, "the other way round": {between + leaf, key},
 		"the key first": {key + leaf + between, ""}, "words around": {"Bag Attributes\r\n" + strings.ReplaceAll(leaf, "\n", "\r\n"), key}, "exchanged": {key, leaf},
+		"saved on Windows": {"\ufeff" + leaf + between, "\ufeff" + key},
 	} {
 		s, p := h.HTTPSOf("", files[0], files[1], "")
 		if p != nil {
@@ -101,7 +102,7 @@ func TestTheCompanysCertificate(t *testing.T) {
 		"https_key":      {{leaf, another, ""}},
 		"https_expired":  {{old, oldKey, ""}, {early, earlyKey, ""}},
 		"https_nameless": {{bare, bareKey, ""}, {bare, bareKey, "example"}},
-		"https_which":    {{many, manyKey, ""}, {any, anyKey, ""}},
+		"https_which":    {{many, manyKey, ""}, {any, anyKey, ""}, {any, anyKey, "*.example.com"}},
 		"https_address":  {{leaf, key, "other.example.com"}, {any, anyKey, "a.b.example.com"}, {any, anyKey, "10.0.0.12"}, {leaf, key, "ht tp://%"}},
 	} {
 		for i, x := range all {
@@ -179,7 +180,19 @@ func TestTheConnectionStaysAsItWas(t *testing.T) {
 	if s := keep("", next, nextKey, ""); s.PEM == theirs.PEM || s.Name != "data.example.com" {
 		t.Errorf("only the certificate was to change: %+v", s)
 	}
+	pair, _ := tls.X509KeyPair([]byte(next), []byte(nextKey))
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(3), DNSNames: []string{"*.example.com"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(1, 0, 0)}, pair.Leaf, pair.Leaf.PublicKey, pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	if s := keep("", renewed, "", ""); !strings.HasPrefix(s.PEM, renewed) || strings.Count(s.PEM, "BEGIN CERTIFICATE") != 1 || s.Name != "data.example.com" {
+		t.Errorf("the key was the same, and was there: %+v", s)
+	}
 	alone, _, aloneKey := signed(t, nil)
+	if _, p := h.HTTPSOf("", alone, "", ""); p == nil || p.Code != "https_key" {
+		t.Errorf("the key kept is of another: %v", p)
+	}
 	if s := keep("", alone, aloneKey, ""); s.Name != "tabularia.example.com" {
 		t.Errorf("not good for the address of before, and it has its own: %+v", s)
 	}
@@ -235,6 +248,18 @@ func TestTheCertificateMadeHere(t *testing.T) {
 	}
 }
 
+// A name may be there and lead to the address of before, or to the company's web site.
+func TestWhereTheNameLeads(t *testing.T) {
+	for name, want := range map[string]bool{"localhost": true, "127.0.0.1": true, "192.0.2.1": false} {
+		if leads(t.Context(), name) != want {
+			t.Errorf("%s: %v", name, !want)
+		}
+	}
+	if ip := lan(); ip != "" && !leads(t.Context(), ip) {
+		t.Errorf("%s is of this computer", ip)
+	}
+}
+
 // The key reaches the container, and is not in what Docker shows of it.
 func TestTheWayInIsEncrypted(t *testing.T) {
 	n := withNeighbour(t, awake)
@@ -279,6 +304,12 @@ func TestTheWayInIsEncrypted(t *testing.T) {
 			t.Errorf("it was made again: %v", err)
 		}
 	}
+	kept, _ := os.ReadFile(h.file(httpsFile))
+	os.Remove(h.file(httpsFile))
+	if _, err := shareIt(t, h); codeOf(err) != "https_lost" {
+		t.Errorf("in clear by itself: %v", err)
+	}
+	os.WriteFile(h.file(httpsFile), kept, 0o600)
 	leaf, _, key := signed(t, func(c *x509.Certificate) { c.NotAfter = time.Now().Add(72 * time.Hour) })
 	theirs, p := h.HTTPSOf("", leaf, key, "")
 	if p != nil {

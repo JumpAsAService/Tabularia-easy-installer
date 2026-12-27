@@ -81,6 +81,9 @@ func TestWordsThatMeanNothing(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "tabularia", "keys.json")); err != nil {
 		t.Error("another installation was removed")
 	}
+	if code, out := main(t, "install", "--yes", "--https", "on"); code != 2 || !strings.Contains(out, "share") {
+		t.Errorf("%d %s", code, out) // it would seem to be encrypted
+	}
 	if code, _ := main(t, "--lang", "en", "instal"); code != 2 {
 		t.Errorf("a command that does not exist ended with %d", code)
 	}

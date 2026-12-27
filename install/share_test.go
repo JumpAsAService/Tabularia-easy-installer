@@ -404,7 +404,7 @@ func TestThePagesOfTheContainer(t *testing.T) {
 				t.Errorf("something was left to fill in:\n%s", s)
 			}
 			// the last: with one name for both, going back in clear nobody could sign in
-			if in := regexp.MustCompile(`(?m)^\s*(tls /tls|http_redirect|header_down Set-Cookie \^tab_token= tab_token_https=)`).FindAllString(s, -1); len(in) != map[bool]int{true: 3}[https] {
+			if in := regexp.MustCompile(`(?m)^\s*(tls /tls|http_redirect|header_down Set-Cookie "\^\(tab_token\|tab_share\)=" "\$\{1\}_https=")`).FindAllString(s, -1); len(in) != map[bool]int{true: 3}[https] {
 				t.Errorf("https %v: %q", https, in)
 			}
 		}

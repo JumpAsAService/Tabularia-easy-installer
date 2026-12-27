@@ -113,14 +113,16 @@ connection (https)** or on a server:
       tabularia-installer share --certificate tabularia.crt --key tabularia.key
 
   If the certificate is good for more than one name, add `--address tabularia.example.com`. When it is about to end,
-  give the new one in the same way.
+  give the new one in the same way; if its key is the same, the certificate alone will do.
 - **With a certificate made here.** Nothing to ask for, but the browsers do not know it: the first time, and now and
   then after that, each colleague is warned and has to choose to go on. Some companies do not allow it.
 
       tabularia-installer share --https on
 
-The port stays the same, and whoever uses the old `http://` address is sent to the encrypted one. `--https off` goes
-back.
+The port stays the same, and whoever uses the old `http://` address is sent to the encrypted one. With the company's
+certificate send your colleagues the new address: from the old one, with the numbers, their browser warns them.
+`--https off` goes back. Then too the address is another; if it does not open for somebody, they have to clear their
+browser's cache, which remembers the encrypted one.
 
 ## Tomorrow
 

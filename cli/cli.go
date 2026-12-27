@@ -97,6 +97,9 @@ func Main(args []string) int {
 		command = "version"
 	case help:
 		command = "help"
+	case command != "share" && *https+*certificate+*key+*address != "": // they would seem to count
+		fmt.Fprintln(os.Stderr, "--https: "+a.w.T("cli.opt_https"))
+		return 2
 	}
 	if *file != "" {
 		if a.opts.Extras, err = install.ReadExtras(*file); err != nil {
@@ -167,7 +170,13 @@ func Main(args []string) int {
 			}
 			return code
 		}
-		return a.operate(ctx, a.w.T("ui.share"), install.ShareSteps(a.opts.Name, a.home, how), a.shared)
+		was, _ := a.home.HTTPS()
+		return a.operate(ctx, a.w.T("ui.share"), install.ShareSteps(a.opts.Name, a.home, how), func(p palette) {
+			a.shared(p)
+			if was != nil && how != nil && how.Kind == install.InClear {
+				a.say("%s\n\n", indent(wrap(a.w.T("ui.https_back"), a.width()-6), 4))
+			}
+		})
 	case "unshare":
 		return a.operate(ctx, a.w.T("ui.share"), install.UnshareSteps(a.opts.Name, a.home), func(p palette) {
 			st, _ := a.home.State()

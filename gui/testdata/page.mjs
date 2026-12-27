@@ -272,6 +272,31 @@ const stories = {
     await p.tell({ kind: 'plan', at: new Date(0).toISOString(), steps: [{ id: 'share' }] }, { kind: 'finish' })
     assert(!p.sees(T['ui.https_company_about']), 'it is done with, and closed')
   },
+  async 'what was chosen for the connection is not forgotten when letting them in fails'() {
+    const p = await open({ status: running, options: { https: { kind: 'off' } } })
+    p.find('#https-on').checked = true
+    await p.find('#https-on').do('change')
+    const fails = [{ kind: 'plan', at: new Date(0).toISOString(), steps: [{ id: 'door' }, { id: 'share', needs: ['door'] }] }, { kind: 'start', step: 'door' }, { kind: 'failed', step: 'door', problem: { code: 'share_asleep' } }, { kind: 'finish', problem: { code: 'share_asleep' } }]
+    for (let i = 0; i < 2; i++) {
+      await p.find('#team').do('change')
+      assert.deepEqual(p.server.posted.at(-1)[1].https, { kind: 'on' })
+      await p.tell(...fails)
+    }
+  },
+  async 'the switch asks for nothing that was not chosen: the page may be older than the connection'() {
+    const p = await open({ status: running, options: { https: { kind: 'off' } } })
+    await p.find('#team').do('change')
+    const [, order] = p.server.posted.at(-1)
+    assert(order.action === 'share' && !('https' in order), JSON.stringify(order))
+  },
+  async 'going back in clear, what the colleagues have to do is said before'() {
+    const shared = { url: 'https://10.0.0.12:8085', port: 8085, https: 'on', tell: ['ui.share_own'] }
+    const p = await open({ status: { ...running, shared }, options: { https: { kind: 'on' } } })
+    assert(p.panel.textContent.includes(T['ui.https_moves']) && !p.panel.textContent.includes(T['ui.https_back']))
+    p.find('#https-off').checked = true
+    await p.find('#https-off').do('change')
+    assert(p.panel.textContent.includes(T['ui.https_back']))
+  },
   async 'what keeps the colleagues out is said before the rest'() {
     const shared = { url: 'https://a.example.com:8085', port: 8085, ip: '10.0.0.12', name: 'a.example.com', https: 'company', until: '2027-01-02T00:00:00Z', lost: true, wrong: ['ui.share_astray'], tell: ['ui.share_company'] }
     const p = await open({ status: { ...running, shared }, options: { https: { kind: 'company', name: 'a.example.com' } } })

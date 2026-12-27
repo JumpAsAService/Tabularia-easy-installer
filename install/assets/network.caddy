@@ -44,12 +44,12 @@
 			transport http {
 				network_proxy none
 			}
-			# the session has another name here: a browser does not let a page in clear replace the
-			# cookie of an encrypted one, and going back nobody could sign in. What was signed in
-			# in clear does not count
-			#https header_down Set-Cookie ^tab_token= tab_token_https=
-			#https header_up Cookie "(^|; )tab_token=[^;]*" ""
-			#https header_up Cookie "(^|; )tab_token_https=" "${1}tab_token="
+			# the session, and that of a link with a password, have another name here: a browser does
+			# not let a page in clear replace the cookie of an encrypted one, and going back nobody
+			# could sign in. What was signed in in clear does not count
+			#https header_down Set-Cookie "^(tab_token|tab_share)=" "${1}_https="
+			#https header_up Cookie "(^|; )(tab_token|tab_share)=[^;]*" ""
+			#https header_up Cookie "(^|; )(tab_token|tab_share)_https=" "${1}${2}="
 			# the door is up and what is behind it is not. Tabularia's own 502 have something to say
 			@silent {
 				status 502

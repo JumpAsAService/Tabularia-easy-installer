@@ -38,7 +38,7 @@ type Shared struct {
 	IP    string    `json:"ip,omitempty"`    // of this computer in that network
 	HTTPS string    `json:"https,omitempty"` // MadeOwn or Company; empty: in clear
 	Name  string    `json:"name,omitempty"`  // the one in the company's certificate
-	Lost  bool      `json:"lost,omitempty"`  // nobody in the network knows that name yet
+	Lost  bool      `json:"lost,omitempty"`  // in the network that name does not lead here
 	Until time.Time `json:"until,omitzero"`  // when the certificate ends
 	Wrong []string  `json:"wrong,omitempty"` // what keeps them out, or is about to: the names of the sentences
 	Tell  []string  `json:"tell"`            // and what whoever lets them in has to know
@@ -88,7 +88,7 @@ func (s *Shared) say() {
 			s.Wrong = append(s.Wrong, "ui.share_ends")
 		}
 		s.Tell = append(s.Tell, "ui.share_company")
-		if s.IP != "" && !s.Lost {
+		if s.IP != "" {
 			s.Tell = append(s.Tell, "ui.share_name")
 		}
 	case MadeOwn:
@@ -245,6 +245,9 @@ func share(ctx context.Context, name string, h Home, https *HTTPS, r *engine.Rep
 	}
 	if is != nil && !is.shares() {
 		return 0, engine.Fail("share_taken", nil, "name", shareName(name))
+	}
+	if https == nil && is != nil && is.Config.Labels[httpsLabel] != "" { // its file went away: never in clear by itself
+		return 0, engine.Fail("https_lost", nil)
 	}
 	image, config := shareImage(), shareConfig(name, st.Lang, https.on())
 	port := st.Network
