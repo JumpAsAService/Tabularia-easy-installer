@@ -376,7 +376,7 @@ func SaveSteps(name string, h Home, file string) []engine.Step {
 			return engine.Msg{}, err
 		}
 		saved, err := h.save(ctx, st, node.ID, to, r)
-		if ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil { // stopped later than that, the copy is there
 			return engine.Msg{}, ctx.Err()
 		}
 		if p := (*engine.Problem)(nil); errors.As(err, &p) {
@@ -418,7 +418,7 @@ func (h Home) save(ctx context.Context, st *State, node, to string, r *engine.Re
 	if err != nil {
 		return nil, err
 	}
-	if extras, err = k.withPassword(ctx, extras); err != nil {
+	if extras, err = k.withPassword(ctx, st.given(extras)); err != nil {
 		return nil, err
 	}
 

@@ -113,7 +113,7 @@ function follow(action) {
   const mine = fresh(action)
   picked = null // the drawing may be another
   if (['share', 'unshare'].includes(action)) way = mine
-  else run = Object.assign(mine, { wasThere: S.status.phase === 'running' })
+  else run = Object.assign(mine, { wasThere: S.status.phase === 'running', from: action === 'install' && S.copies.from }) // the copy it installs from
   listen(mine)
   render()
 }
@@ -213,7 +213,7 @@ async function look(quiet) {
 }
 async function act(action, more = {}) {
   const r = await call('/api/run', { action, lang: S.lang, ...more })
-  if (r.ok) { redo = adding = copying = false; refused = null; const from = more.from ?? S.status.from; follow(action); run && (run.from = action === 'install' && from) }
+  if (r.ok) { redo = adding = copying = false; refused = null; const from = more.from ?? (S.status.from || run?.from); follow(action); run && (run.from = action === 'install' && from) }
   else if (r.data?.from) { refused = r.data.from; copying = true; run = null; await refresh() } // that copy will not do: another may
   else if (r.status === 409) { await refresh(); if (S.running) follow(S.action) } // begun from another tab
   else if (action === 'needs') recheck() // it is there by now
@@ -670,7 +670,7 @@ const local = () => `http://localhost:${S.options.port}`
 
 /** What to do first, how to find it tomorrow, and that nothing here has to stay open. */
 function whatNext() {
-  const first = S.copies.from && (!run || run.action === 'install') ? 'ui.first_copy' : { ready: 'ui.first_tour', loading: 'ui.first_soon' }[S.status.samples] ?? 'ui.first_empty'
+  const first = (run ? run.from && !run.wasThere : S.copies.from) ? 'ui.first_copy' : { ready: 'ui.first_tour', loading: 'ui.first_soon' }[S.status.samples] ?? 'ui.first_empty'
   const newly = run ? run.action === 'install' && !run.wasThere : S.action === 'install' // the days after they know
   return h('dl.next', {}, [(newly || S.status.samples === 'loading') && ['ui.first', first], ['ui.tomorrow', S.desktop ? 'ui.tomorrow_desktop' : 'ui.tomorrow_engine'], ['ui.this_page', 'ui.this_page_closes']]
     .filter(Boolean).map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how, { url: local() }))]).flat())
@@ -923,7 +923,8 @@ const views = {
 
   failed() {
     const p = run.end.problem, again = run.action
-    const from = again === 'install' && (run.from || S.status.from)
+    const back = run.steps.get('refill') // once it is done, the copy is not asked for again
+    const from = again === 'install' && ((back && back.state !== 'done' && run.from) || S.status.from)
     const usable = S.status.phase === 'running' && ['install', 'upgrade', 'save'].includes(again) // the sample data is missing, or the version is the one of before
     const mine = p.code === 'samples_sign_in' ? today(() => t('ui.extras_password_mine')) : null
     const go = button(usable && !mine ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), async () => {
@@ -935,7 +936,7 @@ const views = {
     return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)),
       again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), mine?.el, go, other, ...(mine ? [link(S.status.url)] : usable ? access() : []), // the password kept here is the old one
       again === 'upgrade' && saved(), details(p) || (p.code !== 'stopped' && help()),
-      command(`${S.program} ${again}${flags()}`)]
+      command(`${S.program} ${again}${from ? ` --from "${from}"` : ''}${flags()}`)]
   },
 
   docker() {
@@ -1115,7 +1116,7 @@ setInterval(() => { if (run && !run.end && !lost) later() }, 1000)
 await refresh()
 if (S) {
   // why it stopped is not lost with the tab, until it is put right
-  if (S.running || (S.failed && (S.status.phase === 'partial' || (S.action === 'upgrade' && S.status.upgrade)))) follow(S.action)
+  if (S.running || (S.failed && (S.status.phase === 'partial' || (S.action === 'upgrade' && S.status.upgrade) || (S.action === 'install' && S.copies.from && startable())))) follow(S.action)
   if (!run) {
     if (S.status.phase !== 'absent') keys = (await call('/api/keys')).data
     render()

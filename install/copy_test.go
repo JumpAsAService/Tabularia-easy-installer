@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -373,9 +372,7 @@ func TestTheTarIsSifted(t *testing.T) {
 
 // The folders of the node, with a docker that runs the commands here.
 func TestTheFoldersOfTheNode(t *testing.T) {
-	if out, _ := exec.Command("cp", "--help").Output(); !strings.Contains(string(out), "none-fail") {
-		t.Skip("another cp")
-	}
+	copiesAsTheNode(t)
 	asked := pretend(t, `[ "$1" = exec ] || exit 1; shift
 while :; do case "$1" in -i) shift;; --env) export "$2"; shift 2;; *) break;; esac; done; shift
 [ "$1" = pkill ] && exit 1
@@ -434,7 +431,7 @@ exec "$@"
 	if left, _ := filepath.Glob(filepath.Join(root, ".*")); len(left) > 0 || string(must(os.ReadFile(filepath.Join(d.from, "first")))) != "the first" {
 		t.Errorf("%v is left", left)
 	}
-	if all := string(must(os.ReadFile(asked))); strings.Contains(all, "prune") {
+	if all := string(must(os.ReadFile(asked))); strings.Contains(all, " prune") {
 		t.Error(all)
 	}
 }

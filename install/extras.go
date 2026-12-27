@@ -528,6 +528,19 @@ func (st *State) pending(has, now Extras) (out []string) {
 	return out
 }
 
+// given are the components without those that Tabularia does not have yet. The other servers
+// come after the first.
+func (st *State) given(x Extras) Extras {
+	x = maps.Clone(x)
+	for _, id := range st.Pending {
+		delete(x, id)
+	}
+	if !x.has(ClickHouse) {
+		delete(x, Servers)
+	}
+	return x
+}
+
 // kept are the components a new cluster gets again: what was connected in the one before
 // is gone with it, and its secrets were forgotten.
 func (x Extras) kept() Extras {

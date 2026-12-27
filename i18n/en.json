@@ -450,6 +450,8 @@
   "problem.copy_newer.fix": "It is of Tabularia {here}, and this installer carries {version}. Download the latest installer, then start from the copy.",
   "problem.copy_live.title": "There is already a Tabularia here",
   "problem.copy_live.fix": "A copy never takes the place of what is there. If you need what is in it, save a copy first; then uninstall it and start from the copy you want.",
+  "problem.copy_back.title": "The data of this copy is here already",
+  "problem.copy_back.fix": "If the installation stopped, go on without naming the copy. If you want to go back to how it was then, save a copy of now, uninstall, and start from this one.",
   "problem.copy_asleep.title": "Tabularia is stopped",
   "problem.copy_asleep.fix": "To save a copy it must be running. Start it, then try again.",
   "problem.copy_space.title": "There is no room for the copy",

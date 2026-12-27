@@ -450,6 +450,8 @@
   "problem.copy_newer.fix": "È di Tabularia {here}, e questo installer porta la {version}. Scarica l'ultimo installer, poi riparti dalla copia.",
   "problem.copy_live.title": "Qui c'è già una Tabularia",
   "problem.copy_live.fix": "Una copia non prende mai il posto di quello che c'è. Se ti serve quello che contiene, prima salvane una copia; poi disinstallala e riparti dalla copia che vuoi.",
+  "problem.copy_back.title": "I dati di questa copia sono già qui",
+  "problem.copy_back.fix": "Se l'installazione si è fermata, continua senza indicare la copia. Se invece vuoi tornare a com'era allora, salva una copia di adesso, disinstalla e riparti da questa.",
   "problem.copy_asleep.title": "Tabularia è ferma",
   "problem.copy_asleep.fix": "Per salvare una copia deve essere accesa. Avviala, poi riprova.",
   "problem.copy_space.title": "Non c'è spazio per la copia",
