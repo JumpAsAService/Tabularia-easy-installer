@@ -49,7 +49,10 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	}
 	st, stErr := h.State()
 	node, nodeErr := inspect(ctx, nodeName(o.Name))
-	mine := nodeErr == nil && st.owns(node)
+	mine := false
+	if nodeErr == nil && node != nil {
+		mine, nodeErr = st.has(ctx, node)
+	}
 	// what an installation needed to be made it may not need to go on: the images and the
 	// room they take are there, most likely, and what is really missing will say so
 	there := mine && st.Making == 0 && !o.Upgrade

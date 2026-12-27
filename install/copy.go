@@ -447,10 +447,10 @@ func (h Home) save(ctx context.Context, st *State, node, to string, r *engine.Re
 		want += n
 	}
 	dir := filepath.Dir(to)
+	takeAway(dir, st.unfinished()) // of a program that was killed: this one has the lock
 	if err := room(dir, want); err != nil {
 		return nil, err
 	}
-	takeAway(dir, st.unfinished()) // of a program that was killed: this one has the lock
 
 	if len(held) > 0 {
 		all := path.Dir(held[0].to)

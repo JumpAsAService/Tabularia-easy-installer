@@ -1,6 +1,8 @@
 package install
 
 import (
+	"archive/tar"
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -160,6 +162,26 @@ func TestWhereDockerIs(t *testing.T) {
 	}
 }
 
+// volumes is what docker copies out of a node that has, or has not yet, volumes of Kubernetes.
+func volumes(t *testing.T, names ...string) string {
+	t.Helper()
+	if len(names) == 0 {
+		return `cp) echo "Error response from daemon: Could not find the file /var/local-path-provisioner in container def" >&2; exit 1;; `
+	}
+	file := filepath.Join(t.TempDir(), "volumes.tar")
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	for _, n := range append([]string{""}, names...) {
+		if err := w.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "local-path-provisioner/" + n, Mode: 0o755}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(w.Close(), os.WriteFile(file, b.Bytes(), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	return "cp) cat '" + file + "';; "
+}
+
 // A cluster somebody else gave the same name to is never taken for ours: ours is deleted
 // and made again when it was left half way.
 func TestAClusterOfSomebodyElse(t *testing.T) {
@@ -171,7 +193,9 @@ func TestAClusterOfSomebodyElse(t *testing.T) {
 	}{
 		"finished":               {State{NodeID: "abc"}, node("abc", "18080"), true},
 		"finished, another now":  {State{NodeID: "abc"}, node("def", "18080"), false},
-		"half made":              {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(2*time.Second)), true},
+		"half made":              {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(2*time.Second)) + volumes(t), true},
+		"half made, no volume":   {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(2*time.Second)) + volumes(t, "x/"), true},
+		"another's, at once":     {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(2*time.Minute)) + volumes(t, "pvc-1_tabularia_db/"), false},
 		"half made, another now": {State{Making: 18080, Begun: now}, nodeOf("def", "9999", now.Add(2*time.Second)), false},
 		// Docker went away before it made ours. Everybody is given the same name and port
 		"never made, another's since":  {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(time.Hour)), false},
@@ -195,7 +219,15 @@ func TestAClusterOfSomebodyElse(t *testing.T) {
 			t.Errorf("%s: making: %v", name, err)
 		}
 		// uninstalling takes our files, when they are all there is of ours
-		err := engine.Run(context.Background(), RemoveSteps("test", h), func(engine.Event) {})
+		said := ""
+		err := engine.Run(context.Background(), RemoveSteps("test", h), func(e engine.Event) {
+			if e.Step == "remove" && e.Msg != nil {
+				said = e.Msg.Key
+			}
+		})
+		if err == nil && said != "done.remove_nothing" {
+			t.Errorf("%s: it says %q", name, said)
+		}
 		if left := codeOf(err) == whose; left != (x.st.NodeID != "") {
 			t.Errorf("%s: uninstalling: %v", name, err)
 		}
@@ -710,8 +742,8 @@ func TestAClusterWithoutItsFirstNode(t *testing.T) {
 func TestWhatElseIsInTheFolder(t *testing.T) {
 	pretend(t, by(goodInfo, node("abc", "18080"), `ps|rm) :;; `))
 	h := remember(t, State{NodeID: "abc"})
-	ours := []string{"backups/1.5.4-20270101-101010.dump", "backups/keys-20270101-101010.json", "backups/.new-1", "cache/discovery/x.json"}
-	theirs := []string{"backups/all.tabularia", "backups/photos.zip", "notes.txt"}
+	ours := []string{"backups/1.5.4-20270101-101010.dump", "backups/keys-20270101-101010.json", "backups/.new-1", "cache/discovery/x.json", "cache/http/x"}
+	theirs := []string{"backups/all.tabularia", "backups/photos.zip", "backups/accounting.dump", "backups/keys-mine.json", "backups/.new-mine", "cache/mine.txt", "notes.txt"}
 	for _, f := range append(ours, theirs...) {
 		if err := errors.Join(os.MkdirAll(filepath.Dir(h.file(f)), 0o700), os.WriteFile(h.file(f), nil, 0o600)); err != nil {
 			t.Fatal(err)
@@ -732,6 +764,29 @@ func TestWhatElseIsInTheFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(h.file("state.json")); err == nil {
 		t.Error("the installation is still there")
+	}
+}
+
+// Uninstalling takes the copy that was left half written, and no other.
+func TestTheCopyLeftHalfWritten(t *testing.T) {
+	pretend(t, by(goodInfo, noNode, `ps|rm) :;; `))
+	t.Setenv("TABULARIA_INSTALLER_HOME", t.TempDir())
+	h := remember(t, State{NodeID: "0123456789abcdef"})
+	dir, err := CopiesDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{".new-test.0123456789ab.77", ".new-test.fedcba987654.77", "x.tabularia"} {
+		if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, f), nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Run(t.Context(), h, RemoveSteps("test", h), func(engine.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	left, _ := os.ReadDir(dir)
+	if len(left) != 2 || left[0].Name() != ".new-test.fedcba987654.77" || left[1].Name() != "x.tabularia" {
+		t.Errorf("%v", left)
 	}
 }
 

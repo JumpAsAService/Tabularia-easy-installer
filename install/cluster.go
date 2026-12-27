@@ -72,7 +72,9 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	if node, err := inspect(ctx, nodeName(o.Name)); err != nil {
 		return err
 	} else if node != nil {
-		if !st.owns(node) {
+		if mine, err := st.has(ctx, node); err != nil {
+			return err
+		} else if !mine {
 			return notOurs(o.Name, node)
 		}
 		if st.Making == 0 { // it was finished once, so there may be data in it

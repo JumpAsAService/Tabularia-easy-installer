@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -152,7 +153,12 @@ func ours(ctx context.Context, name string, h Home) (*State, *container, error) 
 	if err != nil {
 		return nil, nil, trouble(ctx, err)
 	}
-	if node != nil && !st.owns(node) {
+	if node == nil {
+		return st, nil, nil
+	}
+	if mine, err := st.has(ctx, node); err != nil {
+		return nil, nil, trouble(ctx, err)
+	} else if !mine {
 		return nil, nil, notOurs(name, node)
 	}
 	return st, node, nil
@@ -258,8 +264,9 @@ func RemoveSteps(name string, h Home) []engine.Step {
 	return []engine.Step{
 		{ID: "remove", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 			st, node, err := ours(ctx, name, h)
+			never := err == nil && node == nil && st.NodeID == ""
 			if is, _ := h.State(); err != nil && is != nil && is.NodeID == "" && slices.Contains([]string{"cluster_not_ours", "installed_by_other"}, engine.AsProblem(err).Code) {
-				err = nil // ours never came to be: only its files are left, and that cluster stays
+				err, never = nil, true // ours never came to be: only its files are left, and that cluster stays
 				if is.Base != "" {
 					docker(ctx, "image", "rm", is.Base) // Docker refuses if that one uses it
 				}
@@ -284,12 +291,20 @@ func RemoveSteps(name string, h Home) []engine.Step {
 			if st != nil && st.Base != "" { // almost 1 GB: Docker refuses if another cluster uses it
 				docker(ctx, "image", "rm", st.Base)
 			}
+			if never {
+				return engine.M("done.remove_nothing"), nil
+			}
 			if x, _ := h.Extras(); x.has(Storage) {
 				return engine.M("done.remove_storage", "name", name, "bucket", x.one(Storage)["bucket"]), nil
 			}
 			return engine.M("done.remove", "name", name), nil
 		}},
 		{ID: "files", Needs: []string{"remove"}, Do: func(context.Context, *engine.Reporter) (engine.Msg, error) {
+			if st, _ := h.State(); st != nil && st.NodeID != "" { // a copy that was being made when a program was killed
+				if dir, err := CopiesDir(); err == nil {
+					takeAway(dir, st.unfinished())
+				}
+			}
 			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", extrasFile, httpsFile, "state.json"} {
 				if err := os.Remove(h.file(f)); err != nil && !os.IsNotExist(err) {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
@@ -297,10 +312,12 @@ func RemoveSteps(name string, h Home) []engine.Step {
 			}
 			// the copies made before the upgrades are of no use without the keys. Not a copy of
 			// everything, or another file, that the person put there
-			if err := errors.Join(takeAway(h.backups(), "*.dump", "keys-*.json"), os.RemoveAll(h.cache())); err != nil {
+			if err := errors.Join(takeAway(h.backups(), "[0-9]*-????????-??????.dump", "keys-????????-??????.json"),
+				os.RemoveAll(filepath.Join(h.cache(), "discovery")), os.RemoveAll(filepath.Join(h.cache(), "http"))); err != nil {
 				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 			}
 			h.tidy()
+			os.Remove(h.cache())
 			os.Remove(h.backups())
 			os.Remove(string(h)) // only if nothing else was put there
 			return engine.M("done.files"), nil

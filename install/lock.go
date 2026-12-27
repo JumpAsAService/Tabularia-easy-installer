@@ -64,7 +64,7 @@ func (h Home) PageFile() string { return h.beside(".page") }
 // the keys or the database. Docker's installer goes too, once it has done its work. Only who has the lock may do it.
 func (h Home) tidy() {
 	for _, dir := range []string{string(h), h.backups()} {
-		takeAway(dir, ".new-*")
+		takeAway(dir, ".new-[0-9]*") // as os.CreateTemp calls them
 	}
 	if DesktopURL() != "" && findDocker() == nil {
 		file := desktopFile()

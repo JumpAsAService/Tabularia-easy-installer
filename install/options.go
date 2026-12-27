@@ -5,6 +5,7 @@ package install
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"embed"
 	"encoding/base64"
@@ -182,6 +183,17 @@ func (st *State) owns(node *container) bool {
 		return node.door() == st.Making && age >= 0 && age < atOnce
 	}
 	return st.NodeID != "" && node.ID == st.NodeID
+}
+
+// has is owns, for who is about to delete the node: one left half made has no data in it yet.
+// If there are, it is the whole Tabularia of another user, with the port everybody is given,
+// installed in the minutes after ours was interrupted.
+func (st *State) has(ctx context.Context, node *container) (bool, error) {
+	if !st.owns(node) || st.Making == 0 {
+		return st.owns(node), nil
+	}
+	data, err := hasData(ctx, node.ID)
+	return err == nil && !data, err
 }
 
 // atOnce is longer than Docker ever takes from being asked for a node to having it.

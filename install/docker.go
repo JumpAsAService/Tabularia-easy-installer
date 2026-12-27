@@ -1,6 +1,7 @@
 package install
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
@@ -402,6 +403,43 @@ func trouble(ctx context.Context, err error) *engine.Problem {
 		return p
 	}
 	return engine.Fail("docker_stopped", err)
+}
+
+// hasData looks for volumes of Kubernetes in a node, running or not.
+func hasData(ctx context.Context, node string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel() // it would go on with all that is in the volumes: the first name is enough
+	cmd := exec.CommandContext(ctx, "docker", "cp", node+":/var/local-path-provisioner", "-")
+	var said bytes.Buffer
+	cmd.Stderr, cmd.WaitDelay = &said, 2*time.Second
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return false, err
+	}
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	files := tar.NewReader(out)
+	var f *tar.Header
+	for err == nil {
+		if f, err = files.Next(); err == nil && strings.Contains(f.Name, "/pvc-") {
+			cancel()
+			cmd.Wait()
+			return true, nil
+		}
+	}
+	io.Copy(io.Discard, out)
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	if err := errors.Join(cmd.Wait(), err); err != nil {
+		low := strings.ToLower(said.String())
+		if strings.Contains(low, "could not find the file") || strings.Contains(low, "no such container:path") {
+			return false, nil // the folder comes with the first volume
+		}
+		return false, fmt.Errorf("docker cp: %w %s", err, strings.TrimSpace(said.String()))
+	}
+	return false, nil
 }
 
 func inspect(ctx context.Context, name string) (*container, error) {
