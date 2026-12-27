@@ -437,7 +437,7 @@ func TestCopiesFromTheTerminal(t *testing.T) {
 	if code, out := main(t, "save", "--lang", "en"); code != 1 || !strings.Contains(out, "is stopped") || !strings.Contains(out, " start\n") {
 		t.Errorf("%d %s", code, out)
 	}
-	if _, out := main(t, "status", "--lang", "en"); !strings.Contains(out, "No copy has been saved yet") {
+	if _, out := main(t, "status", "--lang", "en"); !strings.Contains(out, "No copy has been saved from here yet") {
 		t.Error(out)
 	}
 	if code, out := main(t, "save", "--json"); code != 1 || !strings.Contains(out, `"copy_asleep"`) {
@@ -464,9 +464,17 @@ func TestWhatIsMissingIsAccepted(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "asked")); err == nil || code != 1 || !strings.Contains(out, "--accept-needs") || !strings.Contains(out, "usermod") {
 		t.Errorf("%d %v %s", code, err, out)
 	}
-	file := aCopy(t) // and a copy to start from is not lost on the way
-	if code, out := main(t, "install", "--from", file, "--plain", "--lang", "en"); code != 1 || !strings.Contains(out, ` install --from "`+file+`" --accept-needs`) {
-		t.Errorf("%d %s", code, out)
+	if _, out := main(t, "install", "--plain", "--email", "ada@example.com", "--port", "18099", "--samples", "none", "--clickhouse", "cluster", "--lang", "en"); !strings.Contains(out, " install --clickhouse cluster --email ada@example.com --port 18099 --samples none --accept-needs\n") {
+		t.Errorf("the answers given are not repeated: %s", out)
+	}
+	// and a copy to start from is not lost on the way, also where a Tabularia was before
+	for _, state := range []string{"", finished} {
+		file := aCopy(t)
+		home(t, state)
+		t.Setenv("PATH", dir)
+		if code, out := main(t, "install", "--from", file, "--port", "18099", "--plain", "--lang", "en"); code != 1 || !strings.Contains(out, "usermod") || !strings.Contains(out, ` install --from "`+file+`" --port 18099 --accept-needs`) {
+			t.Errorf("%d %s", code, out)
+		}
 	}
 	if os.Geteuid() == 0 {
 		return

@@ -260,6 +260,7 @@ cluster it did not create. Podman, and a Docker on another computer, are recogni
   colleagues are let in from another address.
 - The passwords and the encryption key are in `keys.json`, which only you can read, in the folder that `status` shows.
 - The administrator and the port are chosen once. To change them, make a second installation with `--name`.
+- After a restart, or a start from a copy, the additional ClickHouse servers may take a minute more to answer.
 - `docker container prune` deletes a Tabularia that is stopped. If Docker loses the container, the installer starts
   again from empty only when asked: a button of its own, or `install --yes`.
 - What was on the computer before stays as it was: the other containers, images, volumes and clusters of Docker, your
@@ -381,8 +382,8 @@ On Linux, with Go 1.27 or later:
 [AGPL-3.0](LICENSE), as Tabularia. Contributions from outside need a written agreement first: open an issue before you
 write code.
 
-The program contains software of others, each under its own licence: all the texts are inside it, under «Licences» at
-the foot of the page and in `tabularia-installer licenses`, and here in [licenses/LICENSES.txt](licenses/LICENSES.txt).
+The program contains software of others, each under its own licence: all the texts are inside it, under «Licences» in
+the page (before installing, in **Advanced options**) and in `tabularia-installer licenses`, and here in [licenses/LICENSES.txt](licenses/LICENSES.txt).
 What it downloads while it installs, as Docker or the images of PostgreSQL and MinIO, keeps the licence of who makes it.
 
 [terms]: https://www.docker.com/legal/docker-subscription-service-agreement

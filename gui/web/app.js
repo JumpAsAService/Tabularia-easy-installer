@@ -945,7 +945,7 @@ const views = {
     const goesOn = p.code.startsWith('docker_') && !['docker_permission', 'docker_signout'].includes(p.code)
     const waits = p.code === 'docker_restart' ? null : goesOn ? h('p.wait', {}, icon('refresh-cw'), t('ui.docker_wait')) : button('primary.wide', 'refresh-cw', t('ui.recheck'), recheck)
     const back = (text) => button('quiet.wide', null, t(text), () => { opened = byHand = false; render() })
-    if (!missing) return [top, h('p', {}, remedy(p)), waits, details(p), help()]
+    if (!missing) return [top, h('p', {}, remedy(p)), waits, details(p) || help()]
     if (opened) return [heading('download', t('ui.needs_opened')), h('ol.steps', {}, h('li', {}, t('ui.docker_follow')), h('li', {}, t('ui.docker_open'))), waits, help(), back('ui.needs_reopen')]
 
     const orders = missing.map((n) => n.command).filter(Boolean).join('\n')
@@ -960,16 +960,16 @@ const views = {
     return [...(fell ? [heading(calm ? 'square' : 'triangle-alert', title(fell), calm ? 'dim' : 'bad'), h('p', {}, remedy(fell)), details(fell)] : [top, h('p', {}, t('ui.needs_about'))]),
       h('ul.needs', {}, missing.map((n) => h('li', {}, h('b', {}, t(`need.${n.id}`)), h('p', {}, t(`need.${n.id}.about`), n.bytes && ` ${t('ui.needs_size', { size: mb(n.bytes) })}`),
         n.terms && h('p', {}, t(`need.${n.id}.terms`), ' ', away(n.terms, t('ui.needs_terms'))), h('p', {}, t(`need.${n.id}.changes`))))),
-      exactly(fell?.code === 'need_admin'), h('p.small', {}, t('ui.needs_then')), help(),
+      exactly(fell?.code === 'need_admin'), h('p.small', {}, t('ui.needs_then')), !(fell && details(fell)) && help(),
       h('div.go', {}, h('div.field', {}, h('label.tick', {}, yes, t('ui.needs_accept'))), go, button('quiet.wide', null, t('ui.needs_mine'), () => { byHand = true; render() }))]
   },
 
   partial() {
     const from = S.status.from // the end of a copy was not reached
     if (S.status.phase === 'gone') return [heading('triangle-alert', title({ code: 'cluster_gone' }), 'warn'), h('p', {}, t('ui.gone_fix')), ...(from ? [button('primary.wide', 'play', t('ui.resume'), () => act('install')), button('plain.wide', 'archive', t('ui.from'), start)]
-      : [button('primary.wide', 'archive', t('ui.from'), start), button('plain.wide', 'play', t('ui.start_empty'), () => act('install'))]), saved(), h('details', {}, h('summary', {}, t('ui.details')), h('p.small', {}, t('ui.gone_other'))), removal()]
-    if (S.status.upgrade) return [heading('triangle-alert', t('ui.upgrade_partial'), 'warn'), h('p', {}, t('ui.upgrade_partial_fix')), button('primary.wide', 'play', t('ui.resume'), () => act('upgrade')), saved(), removal()]
-    return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, remedy({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), from ? button('quiet.wide', 'archive', t('ui.from'), start) : S.status.begun && change(), removal()]
+      : [button('primary.wide', 'archive', t('ui.from'), start), button('plain.wide', 'play', t('ui.start_empty'), () => act('install'))]), saved(), h('details', {}, h('summary', {}, t('ui.details')), h('p.small', {}, t('ui.gone_other'))), help(), removal()]
+    if (S.status.upgrade) return [heading('triangle-alert', t('ui.upgrade_partial'), 'warn'), h('p', {}, t('ui.upgrade_partial_fix')), button('primary.wide', 'play', t('ui.resume'), () => act('upgrade')), saved(), help(), removal()]
+    return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, remedy({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), from ? button('quiet.wide', 'archive', t('ui.from'), start) : S.status.begun && change(), help(), removal()]
   },
 
   /** It is over: the form here would make somebody install again with an Enter too many. */
@@ -982,7 +982,7 @@ const views = {
   },
 
   silent() {
-    return [heading('triangle-alert', t('ui.silent'), 'warn'), h('p', {}, t('ui.silent_fix')), ...halt('primary.wide'), facts()]
+    return [heading('triangle-alert', t('ui.silent'), 'warn'), h('p', {}, t('ui.silent_fix')), ...halt('primary.wide'), facts(), help()]
   },
 
   ready() {
@@ -1028,8 +1028,8 @@ function halt(look) {
 /** Everything in one file: what for, and the button. */
 function keep() {
   if (run?.action === 'save' && run.end) return null // it was just done
-  const c = S.status.copy
-  return h('section.keep', {}, h('p.small', {}, t('ui.save_about'), ' ', h('b', {}, c ? t('ui.save_last', { date: day(c.made) }) : t('ui.save_none'))),
+  const c = S.status.copy, outside = S.options.extras?.storage?.[0]
+  return h('section.keep', {}, h('p.small', {}, outside ? t('ui.save_about_outside', { bucket: outside.bucket }) : t('ui.save_about'), ' ', h('b', {}, c ? t('ui.save_last', { date: day(c.made) }) : t('ui.save_none'))),
     button('plain.wide', 'archive', t('ui.save'), () => act('save')))
 }
 /** The copy just saved: where it is, and what to do with it. */

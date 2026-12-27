@@ -30,7 +30,7 @@ func (a *app) provide(ctx context.Context) (code int, on bool) {
 		if a.yes || a.plain {
 			_, fix := w.Problem(engine.Fail("docker_missing", nil))
 			st, _ := a.home.State()
-			a.say("%s\n\n    %s\n\n%s\n\n", indent(w.T("cli.needs_with"), 2), a.command("install"+a.copyUnkept(ctx, st)+" --accept-needs"), indent(wrap(w.T("ui.needs_mine")+": "+fix, a.width()-4), 2))
+			a.say("%s\n\n    %s\n\n%s\n\n", indent(w.T("cli.needs_with"), 2), a.command("install"+a.given+a.copyUnkept(ctx, st)+" --accept-needs"), indent(wrap(w.T("ui.needs_mine")+": "+fix, a.width()-4), 2))
 			return 1, false
 		}
 		if !a.accepts(ctx) {
@@ -67,7 +67,7 @@ func (a *app) await(ctx context.Context) (code int, on bool) {
 		if desktopURL() == "" || a.plain || !slices.Contains([]string{"docker_missing", "docker_stopped"}, pr.Code) {
 			code = a.fail(pr)
 			st, _ := a.home.State()
-			a.say("  %s\n\n", a.w.T("cli.go_on", "command", a.command("install"+a.copyUnkept(ctx, st))))
+			a.say("  %s\n\n", a.w.T("cli.go_on", "command", a.command("install"+a.given+a.copyUnkept(ctx, st))))
 			return code, false
 		}
 		if first {

@@ -12,8 +12,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -47,6 +49,7 @@ type app struct {
 	from  string          // the copy to install from
 	usual string          // how long the run to come takes, when it is worth saying
 	said  install.Options // what was given on the command line, before anything was filled in
+	given string          // of it, the answers as they were written: an installation not begun remembers none
 	out   io.Writer
 }
 
@@ -85,6 +88,13 @@ func Main(args []string) int {
 	a.speak(a.lang)
 	a.opts.Password = os.Getenv("TABULARIA_ADMIN_PASSWORD")
 	a.said = a.opts
+	fs.Visit(func(f *flag.Flag) {
+		if slices.Contains([]string{"email", "port", "samples", "clickhouse"}, f.Name) {
+			a.given += " --" + f.Name + " " + f.Value.String()
+		} else if f.Name == "components" {
+			a.given += ` --components "` + f.Value.String() + `"`
+		}
+	})
 	if !term.IsTerminal(os.Stdout.Fd()) || !term.IsTerminal(os.Stdin.Fd()) || os.Getenv("TERM") == "dumb" {
 		a.plain = true
 	}
@@ -148,6 +158,9 @@ func Main(args []string) int {
 		a.speak(a.lang)
 	}
 
+	if a.from != "" {
+		a.given = "" // the port: copyUnkept says it
+	}
 	switch command {
 	case "":
 		return a.open(ctx)
@@ -414,7 +427,17 @@ func (a *app) speak(lang string) {
 
 // fromCopy installs from a copy, which has the answers in it.
 func (a *app) fromCopy(ctx context.Context) int {
-	o, p := install.FromCopy(ctx, install.Options{Name: a.opts.Name, Port: a.said.Port, Password: a.said.Password, Lang: a.opts.Lang}, a.home, a.from)
+	read := func() (install.Options, *engine.Problem) {
+		return install.FromCopy(ctx, install.Options{Name: a.opts.Name, Port: a.said.Port, Password: a.said.Password, Lang: a.opts.Lang}, a.home, a.from)
+	}
+	o, p := read()
+	if p != nil && p.Code == "docker_missing" { // there was a Tabularia, and only Docker can say whether it still is
+		a.opts.From, _ = filepath.Abs(a.from)
+		if code, on := a.provide(ctx); !on {
+			return code
+		}
+		o, p = read()
+	}
 	if p == nil {
 		p = o.Validate()["port"]
 	}
@@ -701,7 +724,11 @@ func (a *app) ready(p palette) {
 	if url == install.URL(st.Port) {
 		share = indent(w.T("cli.share_with", "command", a.command("share")), 4)
 	}
-	notes := []string{w.T("ui.save_about") + " " + w.T("cli.save_with", "command", a.command("save")), w.T("ui.facts", "node", a.home.Node()), more}
+	about := w.T("ui.save_about")
+	if x, _ := a.home.Extras(); len(x[install.Storage]) > 0 {
+		about = w.T("ui.save_about_outside", "bucket", x[install.Storage][0]["bucket"])
+	}
+	notes := []string{about + " " + w.T("cli.save_with", "command", a.command("save")), w.T("ui.facts", "node", a.home.Node()), more}
 	if screen() {
 		notes = append([]string{w.T("ui.tomorrow") + ": " + w.T(tomorrow, "url", install.URL(st.Port))}, notes...)
 	} else if share != "" { // on a server that address opens for nobody: this comes first

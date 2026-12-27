@@ -397,6 +397,16 @@ const stories = {
     await p.button(T['ui.samples_add']).do('click')
     assert.deepEqual([p.server.posted[0][1].action, p.server.posted[0][1].samples], ['install', 'small'])
   },
+  async 'with a bucket of the person\'s, what stays out of a copy is said before'() {
+    const p = await open({ status: running, options: { extras: { storage: [{ bucket: 'theirs', done: 'yes' }] } } })
+    assert(p.sees(T['ui.save_about_outside'].replace('{bucket}', 'theirs')) && !p.sees(T['ui.save_about']), p.panel.seen)
+  },
+  async 'where something is wrong there is somewhere to ask'() {
+    for (const phase of ['silent', 'gone', 'partial']) {
+      const p = await open({ status: { ...running, phase } })
+      assert(p.sees(T['ui.help_open']), `${phase}: ${p.panel.seen}`)
+    }
+  },
   async 'a copy is saved, and it says where it is and what to do with it'() {
     const p = await open({ status: running })
     assert(p.sees(T['ui.save_about']) && p.sees(T['ui.save_none']), p.panel.seen)
