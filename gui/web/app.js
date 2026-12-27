@@ -47,6 +47,7 @@ function t(key, args = {}) {
 const say = (m) => (m ? t(m.key, m.args) : '')
 const title = (p) => t(`problem.${p.code}.title`, p.args)
 const fix = (p) => t(`problem.${p.code}.fix`, p.args)
+const whole = (p, how = fix(p)) => title(p).replace(/[^?!.]$/, '$&.') + ` ${how}` // on one line
 /** The remedy, with the address it may name made to be followed. */
 const remedy = (p) => fix(p).split(/(docs\.docker\.com[\w/-]*\w)/).map((x, i) => (i % 2 ? h('a', { href: `https://${x}`, target: '_blank', rel: 'noopener' }, x) : x))
 const took = (ms) => {
@@ -507,7 +508,7 @@ function samples(changed) {
     // said here too: the checks may be out of sight
     const wrong = checks?.find((c) => c.level === 'fail' && c.problem.code === 'little_disk_samples')?.problem
     about.className = `hint${wrong ? ' bad' : ''}`
-    about.textContent = wrong ? `${title(wrong)}. ${fix(wrong)}` : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
+    about.textContent = wrong ? whole(wrong) : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
   }
   tell()
   const want = track('samples', [['yes', t('ui.samples_yes')], ['none', t('ui.samples_no')]], answers.samples === 'none' ? 'none' : 'yes', (id) => set(id === 'none' ? id : size), hint.id)
@@ -538,7 +539,7 @@ function parts(adding, changed) {
     const note = h('div.hint', { id: `${id}-hint`, 'aria-live': 'polite' }, about())
     const say = (p) => {
       note.className = `hint${p ? ' bad' : ''}`
-      note.textContent = p ? `${title(p)}. ${p.code === 'extra_missing' ? t('problem.extra_missing.fix', { name }) : fix(p)}` : about()
+      note.textContent = p ? whole(p, p.code === 'extra_missing' ? t('problem.extra_missing.fix', { name }) : fix(p)) : about()
       note.hidden = !note.textContent
       box.querySelector(`#${id}`)?.setAttribute('aria-invalid', !!p)
     }
@@ -577,7 +578,7 @@ function parts(adding, changed) {
     for (const k of [...marks.keys()]) if (k === c.id || k.startsWith(`${c.id}.`)) marks.delete(k)
     row.hidden = c.id === 'servers' && !on && !mine.clickhouse?.length && !there('clickhouse') // next to the first
     const wrong = h('div.hint.bad', { hidden: true })
-    marks.set(c.id, { say: (p) => { wrong.hidden = !p; wrong.textContent = p ? `${title(p)}. ${fix(p)}` : '' }, focus: () => tick.focus() })
+    marks.set(c.id, { say: (p) => { wrong.hidden = !p; wrong.textContent = p ? whole(p) : '' }, focus: () => tick.focus() })
     const tick = h('input', { type: 'checkbox', id: `part-${c.id}`, checked: on, 'aria-describedby': `part-${c.id}-about`, onchange: () => {
       if (tick.checked) mine[c.id] = [empty(c)]
       else { delete mine[c.id]; if (c.id === 'clickhouse' && !there('clickhouse')) delete mine.servers }
@@ -670,7 +671,7 @@ function connection(on) {
   function field(id, props, kept) {
     const [name, hints] = questions[id], about = kept ? 'ui.https_kept' : hints
     const input = h('input', { id: `https-${id}`, 'aria-describedby': `https-${id}-hint`, ...props }), hint = h('div.hint', { id: `https-${id}-hint`, 'aria-live': 'polite' })
-    marks[id] = (p) => { hint.className = `hint${p ? ' bad' : ''}`; hint.textContent = p ? `${title(p)}. ${fix(p)}` : t(about); input.setAttribute('aria-invalid', !!p); if (p) input.focus() }
+    marks[id] = (p) => { hint.className = `hint${p ? ' bad' : ''}`; hint.textContent = p ? whole(p) : t(about); input.setAttribute('aria-invalid', !!p); if (p) input.focus() }
     marks[id](null)
     return h('div.field', {}, h('label', { htmlFor: `https-${id}` }, t(name)), input, hint)
   }
@@ -690,10 +691,11 @@ function connection(on) {
     const r = await act('share', { https: how }), p = r.data?.https
     if (r.ok) { secure = null; choosing = false }
     if (!p) return
-    box.open = true
+    box.open = choosing = true
     marks[{ https_key: 'key', https_no_key: 'key', https_locked: 'key', https_address: 'address', https_which: 'address' }[p.code] ?? 'certificate'](p)
   }
-  const box = h('details', { open: choosing, ontoggle: () => { choosing = box.open } }, h('summary', {}, t('ui.https')), h('div.asks', {},
+  // the click, not the toggle: that one also comes, late, from a box drawn open and since then to be closed
+  const box = h('details', { open: choosing }, h('summary', { onclick: () => { choosing = !box.open } }, t('ui.https')), h('div.asks', {},
     h('fieldset.field', {}, track('https', [['off', t('ui.https_off')], ['on', t('ui.https_on')]], d.on ? 'on' : 'off', (id) => set({ on: id === 'on' }), hint.id), hint), more,
     h('button.plain', { type: 'button', onclick: apply }, t(on ? 'ui.https_apply' : 'ui.https_apply_open'))))
   return { box, apply }
@@ -737,7 +739,7 @@ const views = {
     const field = (id, type, hint, more = {}) => {
       const input = h('input', { id, name: id, type, value: answers[id], autocomplete: 'off', spellcheck: false, 'aria-describedby': `${id}-hint`, ...more })
       const note = h('div.hint', { id: `${id}-hint` }, hint())
-      const wrong = (p) => { input.setAttribute('aria-invalid', !!p); note.className = `hint${p ? ' bad' : ''}`; note.textContent = p ? `${title(p)}. ${fix(p)}` : hint() }
+      const wrong = (p) => { input.setAttribute('aria-invalid', !!p); note.className = `hint${p ? ' bad' : ''}`; note.textContent = p ? whole(p) : hint() }
       input.addEventListener('input', () => { answers[id] = input.value; wrong(null); terminal() })
       return { input, wrong, el: h('div.field', {}, h('label', { htmlFor: id }, t(`ui.${id}`)), input, note) }
     }

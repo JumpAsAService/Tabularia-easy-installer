@@ -177,8 +177,8 @@ legend { padding: 0; margin-bottom: 5px; font-weight: 500; font-size: 12.5px; co
 .part { border-top: 1px solid var(--border-soft); padding: 11px 0; }
 .want { display: grid; grid-template-columns: 18px 16px minmax(0, 1fr); gap: 2px 9px; align-items: center; cursor: pointer; }
 .want input { margin: 0; }
-.part input[type="checkbox"] { margin: 0; width: 16px; height: 16px; min-height: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
-.part input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.part input[type="checkbox"], .tick input[type="checkbox"] { margin: 0; width: 16px; height: 16px; min-height: 0; padding: 0; accent-color: var(--accent); cursor: pointer; }
+.part input[type="checkbox"]:focus-visible, .tick input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .want svg.i { width: 15px; height: 15px; color: var(--muted); } .part.on .want svg.i { color: var(--accent); }
 .want b { font-weight: 500; } .want small { grid-column: 3; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .want em { margin-left: 8px; font-style: normal; font-weight: 400; font-size: 12px; color: var(--accent-2); }

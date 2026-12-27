@@ -262,13 +262,15 @@ const stories = {
     await p.find('#https-key').do('change', { target: { files: [{ size: 9e6, text: async () => assert.fail('it was read') }] } })
     await p.find('#team').do('change')
     assert.deepEqual(p.server.posted.at(-1)[1].https, { kind: 'company', certificate: 'the first', key: '-', address: '' })
-    assert(p.sees(T['problem.https_which.title']) && !p.find('#team').disabled && !p.find('#team').checked, p.panel.seen)
+    assert(p.sees(`${T['problem.https_which.title']} ${T['problem.https_which.fix'].split('{')[0]}`) && !p.find('#team').disabled && !p.find('#team').checked, p.panel.seen)
     assert.equal(document.activeElement.id, 'https-address')
     await p.find('#https-address').do('input', { target: { value: 'a.example.com' } })
     assert(!p.sees(T['problem.https_which.title']))
     p.server.refuse = () => 0
     await p.button(T['ui.https_apply_open']).do('click')
     assert.equal(p.server.posted.at(-1)[1].https.address, 'a.example.com')
+    await p.tell({ kind: 'plan', at: new Date(0).toISOString(), steps: [{ id: 'share' }] }, { kind: 'finish' })
+    assert(!p.sees(T['ui.https_company_about']), 'it is done with, and closed')
   },
   async 'what keeps the colleagues out is said before the rest'() {
     const shared = { url: 'https://a.example.com:8085', port: 8085, ip: '10.0.0.12', name: 'a.example.com', https: 'company', until: '2027-01-02T00:00:00Z', lost: true, wrong: ['ui.share_astray'], tell: ['ui.share_company'] }
