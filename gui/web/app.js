@@ -896,7 +896,7 @@ const views = {
     const p = S.problem ?? undocked(), missing = p.code === 'docker_missing' && S.needs, top = heading('triangle-alert', title(p), 'warn')
     // who was just let use Docker signs in again, and this program was started before
     const goesOn = p.code.startsWith('docker_') && !['docker_permission', 'docker_signout'].includes(p.code)
-    const waits = goesOn ? h('p.wait', {}, icon('refresh-cw'), t('ui.docker_wait')) : button('primary.wide', 'refresh-cw', t('ui.recheck'), recheck)
+    const waits = p.code === 'docker_restart' ? null : goesOn ? h('p.wait', {}, icon('refresh-cw'), t('ui.docker_wait')) : button('primary.wide', 'refresh-cw', t('ui.recheck'), recheck)
     const back = (text) => button('quiet.wide', null, t(text), () => { opened = byHand = false; render() })
     if (!missing) return [top, h('p', {}, remedy(p)), waits, details(p), help()]
     if (opened) return [heading('download', t('ui.needs_opened')), h('ol.steps', {}, h('li', {}, t('ui.docker_follow')), h('li', {}, t('ui.docker_open'))), waits, help(), back('ui.needs_reopen')]

@@ -163,7 +163,7 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 
 func foundDocker(p *engine.Problem) engine.Msg {
 	switch p.Code {
-	case "docker_missing":
+	case "docker_missing", "docker_restart", "docker_ask":
 		return engine.M("found.docker_missing")
 	case "docker_elsewhere":
 		return engine.M("found.docker_elsewhere")

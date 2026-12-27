@@ -47,6 +47,8 @@ func processor() string {
 	return runtime.GOARCH
 }
 
+var sinceBoot = windows.DurationSinceBoot
+
 // openFile opens a file as a double click does: a program that wants an administrator asks.
 func openFile(file string) error {
 	p, err := windows.UTF16PtrFromString(file)
