@@ -24,6 +24,7 @@ import (
 // already opened the address.
 func serve(t *testing.T) (*Server, *http.Client, string) {
 	t.Helper()
+	t.Setenv("TABULARIA_INSTALLER_HOME", t.TempDir()) // where the copies are looked for
 	s, err := Listen(install.Options{Name: "gui-test", Port: 18099}, install.Home(t.TempDir()), "en", "test")
 	if err != nil {
 		t.Fatal(err)
@@ -421,5 +422,60 @@ func TestTheScriptsOfThePageAreWhole(t *testing.T) {
 			t.Errorf("%s: %s", f, out)
 		}
 		src.Close()
+	}
+}
+
+// Whoever is at the page starts from a copy with one click. The page only says which: it is
+// read, and never written; and the one folder it can have opened is that of the copies.
+func TestTheCopiesOnThePage(t *testing.T) {
+	s, c, at := serve(t)
+	state := func() (got struct {
+		Copies struct {
+			Dir   string
+			Shows bool
+			Files []install.Saved
+		}
+	}) {
+		res, err := c.Get(at + "/api/state?lang=en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		if err := json.NewDecoder(res.Body).Decode(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	dir := state().Copies.Dir
+	if dir != must(install.CopiesDir()) || state().Copies.Shows {
+		t.Errorf("%+v", state().Copies)
+	}
+	if code, _ := post(t, c, at+"/api/folder", at, "{}"); code != http.StatusNotFound {
+		t.Errorf("no screen to open it on: %d", code)
+	}
+	opened := ""
+	s.Show = func(d string) { opened = d }
+	if code, _ := post(t, c, at+"/api/folder", at, `{"dir":"/etc"}`); code != http.StatusNoContent || opened != dir {
+		t.Errorf("%d, %q was opened", code, opened)
+	}
+	if code, _ := post(t, c, at+"/api/folder", "http://example.com", "{}"); code != http.StatusForbidden {
+		t.Errorf("another page opened it: %d", code)
+	}
+	bad := filepath.Join(dir, "x.tabularia")
+	os.WriteFile(bad, []byte("not a copy"), 0o600)
+	if all := state().Copies.Files; len(all) != 1 || all[0].File != bad || all[0].Problem == nil {
+		t.Errorf("%+v", all)
+	}
+	for _, from := range []string{bad, filepath.Join(dir, "nothing"), "/etc/passwd"} {
+		body, _ := json.Marshal(map[string]string{"action": "install", "from": from})
+		code, answer := post(t, c, at+"/api/run", at, string(body))
+		var no map[string]engine.Problem
+		json.Unmarshal([]byte(answer), &no)
+		if code != http.StatusUnprocessableEntity || !strings.HasPrefix(no["from"].Code, "copy_") || strings.Contains(answer, "root:") {
+			t.Errorf("%s: %d %s", from, code, answer)
+		}
+	}
+	if s.running {
+		t.Error("something was begun")
 	}
 }

@@ -49,6 +49,7 @@ type Options struct {
 	Lang     string // the person's; empty: not said
 	Extras   Extras // the optional components; nil: not said
 	Upgrade  bool   // from an older version: an installation is not taken to a new one unasked
+	From     string // the copy to start from, until what is in it was put back
 }
 
 const (
@@ -155,6 +156,8 @@ type State struct {
 	Making  int       `json:"making,omitempty"`  // the port of the cluster being created; 0: none is
 	Network int       `json:"network,omitempty"` // the port the colleagues come in by, once they did
 	Image   string    `json:"image,omitempty"`   // downloaded for them into this computer's Docker, which did not have it
+	From    string    `json:"from,omitempty"`    // the copy it starts from, until all of it is back
+	Copy    *Saved    `json:"copy,omitempty"`    // the last one saved
 	Since   time.Time `json:"since"`
 }
 
@@ -195,7 +198,7 @@ func Settled(o Options, h Home) (Options, bool) {
 	if err != nil || st == nil || st.NodeID == "" {
 		return o, false
 	}
-	o.Port, o.Email = st.Port, st.Email
+	o.Port, o.Email, o.From = st.Port, st.Email, st.From
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)
 	if has, err := h.Extras(); err == nil {
 		o.Extras, _ = settle(has, o.Extras, st)
@@ -223,6 +226,9 @@ func Remembered(o Options, h Home) Options {
 	st, err := h.State()
 	if err != nil || st == nil || st.NodeID != "" {
 		return o
+	}
+	if o.Email == "" || o.Email == st.Email { // another administrator is another Tabularia
+		o.From = cmp.Or(o.From, st.From)
 	}
 	o.Email, o.Port = cmp.Or(o.Email, st.Email), cmp.Or(o.Port, st.Port)
 	o.Samples, o.Lang = cmp.Or(o.Samples, st.Samples), cmp.Or(o.Lang, st.Lang)

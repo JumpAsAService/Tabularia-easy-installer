@@ -42,6 +42,7 @@ type app struct {
 	plain bool
 	json  bool
 	quiet bool            // does not open the browser
+	from  string          // the copy to install from
 	usual string          // how long the run to come takes, when it is worth saying
 	said  install.Options // what was given on the command line, before anything was filled in
 	out   io.Writer
@@ -67,6 +68,8 @@ func Main(args []string) int {
 	clickhouse, file := fs.String("clickhouse", "", ""), fs.String("components", "", "")
 	https, certificate := fs.String("https", "", ""), fs.String("certificate", "", "")
 	key, address := fs.String("key", "", ""), fs.String("address", "", "")
+	saveAs := fs.String("file", "", "")
+	fs.StringVar(&a.from, "from", "", "")
 	fs.BoolVar(&a.yes, "yes", false, "")
 	fs.BoolVar(&a.plain, "plain", false, "")
 	fs.BoolVar(&a.json, "json", false, "")
@@ -99,6 +102,15 @@ func Main(args []string) int {
 		command = "help"
 	case command != "share" && *https+*certificate+*key+*address != "": // they would seem to count
 		fmt.Fprintln(os.Stderr, "--https: "+a.w.T("cli.opt_https"))
+		return 2
+	case command != "save" && *saveAs != "":
+		fmt.Fprintln(os.Stderr, "--file: "+a.w.T("cli.opt_file"))
+		return 2
+	case command != "install" && a.from != "":
+		fmt.Fprintln(os.Stderr, "--from: "+a.w.T("cli.opt_from"))
+		return 2
+	case a.from != "" && a.opts.Email+a.opts.Samples+*file+*clickhouse != "":
+		fmt.Fprintln(os.Stderr, a.w.T("cli.from_alone"))
 		return 2
 	}
 	if *file != "" {
@@ -152,6 +164,8 @@ func Main(args []string) int {
 		fmt.Fprint(a.out, install.Example(func(k string) string { return a.w.T(k) }))
 	case "ui":
 		return a.ui(ctx)
+	case "save":
+		return a.operate(ctx, a.w.T("ui.save"), install.SaveSteps(a.opts.Name, a.home, *saveAs), a.saved)
 	case "status":
 		return a.status(ctx)
 	case "start":
@@ -341,13 +355,14 @@ func (a *app) help() {
 	list(w.T("cli.commands"), [][2]string{
 		{"install", w.T("cli.help_install")}, {"ui", w.T("cli.help_ui")}, {"check", w.T("cli.help_check")},
 		{"upgrade", w.T("cli.help_upgrade", "version", install.Version)}, {"add", w.T("cli.help_add")}, {"components", w.T("cli.help_components")},
-		{"status", w.T("cli.help_status")}, {"stop", w.T("cli.help_stop")}, {"start", w.T("cli.help_start")},
+		{"save", w.T("cli.help_save")}, {"status", w.T("cli.help_status")}, {"stop", w.T("cli.help_stop")}, {"start", w.T("cli.help_start")},
 		{"share", w.T("cli.help_share")}, {"unshare", w.T("cli.help_unshare")},
 		{"uninstall", w.T("cli.help_uninstall")}, {"version", w.T("cli.help_version")},
 	})
 	list(w.T("cli.options"), [][2]string{
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
 		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")}, {"--components", w.T("cli.opt_components")},
+		{"--from", w.T("cli.opt_from")}, {"--file", w.T("cli.opt_file")},
 		{"--https", w.T("cli.opt_https")}, {"--certificate", w.T("cli.opt_certificate")}, {"--key", w.T("cli.opt_key")}, {"--address", w.T("cli.opt_address")},
 		{"--yes", w.T("cli.opt_yes")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
 		{"--json", w.T("cli.opt_json")}, {"--lang", w.T("cli.opt_lang")},
@@ -380,7 +395,26 @@ func (a *app) speak(lang string) {
 	a.opts.Lang = a.w.Lang
 }
 
+// fromCopy installs from a copy, which has the answers in it.
+func (a *app) fromCopy(ctx context.Context) int {
+	o, p := install.FromCopy(ctx, install.Options{Name: a.opts.Name, Port: a.said.Port, Password: a.said.Password, Lang: a.opts.Lang}, a.home, a.from)
+	if p == nil {
+		p = o.Validate()["port"]
+	}
+	if p != nil {
+		return a.fail(p)
+	}
+	if s := o.Extras[install.Storage]; len(s) > 0 && !a.json {
+		a.say("\n%s\n", indent(wrap(a.w.T("ui.from_outside", "bucket", s[0]["bucket"]), a.width()-4), 2))
+	}
+	a.opts, a.usual = o, a.w.T("ui.usual")
+	return a.operate(ctx, a.w.T("ui.setup_title"), install.Steps(o, a.home), a.ready)
+}
+
 func (a *app) install(ctx context.Context) int {
+	if a.from != "" {
+		return a.fromCopy(ctx)
+	}
 	if p := install.Refused(a.opts, a.home); p != nil {
 		return a.fail(p)
 	}
@@ -388,7 +422,7 @@ func (a *app) install(ctx context.Context) int {
 	if goingOn && a.differs(o) {
 		return a.fail(engine.Fail("already_set", nil, "email", o.Email, "port", o.Port))
 	}
-	if !goingOn && !a.yes && !a.plain && !a.json {
+	if !goingOn && o.From == "" && !a.yes && !a.plain && !a.json {
 		var yes bool
 		var err error
 		if o, yes, err = ask(ctx, a.w, o, a.home); err != nil {
@@ -399,10 +433,10 @@ func (a *app) install(ctx context.Context) int {
 			return 1
 		}
 	}
-	if goingOn && install.Lost(ctx, o.Name, a.home) { // nobody starts from empty without being told
+	if goingOn && o.From == "" && install.Lost(ctx, o.Name, a.home) { // nobody starts from empty without being told
 		a.fail(engine.Fail("cluster_gone", nil))
 		if !a.yes {
-			a.say("  %s\n\n", a.w.T("cli.empty_with", "command", a.command("install --yes")))
+			a.say("  %s\n  %s\n\n", a.w.T("cli.from_with", "command", a.command("install --from FILE")), a.w.T("cli.empty_with", "command", a.command("install --yes")))
 			return 1
 		}
 	}
@@ -542,11 +576,14 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 	}
 	if err != nil {
 		pr := engine.AsProblem(err)
+		if pr.Code == "stopped" && title == a.w.T("ui.save") {
+			pr = engine.Fail("copy_stopped", nil) // there is nothing to go on with
+		}
 		a.failed(p, pr)
 		if pr.Code == "newer_here" || pr.Code == "busy_installer" {
 			return 1 // nothing this program can go on with
 		}
-		if pr.Code == "share_asleep" {
+		if pr.Code == "share_asleep" || pr.Code == "copy_asleep" {
 			a.say("  %s\n\n", a.w.T("cli.start_with", "command", a.command("start")))
 		}
 		if pr.Code == "older_here" {
@@ -559,11 +596,14 @@ func (a *app) operate(ctx context.Context, title string, steps []engine.Step, af
 					a.say("  %s %s\n\n%s\n\n", ink(p.good, markDone), bold(a.w.T("ui.running_now")), indent(access(a.w, p, a.address(st), st, k), 4))
 				}
 			}
-			next := "cli.go_on"
-			if pr.Code == "samples_sign_in" {
+			next, again := "cli.go_on", a.command("install")
+			switch pr.Code {
+			case "samples_sign_in":
 				next = "cli.sign_in_with"
+			case "copy_missing", "copy_broken":
+				next, again = "cli.from_with", a.command("install --from FILE")
 			}
-			a.say("%s\n\n", indent(ink(p.muted, wrap(a.w.T(next, "command", a.command("install")), a.width()-4)), 2))
+			a.say("%s\n\n", indent(ink(p.muted, wrap(a.w.T(next, "command", again), a.width()-4)), 2))
 		} else if title == a.w.T("ui.upgrade", "version", install.Version) {
 			safe := a.w.T("ui.data_there")
 			if s, _ := install.StatusOf(context.WithoutCancel(ctx), a.opts.Name, a.home); s.Phase == install.Running {
@@ -598,6 +638,9 @@ func (a *app) ready(p palette) {
 	}
 	w, url := a.w, a.address(st)
 	a.say("\n  %s %s\n\n%s\n", ink(p.good, markDone), bold(w.T("ui.installed_in")), indent(access(w, p, url, st, k), 4))
+	if a.opts.From != "" {
+		a.say("%s\n\n%s\n", indent(ink(p.muted, wrap(w.T("ui.password_now"), a.width()-6)), 4), indent(wrap(w.T("ui.first_copy"), a.width()-6), 4))
+	}
 	if st.Samples != "" && st.Samples != install.NoSamples {
 		a.say("\n%s\n", indent(wrap(w.T("samples."+cmp.Or(a.samples(), install.SamplesLoading)), a.width()-6), 4))
 	}
@@ -613,7 +656,7 @@ func (a *app) ready(p palette) {
 	if url == install.URL(st.Port) {
 		share = indent(w.T("cli.share_with", "command", a.command("share")), 4)
 	}
-	notes := []string{w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")}
+	notes := []string{w.T("ui.save_about") + " " + w.T("cli.save_with", "command", a.command("save")), w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")}
 	if screen() {
 		notes = append([]string{w.T("ui.tomorrow") + ": " + w.T(tomorrow, "url", install.URL(st.Port))}, notes...)
 	} else if share != "" { // on a server that address opens for nobody: this comes first
@@ -630,6 +673,24 @@ func (a *app) ready(p palette) {
 	if !a.plain && !a.quiet && !a.yes {
 		OpenBrowser(url)
 	}
+}
+
+// saved says where the copy is, and what to do with it.
+func (a *app) saved(p palette) {
+	st, _ := a.home.State()
+	if st == nil || st.Copy == nil {
+		return
+	}
+	w, c := a.w, st.Copy
+	a.say("\n  %s %s\n\n    %s\n    %s\n", ink(p.good, markDone), bold(w.T("ui.saved")), c.File, ink(p.muted, w.MB(c.Bytes)))
+	notes := []string{w.T("ui.saved_away"), w.T("ui.saved_secret")}
+	if c.Bucket != "" {
+		notes = append(notes, w.T("ui.saved_outside", "bucket", c.Bucket))
+	}
+	for _, s := range append(notes, w.T("cli.from_with", "command", a.command("install --from FILE"))) {
+		a.say("\n%s\n", indent(wrap(s, a.width()-6), 4))
+	}
+	a.say("\n")
 }
 
 // address is where Tabularia is to be opened now.
@@ -744,11 +805,12 @@ func (a *app) status(ctx context.Context) int {
 	case install.Partial:
 		mark, key, next = ink(p.warn, markWarn), "ui.partial", w.T("cli.go_on", "command", a.command("install"))
 	case install.Gone:
-		mark, key, next = ink(p.warn, markWarn), "problem.cluster_gone.title", wrap(w.T("problem.cluster_gone.fix"), a.width()-6)+"\n\n"+w.T("cli.empty_with", "command", a.command("install --yes"))
+		mark, key, next = ink(p.warn, markWarn), "problem.cluster_gone.title", wrap(w.T("problem.cluster_gone.fix"), a.width()-6)+"\n\n"+w.T("cli.from_with", "command", a.command("install --from FILE"))+"\n"+w.T("cli.empty_with", "command", a.command("install --yes"))
 	case install.Running:
 		if next = w.T("cli.share_with", "command", a.command("share")); s.Shared != nil {
 			next = w.T("cli.unshare_with", "command", a.command("unshare"))
 		}
+		next += "\n" + w.T("cli.save_with", "command", a.command("save"))
 	case install.Asleep:
 		mark, key, next = ink(p.muted, markStopped), "ui.asleep", a.stopped()+"\n\n"+w.T("cli.start_with", "command", a.command("start"))
 	case install.Waking:
@@ -775,6 +837,11 @@ func (a *app) status(ctx context.Context) int {
 			facts = append(facts, w.T("ui.memory_used", "memory", s.Memory))
 		}
 		a.say("    %s\n    %s\n    %s\n", ink(p.muted, strings.Join(facts, " · ")), ink(p.muted, s.Files), ink(p.muted, w.T("cli.password_at")))
+	}
+	if s.Copy != nil {
+		a.say("\n    %s\n    %s\n", w.T("ui.save_last", "date", s.Copy.Made.Local().Format(time.DateOnly)), ink(p.muted, s.Copy.File))
+	} else if s.Phase == install.Running || s.Phase == install.Asleep {
+		a.say("\n    %s\n", w.T("ui.save_none"))
 	}
 	if s.Samples != "" {
 		a.say("\n    %s\n", w.T("samples."+s.Samples))
@@ -811,7 +878,7 @@ func (a *app) uninstall(ctx context.Context) int {
 		if x, _ := a.home.Extras(); len(x[install.Storage]) > 0 {
 			bucket = x[install.Storage][0]["bucket"]
 		}
-		yes, err := sure(a.w, a.opts.Name, bucket)
+		yes, err := sure(a.w, a.opts.Name, bucket, a.command("save"))
 		if err != nil {
 			return a.fail(err)
 		}
@@ -844,6 +911,9 @@ func (a *app) ui(ctx context.Context) int {
 		return a.fail(err)
 	}
 	s.Program = self()
+	if screen() {
+		s.Show = show
+	}
 	how := a.w.T("cli.gui_at")
 	if !screen() {
 		next := "install"
@@ -919,6 +989,15 @@ func OpenBrowser(url string) {
 	default:
 		cmd = exec.Command("xdg-open", url)
 	}
+	if cmd.Start() == nil {
+		go cmd.Wait()
+	}
+}
+
+// show opens a folder on the desktop.
+func show(dir string) {
+	by := map[string]string{"darwin": "open", "windows": "explorer"}[runtime.GOOS]
+	cmd := exec.Command(cmp.Or(by, "xdg-open"), dir)
 	if cmd.Start() == nil {
 		go cmd.Wait()
 	}

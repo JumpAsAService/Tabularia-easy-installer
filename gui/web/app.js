@@ -135,6 +135,7 @@ function listen(mine) {
     if (!e.problem && answers.extras) answers.extras = Object.fromEntries(Object.entries(answers.extras).filter(([id]) => e.without?.some((s) => part(s) === id)))
     keys = action === 'uninstall' && !e.problem ? null : (await call('/api/keys')).data // also after a problem: Tabularia may be there
     await refresh()
+    if (action === 'save' && e.problem?.code === 'stopped') { run = null; render() } // there is nothing to go on with
     if (mine === way && document.activeElement === document.body) $('team')?.focus({ preventScroll: true }) // the panel is drawn again
     if (view() === 'setup') look() // the form is back, and it shows the checks
   }
@@ -179,6 +180,7 @@ let next
 function watch() {
   clearTimeout(next)
   if (view() === 'docker') next = setTimeout(recheck, 3000)
+  if (view() === 'copies') next = setTimeout(refresh, 3000) // one may be put in the folder now
   if (!['ready', 'silent'].includes(view())) return
   const every = ['starting', 'silent'].includes(S.status.phase) ? 3000 : S.status.samples === 'loading' ? 10000 : 0
   if (every) next = setTimeout(refresh, every)
@@ -202,7 +204,8 @@ async function look(quiet) {
 }
 async function act(action, more = {}) {
   const r = await call('/api/run', { action, lang: S.lang, ...more })
-  if (r.ok) { redo = adding = false; follow(action) }
+  if (r.ok) { redo = adding = copying = false; refused = null; const from = more.from ?? S.status.from; follow(action); run && (run.from = action === 'install' && from) }
+  else if (r.data?.from) { refused = r.data.from; copying = true; run = null; await refresh() } // that copy will not do: another may
   else if (r.status === 409) { await refresh(); if (S.running) follow(S.action) } // begun from another tab
   else if (r.status === 422 && !['setup', 'add'].includes(view()) && !r.data?.password && !r.data?.https) { run = null; redo = true; await refresh(); look() }
   return r
@@ -212,7 +215,7 @@ async function act(action, more = {}) {
 const looks = {
   checks: ['list-checks', '#38bdf8'], keys: ['key-round', '#a78bfa'], cluster: ['boxes', '#38bdf8'],
   images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
-  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'], clickhouse: ['database', '#f59e0b'],
+  storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'], copy: ['archive', '#6ee7b7'], refill: ['archive', '#6ee7b7'], clickhouse: ['database', '#f59e0b'],
   servers: ['server', '#f59e0b'], ai: ['sparkles', '#a78bfa'], git: ['git-branch', '#f59e0b'], registry: ['container', '#38bdf8'], scripts: ['file-code', '#a78bfa'], scripting: ['file-code', '#a78bfa'],
   share: ['users', '#38bdf8'], stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
@@ -332,6 +335,7 @@ function drawEdges(list, spots, across, width, height) {
   for (const s of list) for (const n of s.needs) {
     if (s.id === 'samples' && (n === 'door' || n === 'servers')) continue // the edge from Tabularia is enough
     if (s.id === 'app' && n === 'storage' && by.has('clickhouse')) continue // and here the one through ClickHouse
+    if (by.has('refill') && ((s.id === 'app' && ['database', 'storage', 'scripts'].includes(n)) || (s.id === 'clickhouse' && n === 'storage'))) continue // or through what is put back
     const a = spots.get(n), b = spots.get(s.id)
     if (!a || !b) continue
     let d
@@ -411,6 +415,9 @@ let tick = null
 const onlySamples = () => !!run?.alone && !run.seen && !run.end?.problem && run.steps.get('open')?.state === 'done' && ['running', 'done'].includes(run.steps.get('samples')?.state)
 
 let redo = false // the answers are being changed
+let copying = false // the copy to start from is being chosen
+let refused = null // why the one chosen will not do
+const startable = () => ['absent', 'gone'].includes(S.status.phase) || S.status.begun || !!S.status.from
 /** Without Docker there is nothing to ask: first it. */
 const undocked = () => checks?.find((c) => c.id === 'docker' && c.level === 'fail')?.problem
 
@@ -420,6 +427,7 @@ function view() {
   if (adding && !S.problem && (S.status.phase === 'running' || (S.status.phase === 'partial' && S.status.open))) return 'add'
   if (run?.end?.problem && run.end.problem.code !== 'cluster_gone') return 'failed'
   if (S.problem) return 'docker'
+  if (copying && startable()) return undocked() ? 'docker' : 'copies'
   switch (S.status.phase) {
     case 'partial': case 'gone': if (!redo || !S.status.begun) return 'partial' // or the form again
     case 'absent': return undocked() ? 'docker' : run?.action === 'uninstall' ? 'removed' : 'setup'
@@ -640,7 +648,7 @@ function access(look = 'primary') {
   return [
     link(s.url),
     h('dl.pass', {}, rows),
-    keys?.password && run?.action !== 'install' && h('p.small', {}, t('ui.password_now')),
+    keys?.password && (run?.action !== 'install' || run.from) && h('p.small', {}, t('ui.password_now')),
     h(`button.${look}.wide`, { type: 'button', disabled: s.phase === 'starting', onclick: () => window.open(s.url, '_blank', 'noopener') }, t('ui.open'), icon('external-link')),
   ]
 }
@@ -650,7 +658,7 @@ const local = () => `http://localhost:${S.options.port}`
 
 /** What to do first, how to find it tomorrow, and that nothing here has to stay open. */
 function whatNext() {
-  const first = { ready: 'ui.first_tour', loading: 'ui.first_soon' }[S.status.samples] ?? 'ui.first_empty'
+  const first = S.copies.from && (!run || run.action === 'install') ? 'ui.first_copy' : { ready: 'ui.first_tour', loading: 'ui.first_soon' }[S.status.samples] ?? 'ui.first_empty'
   const newly = run ? run.action === 'install' && !run.wasThere : S.action === 'install' // the days after they know
   return h('dl.next', {}, [(newly || S.status.samples === 'loading') && ['ui.first', first], ['ui.tomorrow', S.desktop ? 'ui.tomorrow_desktop' : 'ui.tomorrow_engine'], ['ui.this_page', 'ui.this_page_closes']]
     .filter(Boolean).map(([what, how]) => [h('dt', {}, t(what)), h('dd', {}, t(how, { url: local() }))]).flat())
@@ -788,7 +796,7 @@ const views = {
         if (optionals.wrong(r.data) || r.data.port) extra.open = true
         Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
       }
-    } }, f.email.el, f.password.el, data.want, extra, h('div.go', {}, go))
+    } }, f.email.el, f.password.el, data.want, extra, h('div.go', {}, go), button('quiet.wide', 'archive', t('ui.from_have'), start))
     return [h('div.top', {}, h('h1', { tabIndex: -1 }, t('ui.setup_title')), tongues()), list, form]
   },
 
@@ -809,6 +817,43 @@ const views = {
       mine.wrong(r.data.password)
       if (r.data.password && !seen) mine.input.focus()
     } }, list.el, !S.status.open && mine.el, h('div.go', {}, go, back))]
+  },
+
+  /** The copies in their folder, and one button. The list follows the folder by itself. */
+  copies() {
+    const list = h('div.copies', { role: 'radiogroup', 'aria-label': t('ui.from_list') }), wrong = h('div', { 'aria-live': 'polite' }), outside = h('p'), cmd = h('code')
+    const all = () => S.copies.files ?? [], first = () => all().find((c) => !c.problem)?.file ?? ''
+    let from = '', rows = []
+    const choose = (file) => { from = file; refused = null; render(); tell() }
+    const path = h('input', { id: 'path', type: 'text', autocomplete: 'off', spellcheck: false, 'aria-describedby': 'path-hint', oninput: () => { for (const r of rows) r.checked = false; choose(path.value.trim()) } })
+    const go = button('primary.wide', null, t('ui.from_go'), async () => { go.disabled = true; await act('install', { from }); go.disabled = !from; if (document.activeElement === document.body) go.focus() }) // disabled, it had lost it
+    const tell = () => {
+      const bucket = all().find((c) => c.file === from)?.bucket
+      outside.hidden = !bucket
+      outside.textContent = bucket ? t('ui.from_outside', { bucket }) : ''
+      go.disabled = !from
+      cmd.textContent = `${S.program} install --from "${from || 'FILE'}"${flags()}`
+    }
+    const draw = () => {
+      const at = rows.find((r) => r === document.activeElement)?.value
+      if (!path.value.trim() && !all().some((c) => c.file === from && !c.problem)) from = first()
+      rows = all().map((c, i) => h('input', { type: 'radio', name: 'from', value: c.file, checked: c.file === from, disabled: !!c.problem, 'aria-describedby': `from-${i}`, onchange: () => { path.value = ''; choose(c.file) } }))
+      list.replaceChildren(...all().map((c, i) => h(`label.saved${c.problem ? '.off' : ''}`, {}, rows[i], h('b', {}, c.problem ? c.file.split(/[\\/]/).at(-1) : day(c.made, 'short')),
+        h('small', { id: `from-${i}` }, c.problem ? title(c.problem) : `${c.email} · Tabularia ${c.version} · ${size(c.bytes)}`))))
+      list.hidden = !rows.length
+      if (at) rows.find((r) => r.value === at)?.focus()
+      tell()
+    }
+    tick = () => {
+      const is = JSON.stringify(all()), no = JSON.stringify(refused)
+      if (list.dataset.of !== is) { list.dataset.of = is; draw() }
+      if (wrong.dataset.of !== no) { wrong.dataset.of = no; wrong.replaceChildren(...(refused ? [h('p.bad', {}, title(refused)), h('p', {}, remedy(refused)), details(refused)].filter(Boolean) : [])) }
+    }
+    return [heading('archive', t('ui.from')), h('p.lead', {}, t('ui.from_about')), list,
+      h('div', {}, h('p.small', {}, t('ui.from_put')), h('code.path', {}, S.copies.dir), h('div.row.tight', {}, S.copies.shows ? button('plain', null, t('ui.folder'), () => call('/api/folder', {})) : copy(() => S.copies.dir))),
+      h('details', {}, h('summary', {}, t('ui.from_other')), h('div.field', {}, h('label', { htmlFor: 'path' }, t('ui.from_path')), path, h('div.hint', { id: 'path-hint' }, t('ui.from_path_hint')))),
+      outside, wrong, go, button('quiet.wide', null, t('ui.extras_back'), () => { copying = false; refused = null; render(); if (view() === 'setup') look() }),
+      h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent)))]
   },
 
   working() {
@@ -861,19 +906,20 @@ const views = {
       return [top, lead, field, figures, body, ...access('plain'), h('div.foot', {}, stop)]
     }
     return [top, lead, field, figures, body,
-      ['install', 'upgrade'].includes(run.action) && h('div.foot', {}, note, stop)]
+      ['install', 'upgrade', 'save'].includes(run.action) && h('div.foot', {}, note, stop)]
   },
 
   failed() {
     const p = run.end.problem, again = run.action
-    const usable = S.status.phase === 'running' && ['install', 'upgrade'].includes(again) // the sample data is missing, or the version is the one of before
+    const from = again === 'install' && (run.from || S.status.from)
+    const usable = S.status.phase === 'running' && ['install', 'upgrade', 'save'].includes(again) // the sample data is missing, or the version is the one of before
     const mine = p.code === 'samples_sign_in' ? today(() => t('ui.extras_password_mine')) : null
     const go = button(usable && !mine ? 'plain.wide' : 'primary.wide', 'play', t(p.code === 'stopped' ? 'ui.resume' : 'ui.again'), async () => {
-      const r = await act(again, again === 'uninstall' ? { name: S.options.name } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port })
+      const r = await act(again, again === 'uninstall' ? { name: S.options.name } : again === 'save' ? {} : from ? { from, password: answers.password } : { email: answers.email, password: answers.password, port: Number(answers.port) || S.options.port })
       if (r.status === 422 && mine) mine.wrong(r.data?.password)
     })
     mine?.input.addEventListener('keydown', (e) => e.key === 'Enter' && go.click())
-    const other = again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && Object.keys(S.options.extras ?? {}).length > 0 && button('plain.wide', null, t('ui.extras_fix'), add)) // of the components: there are no others to change
+    const other = from ? startable() && button('quiet.wide', 'archive', t('ui.from'), start) : again === 'save' ? button('quiet.wide', null, t('ui.extras_back'), () => { run = null; render() }) : again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && Object.keys(S.options.extras ?? {}).length > 0 && button('plain.wide', null, t('ui.extras_fix'), add)) // of the components: there are no others to change
     return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)),
       again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), mine?.el, go, other, ...(mine ? [link(S.status.url)] : usable ? access() : []), // the password kept here is the old one
       again === 'upgrade' && saved(), details(p),
@@ -893,9 +939,11 @@ const views = {
   },
 
   partial() {
-    if (S.status.phase === 'gone') return [heading('triangle-alert', title({ code: 'cluster_gone' }), 'warn'), h('p', {}, t('ui.gone_fix')), button('primary.wide', 'play', t('ui.start_empty'), () => act('install')), saved(), h('details', {}, h('summary', {}, t('ui.details')), h('p.small', {}, t('ui.gone_other'))), removal()]
+    const from = S.status.from // the end of a copy was not reached
+    if (S.status.phase === 'gone') return [heading('triangle-alert', title({ code: 'cluster_gone' }), 'warn'), h('p', {}, t('ui.gone_fix')), ...(from ? [button('primary.wide', 'play', t('ui.resume'), () => act('install')), button('plain.wide', 'archive', t('ui.from'), start)]
+      : [button('primary.wide', 'archive', t('ui.from'), start), button('plain.wide', 'play', t('ui.start_empty'), () => act('install'))]), saved(), h('details', {}, h('summary', {}, t('ui.details')), h('p.small', {}, t('ui.gone_other'))), removal()]
     if (S.status.upgrade) return [heading('triangle-alert', t('ui.upgrade_partial'), 'warn'), h('p', {}, t('ui.upgrade_partial_fix')), button('primary.wide', 'play', t('ui.resume'), () => act('upgrade')), saved(), removal()]
-    return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, remedy({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), S.status.begun && change(), removal()]
+    return [heading('triangle-alert', t('ui.partial'), 'warn'), h('p', {}, remedy({ code: 'not_finished' })), button('primary.wide', 'play', t('ui.resume'), () => act('install')), from ? button('quiet.wide', 'archive', t('ui.from'), start) : S.status.begun && change(), removal()]
   },
 
   /** It is over: the form here would make somebody install again with an Enter too many. */
@@ -917,8 +965,9 @@ const views = {
     return [
       heading(waking ? 'refresh-cw' : 'circle-check', t(waking ? 'ui.waking' : now && wasThere ? 'ui.running_now' : now ? 'ui.installed_in' : newer ? 'ui.upgraded' : 'ui.running_now', { version: S.version }), waking ? 'dim' : 'ok'),
       ...access(), waking && h('p', {}, t('ui.waking_wait')),
-      without(), upgrade(), newer && saved(), newer && news(),
-      !waking && whatNext(), team(),
+      copied(), without(), upgrade(), newer && saved(), newer && news(),
+      !waking && whatNext(), now && run.from && S.options.extras?.storage && h('p.small', {}, t('ui.from_outside', { bucket: S.options.extras.storage[0].bucket })),
+      !waking && keep(), team(),
       s.samples === 'failed' && h('p', {}, t('samples.failed')),
       s.samples === 'failed' && !s.upgrade && button('plain', 'refresh-cw', t('ui.again'), () => act('install')),
       !s.samples && !waking && !s.upgrade && button('plain', 'table-properties', t('ui.samples_add'), () => act('install', { samples: S.sizes[0].id })),
@@ -950,6 +999,25 @@ function halt(look) {
   return [b, note]
 }
 
+/** Everything in one file: what for, and the button. */
+function keep() {
+  if (run?.action === 'save' && run.end) return null // it was just done
+  const c = S.status.copy
+  return h('section.keep', {}, h('p.small', {}, t('ui.save_about'), ' ', h('b', {}, c ? t('ui.save_last', { date: day(c.made) }) : t('ui.save_none'))),
+    button('plain.wide', 'archive', t('ui.save'), () => act('save')))
+}
+/** The copy just saved: where it is, and what to do with it. */
+function copied() {
+  const c = S.status.copy
+  if (run?.action !== 'save' || !run.end || run.end.problem || !c) return null
+  return h('div.offer', {}, h('b', {}, icon('circle-check'), t('ui.saved')), h('div', {}, h('code.path', {}, c.file), h('span.small', {}, size(c.bytes))),
+    h('div.row.tight', {}, S.copies.shows && button('plain', null, t('ui.folder'), () => call('/api/folder', {})), copy(() => c.file)),
+    h('p', {}, t('ui.saved_away')), h('p', {}, t('ui.saved_secret')), c.bucket && h('p', {}, t('ui.saved_outside', { bucket: c.bucket })))
+}
+const start = () => { copying = true; refused = null; run = null; render(); watch() }
+const day = (at, time) => new Date(at).toLocaleString(S.lang, { dateStyle: 'long', ...(time && { timeStyle: time }) })
+const size = (n) => (n < 1e9 ? `${Math.max(1, mb(n))} MB` : gb(n))
+
 const change = () => button('quiet.wide', null, t('ui.change'), () => { run = null; redo = true; look() })
 
 /** What an older installation is offered. */
@@ -975,7 +1043,7 @@ function removal() {
   const open = () => {
     const go = h('button.danger', { type: 'button', disabled: true, onclick: () => act('uninstall', { name }) }, t('ui.remove_all'))
     const input = h('input', { id: 'sure', autocomplete: 'off', spellcheck: false, oninput: () => { go.disabled = input.value.trim().toLowerCase() !== name }, onkeydown: (e) => { if (e.key === 'Enter' && !go.disabled) go.click(); if (e.key === 'Escape') { closed(); box.firstChild.focus() } } })
-    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure')), S.options.extras?.storage && h('p', {}, t('ui.uninstall_storage', { bucket: S.options.extras.storage[0].bucket })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
+    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure')), ['running', 'stopped'].includes(S.status.phase) && h('p', {}, t('ui.uninstall_save')), S.status.phase === 'running' && button('plain', 'archive', t('ui.save'), () => act('save')), S.options.extras?.storage && h('p', {}, t('ui.uninstall_storage', { bucket: S.options.extras.storage[0].bucket })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
     input.focus()
   }
   closed()

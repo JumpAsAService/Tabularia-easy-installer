@@ -84,6 +84,11 @@ func TestWordsThatMeanNothing(t *testing.T) {
 	if code, out := main(t, "install", "--yes", "--https", "on"); code != 2 || !strings.Contains(out, "share") {
 		t.Errorf("%d %s", code, out) // it would seem to be encrypted
 	}
+	for _, line := range []string{"install --file x", "status --file x", "save --from x", "--from x", "install --from x --email a@example.com", "install --from x --samples small", "install --from x --clickhouse cluster"} {
+		if code, out := main(t, strings.Fields(line)...); code != 2 {
+			t.Errorf("%s: %d %s", line, code, out)
+		}
+	}
 	if code, _ := main(t, "--lang", "en", "instal"); code != 2 {
 		t.Errorf("a command that does not exist ended with %d", code)
 	}
@@ -281,7 +286,7 @@ func TestStartedWithNoCommand(t *testing.T) {
 		t.Errorf("here:\n%s", out)
 	}
 	t.Setenv("SSH_CONNECTION", "10.0.0.2 50000 10.0.0.1 22")
-	if out = run(over, ready); strings.Contains(out, "Tomorrow: ") || strings.Index(out, " share\n") > strings.Index(out, "no other copy") {
+	if out = run(over, ready); strings.Contains(out, "Tomorrow: ") || strings.Index(out, " share\n") > strings.Index(out, "only on this computer. A copy") {
 		t.Errorf("on a server:\n%s", out)
 	}
 	if out = run(over, (*app).ui); !strings.Contains(out, " status\n") || strings.Contains(out, " install\n") {
@@ -413,5 +418,28 @@ func TestNotWaitingForTheSamples(t *testing.T) {
 	}
 	if note("note.samples_orders"); !tr.onlySamples() {
 		t.Error("they still do")
+	}
+}
+
+// From the terminal too: a file that is not a copy stops everything, and Tabularia asleep is
+// told how to wake.
+func TestCopiesFromTheTerminal(t *testing.T) {
+	dir := home(t, "")
+	docker(t, noNode)
+	file := filepath.Join(dir, "x.tabularia")
+	os.WriteFile(file, []byte("not a copy"), 0o600)
+	if code, out := main(t, "install", "--from", file, "--lang", "en"); code != 1 || !strings.Contains(out, "not a copy of Tabularia") || strings.Contains(out, "… Checks") {
+		t.Errorf("%d %s", code, out)
+	}
+	home(t, finished)
+	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":false}}]';; `)
+	if code, out := main(t, "save", "--lang", "en"); code != 1 || !strings.Contains(out, "is stopped") || !strings.Contains(out, " start\n") {
+		t.Errorf("%d %s", code, out)
+	}
+	if _, out := main(t, "status", "--lang", "en"); !strings.Contains(out, "No copy has been saved yet") {
+		t.Error(out)
+	}
+	if code, out := main(t, "save", "--json"); code != 1 || !strings.Contains(out, `"copy_asleep"`) {
+		t.Errorf("%d %s", code, out)
 	}
 }

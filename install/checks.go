@@ -3,6 +3,7 @@ package install
 import (
 	"context"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -68,6 +69,9 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	}
 	if o.Extras.has(Scripts) && !has.has(Scripts) { // the first images built take a few GB
 		needDisk, wantDisk, freeMem = needDisk+3*gb, wantDisk+10*gb, freeMem+gb
+	}
+	if c, err := os.Stat(o.From); err == nil { // what is in the copy goes there too
+		needDisk, wantDisk = needDisk+c.Size(), wantDisk+c.Size()
 	}
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}
 	add := func(id string, l Level, found engine.Msg, p *engine.Problem) {

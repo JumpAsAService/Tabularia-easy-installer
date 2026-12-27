@@ -48,6 +48,8 @@ type Status struct {
 	Open    bool      `json:"open,omitempty"`    // Tabularia was never in it: the components may still change
 	Pending []string  `json:"pending,omitempty"` // components it was not given yet: they may still change
 	Samples string    `json:"samples,omitempty"` // loading, ready or failed; empty: none here
+	From    string    `json:"from,omitempty"`    // the copy it is starting from
+	Copy    *Saved    `json:"copy,omitempty"`    // the last one saved
 }
 
 func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
@@ -61,6 +63,7 @@ func StatusOf(ctx context.Context, name string, h Home) (Status, error) {
 	}
 	s.URL, s.Email, s.Version, s.Since, s.Files = URL(st.Port), st.Email, st.Version, st.Since, string(h)
 	s.Backup, s.Begun, s.Open, s.Pending = st.Backup, st.NodeID == "", st.Open, st.Pending
+	s.From, s.Copy = st.From, st.Copy
 	if st.against() < 0 {
 		s.Upgrade = Version
 	}

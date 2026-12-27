@@ -339,6 +339,94 @@ const stories = {
     await p.button(T['ui.samples_add']).do('click')
     assert.deepEqual([p.server.posted[0][1].action, p.server.posted[0][1].samples], ['install', 'small'])
   },
+  async 'a copy is saved, and it says where it is and what to do with it'() {
+    const p = await open({ status: running })
+    assert(p.sees(T['ui.save_about']) && p.sees(T['ui.save_none']), p.panel.seen)
+    await p.button(T['ui.save']).do('click')
+    assert.equal(p.server.posted[0][1].action, 'save')
+    await p.tell({ kind: 'plan', steps: [{ id: 'copy' }] }, { kind: 'start', step: 'copy' }, { kind: 'progress', step: 'copy', current: 5e6, total: 1e7, unit: 'bytes' })
+    assert(p.sees(T['doing.copy']) && p.sees('5 of 10 MB') && p.button(T['ui.stop_run']), p.panel.seen)
+    p.server.state = { copies: { dir: '/home/ada/Tabularia-copies', shows: true } }
+    p.server.status = { ...running, copy: { file: '/home/ada/Tabularia-copies/a.tabularia', bytes: 12e6, made: '2026-12-27T10:00:00Z', bucket: 'theirs' } }
+    await p.tell({ kind: 'done', step: 'copy', msg: { key: 'done.copy', args: { size: 12 } } }, { kind: 'finish' })
+    for (const said of [T['ui.saved'], '/home/ada/Tabularia-copies/a.tabularia', '12 MB', T['ui.saved_away'], T['ui.saved_secret'], T['ui.saved_outside'].replace('{bucket}', 'theirs')]) assert(p.sees(said), `${said}: ${p.panel.seen}`)
+    await p.button(T['ui.folder']).do('click')
+    assert.equal(p.server.posted.at(-1)[0], '/api/folder')
+  },
+  async 'a copy that fails or is stopped leaves Tabularia as it was'() {
+    for (const code of ['copy_space', 'stopped']) {
+      const p = await open({ status: running })
+      await p.button(T['ui.save']).do('click')
+      await p.tell({ kind: 'plan', steps: [{ id: 'copy' }] }, { kind: 'start', step: 'copy' }, { kind: code === 'stopped' ? code : 'failed', step: 'copy', problem: { code, args: { dir: '/x', free: 1, want: 2 } } }, { kind: 'finish', problem: { code, args: { dir: '/x', free: 1, want: 2 } } })
+      if (code !== 'stopped') {
+        assert(p.sees(T['problem.copy_space.title']) && p.sees(running.url), p.panel.seen)
+        await p.button(T['ui.extras_back']).do('click')
+      }
+      assert(p.sees(T['ui.running_now']) && p.button(T['ui.save']), p.panel.seen)
+    }
+  },
+  async 'before uninstalling, a copy is offered'() {
+    const p = await open({ status: running })
+    await p.button(T['ui.uninstall']).do('click')
+    assert(p.sees(T['ui.uninstall_save']), p.panel.seen)
+    const inside = p.find('.sure')
+    await p.button(T['ui.save'], inside).do('click')
+    assert.equal(p.server.posted.at(-1)[1].action, 'save')
+  },
+  async 'starting from a copy is one choice and one button'() {
+    const good = (file, made) => ({ file, bytes: 5e9, made, version: '1.0.0', email: 'bob@example.com' })
+    const copies = { dir: '/c', shows: true, files: [good('/c/new.tabularia', '2026-12-27T10:00:00Z'), { ...good('/c/old.tabularia', '2026-12-01T10:00:00Z'), bucket: 'theirs' }, { file: '/c/bad.tabularia', bytes: 0, made: '0001-01-01T00:00:00Z', problem: { code: 'copy_broken', args: {} } }] }
+    const p = await open({ state: { copies } })
+    await p.button(T['ui.from_have']).do('click')
+    assert(p.sees(T['ui.from_about']) && p.sees('bob@example.com') && p.sees('4.7 GB') && p.sees('bad.tabularia') && p.sees(T['problem.copy_broken.title']) && !p.find('#email'), p.panel.seen)
+    const radio = (file) => [...p.panel.all()].find((k) => k.type === 'radio' && k.value === file)
+    assert(radio('/c/new.tabularia').checked && radio('/c/bad.tabularia').disabled && !p.sees('theirs'))
+    await radio('/c/old.tabularia').do('change')
+    assert(p.sees(T['ui.from_outside'].replace('{bucket}', 'theirs')), p.panel.seen)
+    copies.files.unshift(good('/c/newer.tabularia', '2026-12-28T10:00:00Z')) // put in the folder now
+    await p.pass(3000)
+    assert(radio('/c/newer.tabularia') && radio('/c/old.tabularia').checked && !radio('/c/newer.tabularia').checked, 'the choice stays')
+    p.server.refuse = (path) => path === '/api/run' && [422, { from: { code: 'copy_newer', args: { here: '9', version: '1' } } }]
+    await p.button(T['ui.from_go']).do('click')
+    assert(p.sees(T['problem.copy_newer.title']) && !p.button(T['ui.from_go']).disabled, p.panel.seen)
+    p.find('#path').value = ' /elsewhere/x.tabularia '
+    await p.find('#path').do('input')
+    assert(!p.sees(T['problem.copy_newer.title']), p.panel.seen)
+    await p.pass(3000)
+    p.server.refuse = () => 0
+    await p.button(T['ui.from_go']).do('click')
+    assert.deepEqual([p.server.posted.at(-1)[1].action, p.server.posted.at(-1)[1].from], ['install', '/elsewhere/x.tabularia'])
+    Object.assign(p.server, { state: { copies: { ...copies, from: true } }, status: running })
+    await p.tell({ ...plan, steps: [...state.plan, { id: 'refill', needs: ['storage'] }] }, { kind: 'start', step: 'refill' })
+    assert(p.sees(T['doing.refill']), p.panel.seen)
+    await p.tell({ kind: 'done', step: 'refill', msg: { key: 'done.refill' } }, { kind: 'start', step: 'open' }, { kind: 'done', step: 'open', msg: { key: 'done.open' } }, { kind: 'finish' })
+    assert(p.sees(T['ui.installed_in']) && p.sees(T['ui.first_copy']) && p.sees(T['ui.password_now']), p.panel.seen)
+  },
+  async 'without copies the button waits for one'() {
+    const p = await open({ state: { copies: { dir: '/c', shows: false, files: null } } })
+    await p.button(T['ui.from_have']).do('click')
+    assert(p.button(T['ui.from_go']).disabled && p.sees('/c') && !p.button(T['ui.folder']), p.panel.seen)
+    await p.button(T['ui.extras_back']).do('click')
+    assert(p.find('#email') && p.sees(T['ui.fine']), p.panel.seen)
+  },
+  async 'what is gone comes back from a copy, or from empty'() {
+    const p = await open({ status: { phase: 'gone' } })
+    assert(p.button(T['ui.start_empty']), p.panel.seen)
+    await p.button(T['ui.from']).do('click')
+    assert(p.button(T['ui.from_go']), p.panel.seen)
+  },
+  async 'the file went away half way: another can be chosen'() {
+    const p = await open({ state: { failed: true, action: 'install' }, status: { phase: 'partial', open: true, from: '/usb/a.tabularia' } })
+    const problem = { code: 'copy_missing', args: { file: '/usb/a.tabularia' } }
+    await p.tell(plan, { kind: 'start', step: 'checks' }, { kind: 'failed', step: 'checks', problem }, { kind: 'finish', problem })
+    assert(p.sees(T['problem.copy_missing.title']) && !p.button(T['ui.extras_fix']), p.panel.seen)
+    await p.button(T['ui.again']).do('click')
+    assert.equal(p.server.posted.at(-1)[1].from, '/usb/a.tabularia')
+    p.server.seq = 0
+    await p.tell(plan, { kind: 'start', step: 'checks' }, { kind: 'failed', step: 'checks', problem }, { kind: 'finish', problem })
+    await p.button(T['ui.from']).do('click')
+    assert(p.find('#path'), p.panel.seen)
+  },
 }
 const { log } = console
 let bad = 0

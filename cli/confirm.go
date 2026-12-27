@@ -78,7 +78,7 @@ func (m *confirm) View() tea.View {
 	return tea.NewView(s)
 }
 
-func sure(w words, name, bucket string) (bool, error) {
+func sure(w words, name, bucket, save string) (bool, error) {
 	t := textinput.New()
 	t.Prompt = ""
 	t.SetWidth(34)
@@ -87,6 +87,7 @@ func sure(w words, name, bucket string) (bool, error) {
 	if bucket != "" {
 		m.text += " " + w.T("ui.uninstall_storage", "bucket", bucket)
 	}
+	m.text += "\n\n" + w.T("cli.save_with", "command", save)
 	_, err := tea.NewProgram(m).Run()
 	return m.yes, err
 }
