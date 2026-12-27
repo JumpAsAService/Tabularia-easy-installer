@@ -39,6 +39,7 @@ type app struct {
 	home  install.Home
 	lang  string // as somebody said it, or this computer; empty: nobody did
 	yes   bool
+	needs bool // what is missing on this computer may be installed
 	plain bool
 	json  bool
 	quiet bool            // does not open the browser
@@ -68,6 +69,7 @@ func Main(args []string) int {
 	https, certificate := fs.String("https", "", ""), fs.String("certificate", "", "")
 	key, address := fs.String("key", "", ""), fs.String("address", "", "")
 	fs.BoolVar(&a.yes, "yes", false, "")
+	fs.BoolVar(&a.needs, "accept-needs", false, "")
 	fs.BoolVar(&a.plain, "plain", false, "")
 	fs.BoolVar(&a.json, "json", false, "")
 	fs.BoolVar(&a.quiet, "no-open", false, "")
@@ -349,10 +351,22 @@ func (a *app) help() {
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
 		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")}, {"--components", w.T("cli.opt_components")},
 		{"--https", w.T("cli.opt_https")}, {"--certificate", w.T("cli.opt_certificate")}, {"--key", w.T("cli.opt_key")}, {"--address", w.T("cli.opt_address")},
-		{"--yes", w.T("cli.opt_yes")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
+		{"--yes", w.T("cli.opt_yes")}, {"--accept-needs", w.T("cli.opt_accept_needs")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},
 		{"--json", w.T("cli.opt_json")}, {"--lang", w.T("cli.opt_lang")},
 	})
-	a.say("\n%s\n\n", indent(ink(p.muted, wrap(w.T("cli.password_env")+" "+w.T("ui.company"), a.width()-4)), 2))
+	a.say("\n%s\n", indent(ink(p.muted, wrap(w.T("cli.password_env"), a.width()-4)), 2))
+	for _, s := range a.outside() {
+		a.say("\n%s\n", indent(ink(p.muted, s), 2))
+	}
+	a.say("\n")
+}
+
+// outside is where to go for what this program does not do.
+func (a *app) outside() []string {
+	return []string{
+		wrap(a.w.T("ui.company"), a.width()-6) + "\n" + install.GuidesURL,
+		wrap(a.w.T("ui.help")+" "+a.w.T("ui.help_open")+". "+a.w.T("ui.help_public"), a.width()-6) + "\n" + install.HelpURL,
+	}
 }
 
 func (a *app) check(ctx context.Context) int {
@@ -387,6 +401,9 @@ func (a *app) install(ctx context.Context) int {
 	o, goingOn := install.Settled(a.opts, a.home)
 	if goingOn && a.differs(o) {
 		return a.fail(engine.Fail("already_set", nil, "email", o.Email, "port", o.Port))
+	}
+	if code, on := a.provide(ctx); !on {
+		return code
 	}
 	if !goingOn && !a.yes && !a.plain && !a.json {
 		var yes bool
@@ -613,7 +630,7 @@ func (a *app) ready(p palette) {
 	if url == install.URL(st.Port) {
 		share = indent(w.T("cli.share_with", "command", a.command("share")), 4)
 	}
-	notes := []string{w.T("ui.facts", "node", a.home.Node()), more, w.T("ui.company")}
+	notes := []string{w.T("ui.facts", "node", a.home.Node()), more}
 	if screen() {
 		notes = append([]string{w.T("ui.tomorrow") + ": " + w.T(tomorrow, "url", install.URL(st.Port))}, notes...)
 	} else if share != "" { // on a server that address opens for nobody: this comes first
@@ -623,7 +640,10 @@ func (a *app) ready(p palette) {
 	for _, s := range notes {
 		a.say("\n%s\n", indent(ink(p.muted, wrap(s, a.width()-6)), 4))
 	}
-	a.say("    %s\n\n", ink(p.muted, install.GuidesURL))
+	for _, s := range a.outside() {
+		a.say("\n%s\n", indent(ink(p.muted, s), 4))
+	}
+	a.say("\n")
 	if share != "" {
 		a.say("%s\n\n", share)
 	}

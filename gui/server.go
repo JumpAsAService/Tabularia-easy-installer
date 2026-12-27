@@ -47,7 +47,7 @@ type Server struct {
 
 	mu      sync.Mutex
 	good    map[string]bool // for one opening: in the addresses given to a browser, which other people of this computer may see
-	action  string          // of the last run: install, start, stop, share, uninstall
+	action  string          // of the last run: install, needs, start, stop, share, uninstall
 	events  []engine.Event
 	news    chan struct{} // closed and made again at each event
 	running bool
@@ -268,7 +268,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		"lang": cat.Lang, "languages": languages, "text": cat.Text,
 		"sizes": install.Sizes, "components": install.Components, "version": install.Version, "build": s.build, "program": s.Program, "guides": install.GuidesURL, "news": install.ReleaseURL(install.Version),
 		"options": map[string]any{"name": o.Name, "port": o.Port, "email": o.Email, "samples": o.Samples, "extras": o.Extras.Shown(), "https": https, "minPassword": install.MinPassword},
-		"status":  st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL, "desktop": install.DesktopURL(),
+		"needs":   install.Missing(r.Context()), "help": install.HelpURL,
+		"status": st, "problem": problem, "plan": plan, "running": running, "action": action, "failed": failed, "node": s.home.Node(), "restore": install.RestoreURL, "desktop": install.DesktopURL(),
 	})
 }
 
@@ -314,6 +315,7 @@ type order struct {
 		Key         string `json:"key"`
 		Address     string `json:"address"`
 	} `json:"https"` // of the colleagues; empty: as it was
+	Accept bool `json:"accept"` // of what is missing: the list was read, and may be installed
 }
 
 func (s *Server) run(w http.ResponseWriter, r *http.Request) {
@@ -372,6 +374,13 @@ func (s *Server) run(w http.ResponseWriter, r *http.Request) {
 		}
 		o.Upgrade = true
 		steps = install.Steps(o, s.home)
+	case "needs":
+		needs := install.Missing(r.Context())
+		if !ask.Accept || len(needs) == 0 {
+			reply(w, http.StatusUnprocessableEntity, nil)
+			return
+		}
+		steps = install.NeedSteps(needs, false)
 	case "start":
 		steps = install.StartSteps(s.opts.Name, s.home)
 	case "stop":

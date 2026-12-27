@@ -83,6 +83,9 @@ async function open(is) {
 }
 const running = { phase: 'running', url: 'http://localhost:18099', email: 'ada@example.com', version: state.version, since: new Date().toISOString() }
 const plan = { kind: 'plan', steps: state.plan }
+const getting = { kind: 'plan', steps: [{ id: 'docker' }] }
+const windows = { desktop: 'https://desktop.docker.com/x', needs: [{ id: 'wsl', command: 'wsl --install' }, { id: 'docker_windows', terms: 'https://example.com', bytes: 6e8 }] }
+const lacking = (state) => ({ state, checks: [{ id: 'docker', level: 'fail', found: { key: 'found.docker_missing' }, problem: { code: 'docker_missing' } }] })
 
 const stories = {
   async 'three questions, and the sample data is proposed'() {
@@ -99,11 +102,50 @@ const stories = {
     assert(p.sees(T['ui.port']), p.panel.seen)
   },
   async 'without Docker nothing is asked, and the page goes on by itself'() {
-    const p = await open({ state: { desktop: 'https://desktop.docker.com/x' }, checks: [{ id: 'docker', level: 'fail', found: { key: 'found.docker_missing' }, problem: { code: 'docker_missing' } }] })
-    assert(p.sees(T['ui.docker_get']) && !p.find('#email'), p.panel.seen)
+    const p = await open(lacking(windows))
+    assert(p.sees(T['need.wsl']) && p.sees(T['need.docker_windows.terms']) && p.sees(T['ui.needs_mine']) && !p.find('#email'), p.panel.seen)
     p.server.checks = []
     await p.pass(3000)
     assert(p.find('#email') && document.activeElement === p.find('#email'), p.panel.seen)
+  },
+  async 'what is missing is installed only once it is accepted'() {
+    const p = await open(lacking(windows)), go = p.button(T['ui.needs_install'])
+    assert(go.disabled && !p.find('#accept').checked)
+    p.find('#accept').checked = true
+    await p.find('#accept').do('change')
+    await p.pass(3000) // the page is looking all the while, and does not forget it
+    assert(!p.button(T['ui.needs_install']).disabled && p.find('#accept').checked)
+    await p.button(T['ui.needs_install']).do('click')
+    assert.deepEqual([p.server.posted[0][1].action, p.server.posted[0][1].accept], ['needs', true])
+    await p.tell(getting, { kind: 'start', step: 'docker' }, { kind: 'progress', step: 'docker', current: 3e8, total: 6e8, unit: 'bytes' })
+    assert(p.sees(T['doing.docker']) && p.sees('300') && p.button(T['ui.stop_run']), p.panel.seen)
+    await p.tell({ kind: 'done', step: 'docker', msg: { key: 'done.docker_opened' } }, { kind: 'finish' })
+    assert(p.sees(T['ui.docker_follow']) && p.sees(T['ui.docker_open']) && !p.find('#accept'), p.panel.seen)
+    p.server.checks = []
+    await p.pass(3000)
+    assert(p.find('#email'), p.panel.seen)
+  },
+  async 'what could not be installed leaves the way by hand open'() {
+    const linux = { needs: [{ id: 'docker_linux', terms: 'https://example.com', command: 'sudo sh -c x' }] }
+    const p = await open(lacking(linux))
+    assert(!p.sees('sudo sh -c x') && p.panel.textContent.includes('sudo sh -c x'), p.panel.seen) // among the details, before accepting
+    p.find('#accept').checked = true
+    await p.find('#accept').do('change')
+    await p.button(T['ui.needs_install']).do('click')
+    await p.tell(getting, { kind: 'start', step: 'docker' }, { kind: 'failed', step: 'docker', problem: { code: 'need_admin', detail: 'no' } }, { kind: 'finish', problem: { code: 'need_admin', detail: 'no' } })
+    assert(p.sees(T['problem.need_admin.title']) && p.sees('sudo sh -c x') && p.button(T['ui.needs_install']).disabled, p.panel.seen)
+    await p.button(T['ui.needs_mine']).do('click')
+    assert(p.sees('docs.docker.com/engine/install') && p.sees(T['ui.docker_wait']) && !p.find('#accept'), p.panel.seen)
+    // installed after all: only the user has to sign in again
+    p.server.checks = [{ id: 'docker', level: 'fail', found: { key: 'found.docker_none' }, problem: { code: 'docker_signout' } }]
+    await p.pass(3000)
+    assert(p.sees(T['problem.docker_signout.title']) && p.button(T['ui.recheck']) && !p.sees(T['ui.docker_wait']), p.panel.seen)
+  },
+  async 'what went wrong can be reported, and nothing of it is in the address'() {
+    const p = await open({ state: { failed: true, action: 'install' }, status: { phase: 'partial', open: true } })
+    await p.tell(plan, { kind: 'start', step: 'images' }, { kind: 'failed', step: 'images', problem: { code: 'pull_failed', detail: 'secret.example.com' } }, { kind: 'finish', problem: { code: 'pull_failed', detail: 'secret.example.com' } })
+    const link = [...p.panel.all()].find((k) => k.tag === 'a' && k.textContent === T['ui.help_report'])
+    assert(link.attrs.href === state.help && p.panel.textContent.includes(T['ui.help_paste']), p.panel.textContent)
   },
   async 'it goes on also where a check takes ten seconds'() { // the network drops what goes straight to Docker Hub
     const p = await open({ slow: 10e3, checks: [{ id: 'docker', level: 'fail', found: { key: 'found.docker_none' }, problem: { code: 'docker_stopped' } }] })

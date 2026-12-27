@@ -142,6 +142,8 @@ func askDocker(ctx context.Context) (dockerInfo, *engine.Problem) {
 	switch {
 	case err == nil && d.ServerVersion == "" && strings.Contains(out, `"host"`): // its own shape
 		return d, engine.Fail("docker_podman", nil)
+	case err != nil && strings.Contains(err.Error(), "permission denied") && joined():
+		return d, engine.Fail("docker_signout", err)
 	case err != nil && strings.Contains(err.Error(), "permission denied"):
 		return d, engine.Fail("docker_permission", err)
 	case err != nil || d.ServerVersion == "":

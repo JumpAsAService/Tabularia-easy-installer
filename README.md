@@ -37,15 +37,29 @@ It says that it cannot verify `tabularia-installer.command`.
 
 1. A window with a few lines opens, and the page in your browser. Leave the window open until the installation
    is over. The page can be closed.
-2. Tabularia works inside another program, Docker Desktop. If you do not have it, the page gives you the button
-   to download it, and goes on by itself as soon as it is ready. In companies with more than 250 employees, or
-   more than 10 million dollars of revenue, Docker Desktop has to be paid for: ask your IT.
+2. Tabularia works inside another program, Docker. If something is missing, the page [lists it](#what-it-may-have-to-install)
+   and installs it only after you accept; or it tells you how to do it yourself. It goes on by itself as soon as Docker
+   is ready.
 3. The page asks for your e-mail, a password and whether you want sample data. Say yes: they come with a guided
    tour.
 4. Press **Install**. It usually takes about ten minutes, almost all of them to download 1.4 GB. If Docker is not
    there yet, keep an hour free.
 
 At the end there are the address, how to sign in, and the button **Open Tabularia**.
+
+### What it may have to install
+
+Only what is missing, and only if you accept. On Windows and on a Mac you follow the windows of Docker's own
+installation, and Docker asks you to accept its terms the first time you open it: the installer never does it for you.
+
+| | What | On which terms |
+|---|---|---|
+| **Windows** 10 22H2, 11 23H2 or later, 8 GB of memory | Docker Desktop, 600 MB, and WSL 2, a part of Windows. The computer may restart: then open the installer again | [Docker's][terms] |
+| **Mac**, one of the last three versions of macOS, 4 GB of memory | Docker Desktop, 600 MB | [Docker's][terms] |
+| **Linux**: Debian, Ubuntu, Fedora, openSUSE, Arch and those made from Debian, Ubuntu or Arch | Docker Engine, from the packages of the distribution. Your user is let use it, which gives the same powers as an administrator | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
+
+Docker Desktop is free for personal use, for schools, for non-commercial open source projects and for companies with
+fewer than 250 employees and less than 10 million dollars of revenue. The others, and public bodies, have to pay.
 
 ## Let your colleagues try it
 
@@ -59,13 +73,13 @@ You need Ubuntu 22.04, Debian 11, Red Hat 9 or later, on a computer or a virtual
 ten or fifteen people and 20 GB of free disk. If you have a Windows Server, make a Linux virtual machine: Docker
 Desktop does not run on Windows Server.
 
-1. Install Docker Engine, as [Docker explains](https://docs.docker.com/engine/install/) for each Linux. Then have it
-   start with the server, and let your user use it:
+1. On Red Hat and those made from it, install Docker Engine as [Docker explains](https://docs.docker.com/engine/install/).
+   Then have it start with the server, let your user use it, and sign out and in again:
 
        sudo systemctl enable --now docker
        sudo usermod -aG docker $USER
 
-   Sign out and in again.
+   On Debian, Ubuntu and Fedora the installer does all this, at step 3.
 
 2. Copy the [file for Linux][files] to the server, and there:
 
@@ -78,7 +92,9 @@ Desktop does not run on Windows Server.
 
        tabularia-installer install
 
-   If the connection to the server falls, write the same again: it goes on from where it was.
+   If Docker is missing, it first shows what it would install, with the exact command, and asks. Then sign out and in
+   again, and write the same command. If the connection to the server falls, write it again too: it goes on from where
+   it was.
 
 4. Let your colleagues in. It gives you the address to send them, with the first free port from 8081 on:
 
@@ -148,7 +164,9 @@ browser's cache, which remembers the encrypted one.
 | Your colleagues cannot come in | The computer must be on and awake, on the same network, with the port allowed in the firewall. In another network its address is another: open the installer and send them the new one |
 | Tabularia is no longer in Docker | Its container was deleted, and the work in it is lost. The page lets you start again from empty |
 
-If it is not enough, the page has **Details**, with a button to copy them for your IT.
+If it is not enough, the page has **Details**, with a button to copy them for your IT. Or
+[open an issue on GitHub](https://github.com/JumpAsAService/Tabularia/issues/new/choose): it takes an account, and
+everybody can read it, so leave out passwords and data. The installer sends nothing by itself.
 
 ## Upgrade
 
@@ -179,6 +197,9 @@ Without a command it opens the page, or asks its questions in the terminal where
 SSH. To install from a script:
 
     TABULARIA_ADMIN_PASSWORD=… tabularia-installer install --email ada@example.com --yes
+
+`--yes` does not accept what is not ours: where Docker is missing the command says what it would install and stops.
+`--accept-needs` accepts that too. It uses `sudo`, which must not need a password if nobody is there to give it.
 
 | Command | What it does |
 |---|---|
@@ -318,6 +339,8 @@ On Linux, with Go 1.27 or later:
 
 [AGPL-3.0](LICENSE), as Tabularia. Contributions from outside need a written agreement first: open an issue before you
 write code.
+
+[terms]: https://www.docker.com/legal/docker-subscription-service-agreement
 
 <!-- Where the files are to be downloaded from: the one address to change when they are published. -->
 [files]: #make-the-files

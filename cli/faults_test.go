@@ -415,3 +415,44 @@ func TestNotWaitingForTheSamples(t *testing.T) {
 		t.Error("they still do")
 	}
 }
+
+// --yes accepts what is ours to ask, not the conditions of others; and every sentence is there.
+func TestWhatIsMissingIsAccepted(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("what is missing here is another thing")
+	}
+	home(t, "")
+	dir := t.TempDir() // a computer without Docker, whose packages can be asked for
+	for _, tool := range []string{"apt-get", "dnf", "zypper", "pacman"} {
+		os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\n"), 0o755)
+	}
+	os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\n/bin/touch "+dir+"/asked\necho no >&2; exit 1\n"), 0o755)
+	t.Setenv("PATH", dir)
+	if len(install.Missing(t.Context())) == 0 {
+		t.Skip("this Linux is one whose Docker is not installed from here")
+	}
+	code, out := main(t, "install", "--yes", "--lang", "en", "--email", "ada@example.com")
+	if _, err := os.Stat(filepath.Join(dir, "asked")); err == nil || code != 1 || !strings.Contains(out, "--accept-needs") || !strings.Contains(out, "usermod") {
+		t.Errorf("%d %v %s", code, err, out)
+	}
+	if os.Geteuid() == 0 {
+		return
+	}
+	code, out = main(t, "install", "--yes", "--accept-needs", "--lang", "en", "--email", "ada@example.com")
+	if _, err := os.Stat(filepath.Join(dir, "asked")); err != nil || code != 1 || !strings.Contains(out, "permission did not arrive") {
+		t.Errorf("%d %v %s", code, err, out)
+	}
+}
+
+func TestEveryNeedIsExplained(t *testing.T) {
+	a := &app{w: i18n.Load("en"), plain: true}
+	for _, id := range []string{"wsl", "docker_windows", "docker_mac", "docker_linux"} {
+		n := install.Need{ID: id}
+		if id != "wsl" {
+			n.Terms = "https://example.com"
+		}
+		if out := a.list(a.palette(), []install.Need{n}); strings.Contains(out, "need.") {
+			t.Errorf("%s: %s", id, out)
+		}
+	}
+}
