@@ -363,10 +363,10 @@ the statistical models, the notebooks and the data API: they are part of Tabular
 
 On Linux, with Go 1.27 or later:
 
-    scripts/release.sh 1.5.5                 # the files to download, in dist/
+    scripts/release.sh 1.5.6                 # the files to download, in dist/
     CGO_ENABLED=0 go build -o dist/tabularia-installer ./cmd/tabularia-installer      # one for this computer
     go test ./...
-    scripts/chart.sh ../Tabularia 1.5.5      # only to change the version of Tabularia
+    scripts/chart.sh ../Tabularia 1.5.6      # only to change the version of Tabularia
     go run ./scripts/licenses                # after a change of go.mod; a test says when it is needed
 
 | Folder | What is in it |

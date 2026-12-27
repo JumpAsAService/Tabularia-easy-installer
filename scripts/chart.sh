@@ -1,7 +1,7 @@
 #!/bin/sh
 # Takes the Helm chart of a released Tabularia from a clone of it, at the release's tag:
 # the installer carries the chart that release was tested with, not today's.
-#   scripts/chart.sh ../Tabularia 1.5.5
+#   scripts/chart.sh ../Tabularia 1.5.6
 set -eu
 clone=$1; version=$2
 here=$(cd "$(dirname "$0")/.." && pwd)

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Writes in dist/ the files people download, with their checksums. The version is the
 # installer's own:
-#   scripts/release.sh 1.5.5
+#   scripts/release.sh 1.5.6
 set -eu
 version=$1
 cd "$(dirname "$0")/.."
