@@ -213,7 +213,7 @@
   "problem.docker_missing.fix": "Tabularia gira dentro Docker. Installalo da docs.docker.com/get-docker, poi aprilo.",
   "problem.docker_missing.fix.linux": "Tabularia gira dentro Docker. Installalo come dice docs.docker.com/engine/install, poi avvialo: sudo systemctl enable --now docker",
   "problem.docker_restart.title": "Adesso riavvia il computer",
-  "problem.docker_restart.fix": "La parte di Windows che mancava è stata aggiunta. Riavvia il computer, poi riapri questo programma: va avanti da dove era.",
+  "problem.docker_restart.fix": "La parte di Windows che mancava è stata aggiunta. Scegli «Riavvia» e non «Arresta»: spegnerlo e riaccenderlo può non bastare. Poi riapri questo programma: va avanti da dove era.",
   "problem.docker_ask.title": "Docker non è installato",
   "problem.docker_ask.fix": "Tabularia gira dentro Docker, e su questo computer non si può installare da qui. Chiedi a chi gestisce il computer di farlo: le istruzioni sono su docs.docker.com/engine/install.",
   "problem.docker_stopped.title": "Docker non è attivo",

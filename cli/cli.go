@@ -419,18 +419,19 @@ func (a *app) fromCopy(ctx context.Context) int {
 		p = o.Validate()["port"]
 	}
 	if p != nil {
-		if a.fail(p); p.Code == "copy_back" {
+		if a.fail(p); p.Code == "copy_back" && !a.json {
 			a.say("  %s\n\n", a.w.T("cli.go_on", "command", a.command("install")))
 		}
 		return 1
 	}
+	a.opts = o
 	if code, on := a.provide(ctx); !on {
 		return code
 	}
 	if s := o.Extras[install.Storage]; len(s) > 0 && !a.json {
 		a.say("\n%s\n", indent(wrap(a.w.T("ui.from_outside", "bucket", s[0]["bucket"]), a.width()-4), 2))
 	}
-	a.opts, a.usual = o, a.w.T("ui.usual")
+	a.usual = a.w.T("ui.usual")
 	return a.operate(ctx, a.w.T("ui.setup_title"), install.Steps(o, a.home), a.ready)
 }
 

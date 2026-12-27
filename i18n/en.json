@@ -213,7 +213,7 @@
   "problem.docker_missing.fix": "Tabularia runs inside Docker. Install it from docs.docker.com/get-docker, then open it.",
   "problem.docker_missing.fix.linux": "Tabularia runs inside Docker. Install it as docs.docker.com/engine/install says, then start it: sudo systemctl enable --now docker",
   "problem.docker_restart.title": "Now restart the computer",
-  "problem.docker_restart.fix": "The part of Windows that was missing has been added. Restart the computer, then open this program again: it goes on from where it was.",
+  "problem.docker_restart.fix": "The part of Windows that was missing has been added. Choose «Restart» and not «Shut down»: turning it off and on again may not be enough. Then open this program again: it goes on from where it was.",
   "problem.docker_ask.title": "Docker is not installed",
   "problem.docker_ask.fix": "Tabularia runs inside Docker, and on this computer it cannot be installed from here. Ask whoever looks after the computer to do it: the instructions are at docs.docker.com/engine/install.",
   "problem.docker_stopped.title": "Docker is not running",

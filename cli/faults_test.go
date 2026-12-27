@@ -464,6 +464,10 @@ func TestWhatIsMissingIsAccepted(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "asked")); err == nil || code != 1 || !strings.Contains(out, "--accept-needs") || !strings.Contains(out, "usermod") {
 		t.Errorf("%d %v %s", code, err, out)
 	}
+	file := aCopy(t) // and a copy to start from is not lost on the way
+	if code, out := main(t, "install", "--from", file, "--plain", "--lang", "en"); code != 1 || !strings.Contains(out, ` install --from "`+file+`" --accept-needs`) {
+		t.Errorf("%d %s", code, out)
+	}
 	if os.Geteuid() == 0 {
 		return
 	}
@@ -531,6 +535,9 @@ func TestTheCopyIsNotForgotten(t *testing.T) {
 	docker(t, `inspect) echo '[{"Id":"abc","State":{"Running":true}}]';; `)
 	if code, out := main(t, "install", "--from", file, "--lang", "en", "--plain"); code != 1 || !strings.Contains(out, "is here already") || !strings.Contains(out, " install\n") {
 		t.Errorf("%d\n%s", code, out)
+	}
+	if _, out := main(t, "install", "--from", file, "--json"); strings.Contains(out, " install\n") {
+		t.Errorf("not JSON: %s", out)
 	}
 }
 
