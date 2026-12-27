@@ -426,6 +426,8 @@
   "problem.clickhouse_blind.fix": "The server answers but cannot read {s3}. It must reach that address by itself: check its network, and the named collection if it has one.",
   "problem.clickhouse_refused.title": "ClickHouse does not let Tabularia in",
   "problem.clickhouse_refused.fix": "Check host, port, user, password and database of {host}. The details below say what it answered.",
+  "problem.clickhouse_used.title": "There are tables here that Tabularia would delete",
+  "problem.clickhouse_used.fix": "In the database «{database}» there is at least one table whose name begins with _mv_ or _mvs_: Tabularia uses those names for its own copies, and clears them by itself. Nothing was touched. Have a database made for Tabularia alone, and give that one. The table is in the details below.",
   "problem.server_refused.title": "The server «{name}» was not added",
   "problem.server_refused.fix": "Check its answers. The details below say what stopped it.",
   "problem.server_slow.title": "The server «{name}» is saved but not ready yet",
@@ -844,6 +846,7 @@
   "extra.port": "HTTP port",
   "extra.secure": "Encrypted connection (TLS)",
   "extra.database": "Database",
+  "extra.database.about": "Better one made for Tabularia alone.",
   "extra.username": "User",
   "extra.password": "Password",
   "extra.memory": "Memory of the server, in GB",
@@ -866,8 +869,9 @@
   "extra.mode.follow.about": "What is on the branch is published here.",
   "extra.branch": "Branch",
   "extra.folder": "Folder",
+  "extra.folder.about": "Only for Tabularia: when it writes, other files in this folder are removed from the branch.",
   "extra.repository": "Registry and path",
-  "extra.repository.about": "The images go under it.",
+  "extra.repository.about": "The images go under it. The path must be for this Tabularia alone.",
   "extra.ca": "Certificate of your company's authority",
   "extra.ca.about": "The path of the PEM file on this computer. Only if the registry's certificate is not a public one."
 }

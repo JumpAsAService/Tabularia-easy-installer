@@ -258,8 +258,11 @@ func RemoveSteps(name string, h Home) []engine.Step {
 	return []engine.Step{
 		{ID: "remove", Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 			st, node, err := ours(ctx, name, h)
-			if st, _ := h.State(); err != nil && st != nil && st.NodeID == "" && slices.Contains([]string{"cluster_not_ours", "installed_by_other"}, engine.AsProblem(err).Code) {
+			if is, _ := h.State(); err != nil && is != nil && is.NodeID == "" && slices.Contains([]string{"cluster_not_ours", "installed_by_other"}, engine.AsProblem(err).Code) {
 				err = nil // ours never came to be: only its files are left, and that cluster stays
+				if is.Base != "" {
+					docker(ctx, "image", "rm", is.Base) // Docker refuses if that one uses it
+				}
 			}
 			if err != nil {
 				return engine.Msg{}, err
@@ -292,10 +295,13 @@ func RemoveSteps(name string, h Home) []engine.Step {
 					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 				}
 			}
-			if err := os.RemoveAll(h.backups()); err != nil { // of no use without the keys
+			// the copies made before the upgrades are of no use without the keys. Not a copy of
+			// everything, or another file, that the person put there
+			if err := errors.Join(takeAway(h.backups(), "*.dump", "keys-*.json"), os.RemoveAll(h.cache())); err != nil {
 				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 			}
 			h.tidy()
+			os.Remove(h.backups())
 			os.Remove(string(h)) // only if nothing else was put there
 			return engine.M("done.files"), nil
 		}},

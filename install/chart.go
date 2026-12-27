@@ -148,12 +148,14 @@ func helmFor(h Home) (*action.Configuration, error) {
 	return cfg, cfg.Init(h.helmCluster(), appNS, "secret")
 }
 
+func (h Home) cache() string { return h.file("cache") }
+
 // helmCluster is the installation's cluster, and only that. Helm's own settings would also
 // read HELM_KUBEAPISERVER, HELM_KUBETOKEN and the like: for whoever has them set for a
 // cluster at work, that is where Tabularia and its passwords would go.
 func (h Home) helmCluster() *genericclioptions.ConfigFlags {
-	f, file, ns := genericclioptions.NewConfigFlags(false), h.Kubeconfig(), appNS
-	f.KubeConfig, f.Namespace = &file, &ns
+	f, file, ns, cache := genericclioptions.NewConfigFlags(false), h.Kubeconfig(), appNS, h.cache()
+	f.KubeConfig, f.Namespace, f.CacheDir = &file, &ns, &cache // which would be in the person's ~/.kube
 	return f.WithWrapConfigFn(func(c *rest.Config) *rest.Config {
 		c.QPS, c.Burst = 50, 100
 		return c

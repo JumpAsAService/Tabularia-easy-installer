@@ -99,7 +99,7 @@ var Components = []Component{
 		{ID: "token", Kind: "secret"},
 		{ID: "mode", Kind: "choice", Choices: []string{"write", "follow"}, Default: "write"},
 		{ID: "branch", Kind: "text", Default: "main", Extra: true},
-		{ID: "folder", Kind: "text", Default: "tabularia", Extra: true},
+		{ID: "folder", Kind: "text", Default: "tabularia"},
 		{ID: "username", Kind: "text", Default: "git", Extra: true},
 	}},
 	{ID: Registry, Fields: []Field{

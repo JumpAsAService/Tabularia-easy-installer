@@ -52,8 +52,10 @@ const (
 )
 
 // node is what docker says of a cluster called "test".
-func node(id, port string) string {
-	return `inspect) echo '[{"Id":"` + id + `","State":{"Running":true},"HostConfig":{"PortBindings":{"30080/tcp":[{"HostIp":"127.0.0.1","HostPort":"` + port + `"}]}}}]';; `
+func node(id, port string) string { return nodeOf(id, port, time.Now()) }
+
+func nodeOf(id, port string, made time.Time) string {
+	return `inspect) echo '[{"Id":"` + id + `","Created":"` + made.Format(time.RFC3339Nano) + `","State":{"Running":true},"HostConfig":{"PortBindings":{"30080/tcp":[{"HostIp":"127.0.0.1","HostPort":"` + port + `"}]}}}]';; `
 }
 
 func by(cases ...string) string {
@@ -161,17 +163,21 @@ func TestWhereDockerIs(t *testing.T) {
 // A cluster somebody else gave the same name to is never taken for ours: ours is deleted
 // and made again when it was left half way.
 func TestAClusterOfSomebodyElse(t *testing.T) {
+	now := time.Now()
 	for name, x := range map[string]struct {
 		st   State
 		node string
 		mine bool
 	}{
-		"finished":                {State{NodeID: "abc"}, node("abc", "18080"), true},
-		"finished, another now":   {State{NodeID: "abc"}, node("def", "18080"), false},
-		"half made":               {State{Making: 18080}, node("def", "18080"), true},
-		"half made, another now":  {State{Making: 18080}, node("def", "9999"), false},
-		"half made, a plain kind": {State{Making: 18080}, `inspect) echo '[{"Id":"def","State":{"Running":true}}]';; `, false},
-		"never begun":             {State{}, node("def", "18080"), false},
+		"finished":               {State{NodeID: "abc"}, node("abc", "18080"), true},
+		"finished, another now":  {State{NodeID: "abc"}, node("def", "18080"), false},
+		"half made":              {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(2*time.Second)), true},
+		"half made, another now": {State{Making: 18080, Begun: now}, nodeOf("def", "9999", now.Add(2*time.Second)), false},
+		// Docker went away before it made ours. Everybody is given the same name and port
+		"never made, another's since":  {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(time.Hour)), false},
+		"never made, another's before": {State{Making: 18080, Begun: now}, nodeOf("def", "18080", now.Add(-time.Hour)), false},
+		"half made, a plain kind":      {State{Making: 18080, Begun: now}, `inspect) echo '[{"Id":"def","State":{"Running":true}}]';; `, false},
+		"never begun":                  {State{}, node("def", "18080"), false},
 	} {
 		asked := pretend(t, by(goodInfo, x.node))
 		h := remember(t, x.st)
@@ -670,6 +676,91 @@ func TestTheImageOfTheNode(t *testing.T) {
 		if b, _ := os.ReadFile(asked); strings.Contains(string(b), "image rm kindest/node:") == theirs {
 			t.Errorf("%s:\n%s", name, b)
 		}
+	}
+}
+
+// An image that did not come is not ours: the person may take it by themselves later.
+func TestTheImageThatDidNotCome(t *testing.T) {
+	was := between
+	between = time.Millisecond
+	t.Cleanup(func() { between = was })
+	pretend(t, by(`image) echo "No such image: x" >&2; exit 1;; pull) echo "x509: no" >&2; exit 1;; context) echo npipe:////./pipe/x;; `, noNode, goodInfo))
+	h := remember(t, State{})
+	if err := makeCluster(t.Context(), opts(), h, silent()); err == nil {
+		t.Fatal("it was made")
+	}
+	if st, _ := h.State(); st.Base != "" || st.Making != 0 {
+		t.Errorf("%+v", st)
+	}
+}
+
+// A cluster of the person's that lost its first node: kind would delete the others.
+func TestAClusterWithoutItsFirstNode(t *testing.T) {
+	asked := pretend(t, by(goodInfo, noNode, `ps) echo test-worker;; image) :;; rm) :;; `))
+	h := remember(t, State{})
+	if err := makeCluster(t.Context(), opts(), h, silent()); codeOf(err) != "cluster_not_ours" {
+		t.Error(err)
+	}
+	if b, _ := os.ReadFile(asked); strings.Contains(string(b), "rm ") || strings.Contains(string(b), "run ") {
+		t.Errorf("it was touched:\n%s", b)
+	}
+}
+
+// Uninstalling takes what the installer wrote, by name: the rest of the folder is the person's.
+func TestWhatElseIsInTheFolder(t *testing.T) {
+	pretend(t, by(goodInfo, node("abc", "18080"), `ps|rm) :;; `))
+	h := remember(t, State{NodeID: "abc"})
+	ours := []string{"backups/1.5.4-20270101-101010.dump", "backups/keys-20270101-101010.json", "backups/.new-1", "cache/discovery/x.json"}
+	theirs := []string{"backups/all.tabularia", "backups/photos.zip", "notes.txt"}
+	for _, f := range append(ours, theirs...) {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(h.file(f)), 0o700), os.WriteFile(h.file(f), nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Run(t.Context(), h, RemoveSteps("test", h), func(engine.Event) {}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range ours {
+		if _, err := os.Stat(h.file(f)); err == nil {
+			t.Errorf("%s was left", f)
+		}
+	}
+	for _, f := range theirs {
+		if _, err := os.Stat(h.file(f)); err != nil {
+			t.Errorf("%s went away", f)
+		}
+	}
+	if _, err := os.Stat(h.file("state.json")); err == nil {
+		t.Error("the installation is still there")
+	}
+}
+
+// Two computers save in one folder of the network, both with the name everybody is given.
+func TestTheCopySomebodyElseIsMaking(t *testing.T) {
+	up := t.TempDir()
+	dir, near := filepath.Join(up, "a[bc]"), filepath.Join(up, "ab")
+	st := &State{Name: "test", NodeID: "0123456789abcdef"}
+	files := map[string]bool{ // whether it stays
+		filepath.Join(dir, ".new-test.0123456789ab.77"):  false,
+		filepath.Join(dir, ".new-test.fedcba987654.77"):  true,
+		filepath.Join(dir, ".new-test2.0123456789ab.77"): true,
+		filepath.Join(near, ".new-test.0123456789ab.77"): true,
+	}
+	for f := range files {
+		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, nil, 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := takeAway(dir, st.unfinished()); err != nil {
+		t.Fatal(err)
+	}
+	for f, stays := range files {
+		if _, err := os.Stat(f); (err == nil) != stays {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+	if err := takeAway(filepath.Join(up, "none"), "*"); err != nil {
+		t.Error(err)
 	}
 }
 

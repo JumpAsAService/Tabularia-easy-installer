@@ -272,8 +272,8 @@ func written(v any) func(io.Writer) error {
 
 // writeCopy makes the file in one move: until it was read again, check included, it has
 // another name, and if anything goes wrong it goes away. It never takes the place of another.
-func writeCopy(ctx context.Context, h Home, file string, pieces []piece, r *engine.Reporter, check func(dump io.Reader) error) (size int64, err error) {
-	tmp, err := os.CreateTemp(filepath.Dir(file), h.unfinished()) // 0600
+func writeCopy(ctx context.Context, unfinished, file string, pieces []piece, r *engine.Reporter, check func(dump io.Reader) error) (size int64, err error) {
+	tmp, err := os.CreateTemp(filepath.Dir(file), unfinished) // 0600
 	if err != nil {
 		return 0, engine.Fail("copy_closed", err, "dir", filepath.Dir(file))
 	}
@@ -323,9 +323,11 @@ func writeCopy(ctx context.Context, h Home, file string, pieces []piece, r *engi
 	return i.Size(), unlessBusy(func() error { return os.Rename(tmp.Name(), file) })
 }
 
-// unfinished is how a copy is called while it is made. Two installations may save in the
-// same folder: the name is of one, and has no dots.
-func (h Home) unfinished() string { return ".new-" + h.name() + ".*" }
+// unfinished is how a copy is called while it is made. Two installations may save in the same
+// folder, also of two computers and with the same name: it is of this one alone.
+func (st *State) unfinished() string {
+	return ".new-" + st.Name + "." + st.NodeID[:min(12, len(st.NodeID))] + ".*"
+}
 
 // copyFile is where a copy goes: the file somebody said, or in the folder they said, or in
 // the usual one.
@@ -448,10 +450,7 @@ func (h Home) save(ctx context.Context, st *State, node, to string, r *engine.Re
 	if err := room(dir, want); err != nil {
 		return nil, err
 	}
-	old, _ := filepath.Glob(filepath.Join(dir, h.unfinished())) // of a program that was killed: this one has the lock
-	for _, f := range old {
-		os.Remove(f)
-	}
+	takeAway(dir, st.unfinished()) // of a program that was killed: this one has the lock
 
 	if len(held) > 0 {
 		all := path.Dir(held[0].to)
@@ -491,7 +490,7 @@ func (h Home) save(ctx context.Context, st *State, node, to string, r *engine.Re
 	}
 	made := Copy{Format: copyFormat, Version: version, Made: time.Now().Truncate(time.Second), Name: st.Name, Email: st.Email, Port: st.Port, Samples: st.Samples, Lang: st.Lang}
 	pieces = append(pieces, piece{notePart, written(made)})
-	size, err := writeCopy(ctx, h, to, pieces, r, func(dump io.Reader) error {
+	size, err := writeCopy(ctx, st.unfinished(), to, pieces, r, func(dump io.Reader) error {
 		return k.inPod(ctx, "postgres", dump, io.Discard, "pg_restore", "--file=/dev/null") // to its last row
 	})
 	if err != nil {

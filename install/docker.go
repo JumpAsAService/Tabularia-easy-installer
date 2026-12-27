@@ -33,6 +33,7 @@ type dockerInfo struct {
 	Architecture    string
 	CgroupVersion   string
 	ServerErrors    []string
+	SystemTime      time.Time // its clock, which in a virtual machine may not be this computer's
 }
 
 // desktop: Docker runs in a virtual machine, with a part of this computer's memory.
@@ -357,8 +358,9 @@ func (t *tally) sum() (cur, tot int64) {
 
 // container is what docker says of the node, or of the one next to it; nil when there is none.
 type container struct {
-	ID    string
-	State struct {
+	ID      string
+	Created time.Time
+	State   struct {
 		Running   bool
 		StartedAt time.Time
 	}

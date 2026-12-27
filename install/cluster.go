@@ -85,22 +85,36 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		}
 	}
 	r.Note(engine.M("note.node_image"))
-	if !onHost(ctx, defaults.Image) { // uninstalling takes it away again, and never one that was there
+	theirs := onHost(ctx, defaults.Image)
+	if err := fetch(ctx, defaults.Image, r); err != nil {
+		return err
+	}
+	if !theirs { // uninstalling takes it away again, and never one that was there
 		st.Base = defaults.Image
 		if err := h.write("state.json", st); err != nil {
 			return err
 		}
 	}
-	if err := fetch(ctx, defaults.Image, r); err != nil {
-		return err
-	}
-	// it took minutes: whoever made a cluster with this name meanwhile keeps it
+	// it took minutes: whoever made a cluster with this name meanwhile keeps it. So does who has
+	// one that lost its first node: kind deletes every node of that name
 	if node, err := inspect(ctx, nodeName(o.Name)); err != nil {
 		return err
 	} else if node != nil {
 		return notOurs(o.Name, node)
 	}
-	st.Making, st.NodeID = o.Port, ""
+	if nodes, err := kind.ListNodes(o.Name); err != nil {
+		return trouble(ctx, err)
+	} else if len(nodes) > 0 {
+		return engine.Fail("cluster_not_ours", nil, "name", o.Name)
+	}
+	info, off := askDocker(ctx)
+	if off != nil {
+		return off
+	}
+	st.Making, st.Begun, st.NodeID = o.Port, info.SystemTime, ""
+	if st.Begun.IsZero() {
+		st.Begun = time.Now()
+	}
 	if err := h.write("state.json", st); err != nil {
 		return err
 	}
@@ -137,7 +151,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	<-gone
 	if ctx.Err() != nil || err != nil {
 		if node, no := inspect(context.WithoutCancel(ctx), nodeName(o.Name)); no == nil && node == nil {
-			st.Making = 0 // from here on a cluster with this name is somebody else's
+			st.Making, st.Begun = 0, time.Time{} // from here on a cluster with this name is somebody else's
 			h.write("state.json", st)
 		}
 	}
@@ -167,7 +181,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 	if err := k.waitNode(ctx, 3*time.Minute); err != nil {
 		return engine.Fail("cluster_failed", err)
 	}
-	st.Making, st.NodeID = 0, node.ID // from here on it is never made again
+	st.Making, st.Begun, st.NodeID = 0, time.Time{}, node.ID // from here on it is never made again
 	if err := h.write("state.json", st); err != nil {
 		return err
 	}

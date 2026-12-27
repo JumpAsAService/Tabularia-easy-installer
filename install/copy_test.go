@@ -65,7 +65,7 @@ func TestACopyIsWrittenWholeOrNotAtAll(t *testing.T) {
 		t.Fatal(file)
 	}
 	read := ""
-	size, err := writeCopy(t.Context(), h, file, of(theCopy, NewKeys(""), Extras{}), silent(), func(dump io.Reader) error {
+	size, err := writeCopy(t.Context(), ".new-test.*", file, of(theCopy, NewKeys(""), Extras{}), silent(), func(dump io.Reader) error {
 		read = string(must(io.ReadAll(dump)))
 		return nil
 	})
@@ -102,7 +102,7 @@ func TestACopyIsWrittenWholeOrNotAtAll(t *testing.T) {
 		"there is one": {t.Context(), filepath.Base(file), of(theCopy, NewKeys(""), Extras{}), fine, "copy_exists"},
 		"no folder":    {t.Context(), "nowhere/a", of(theCopy, NewKeys(""), Extras{}), fine, "copy_closed"},
 	} {
-		if _, err := writeCopy(c.ctx, h, filepath.Join(dir, c.file), c.parts, silent(), c.check); err == nil || c.code != "stopped" && codeOf(err) != c.code || c.code == "stopped" && !errors.Is(err, context.Canceled) {
+		if _, err := writeCopy(c.ctx, ".new-test.*", filepath.Join(dir, c.file), c.parts, silent(), c.check); err == nil || c.code != "stopped" && codeOf(err) != c.code || c.code == "stopped" && !errors.Is(err, context.Canceled) {
 			t.Errorf("%s: %v", name, err)
 		}
 		if left := must(os.ReadDir(dir)); len(left) != 1 || must(os.Stat(file)).Size() != size {

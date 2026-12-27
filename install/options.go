@@ -154,6 +154,7 @@ type State struct {
 	Open    bool      `json:"open,omitempty"`    // Tabularia was never installed in it: the components can still change
 	Pending []string  `json:"pending,omitempty"` // components asked for later, that Tabularia was not given yet
 	Making  int       `json:"making,omitempty"`  // the port of the cluster being created; 0: none is
+	Begun   time.Time `json:"begun,omitzero"`    // when, by Docker's clock
 	Network int       `json:"network,omitempty"` // the port the colleagues come in by, once they did
 	Image   string    `json:"image,omitempty"`   // downloaded for them into this computer's Docker, which did not have it
 	Base    string    `json:"base,omitempty"`    // the image of the node, when it was this program that downloaded it
@@ -169,17 +170,22 @@ func (st *State) gone(node *container) bool {
 }
 
 // owns: the node is this installation's. One whose creation was interrupted has no ID
-// written yet, and is known by the port it was being made for: a cluster somebody else
-// gave the same name to must never be taken for it, because that one is deleted.
+// written yet, and is known by the port it was being made for and by its age: Docker makes it
+// at once, or never. The port alone is not enough, as everybody is given the same one: the
+// whole Tabularia of another user would be taken for our half of one, and deleted.
 func (st *State) owns(node *container) bool {
 	switch {
 	case st == nil || node == nil:
 		return false
 	case st.Making != 0:
-		return node.door() == st.Making
+		age := node.Created.Sub(st.Begun)
+		return node.door() == st.Making && age >= 0 && age < atOnce
 	}
 	return st.NodeID != "" && node.ID == st.NodeID
 }
+
+// atOnce is longer than Docker ever takes from being asked for a node to having it.
+const atOnce = 5 * time.Minute
 
 // close says that Tabularia is about to have data here, and to be given its components:
 // what it stands on is settled.

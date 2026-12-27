@@ -145,6 +145,8 @@ func tryResult(said string, server *connection, hide []string) (string, error) {
 		return "", engine.Fail("storage_refused", why)
 	case end.Step == "storage_used":
 		return "", engine.Fail("storage_used", why)
+	case end.Step == "clickhouse_used":
+		return "", engine.Fail("clickhouse_used", why, "database", server.database)
 	case end.Step == "clickhouse_storage":
 		return "", engine.Fail("clickhouse_blind", why, "s3", server.s3)
 	}

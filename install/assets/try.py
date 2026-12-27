@@ -6,6 +6,23 @@ import os
 import uuid
 
 
+def others(cfg):
+    """A table Tabularia would take for an old copy of its own, by how its name begins, and
+    drop. Its own are a prefix and 32 hexadecimal digits."""
+    from app.engine.clickhouse_check import _client
+
+    client = _client(cfg, cfg.username, cfg.password.get_secret_value())
+    try:
+        return client.command(
+            "SELECT min(name) FROM system.tables WHERE database = {db:String} AND match(name, '^_mvs?_') "
+            "AND NOT match(name, '^(_mv_|_mvs_.+_)[0-9a-f]{32}(_tmp_[0-9a-f]{8})?$')",
+            parameters={"db": cfg.matview_database})
+    except Exception:  # who may not list the tables does not drop them either
+        return None
+    finally:
+        client.close()
+
+
 def tried():
     from app.core.config import get_settings
     from app.utils import StorageService
@@ -15,12 +32,14 @@ def tried():
     key = "tmp/tabularia-installer/" + uuid.uuid4().hex
     doing = "write"
     if os.environ.get("INSTALLER_NEW"):
-        try:
-            found = s3.list_objects_v2(Bucket=bucket, MaxKeys=1).get("Contents")
-        except Exception:  # a key that may only list some folders: nothing can be said
-            found = None
-        if found:
-            return {"ok": False, "step": "storage_used", "detail": found[0]["Key"]}
+        # a key may list some folders only. What it cannot list Tabularia does not clear either
+        for folder in ("", "exports/", "cache/", "tmp/", "raw/", "datasets/", "out/", "backups/"):
+            try:
+                found = s3.list_objects_v2(Bucket=bucket, Prefix=folder, MaxKeys=1).get("Contents")
+            except Exception:
+                continue
+            if found:
+                return {"ok": False, "step": "storage_used", "detail": found[0]["Key"]}
     try:
         s3.put_object(Bucket=bucket, Key=key, Body=b"tabularia")
         doing = "read"
@@ -40,6 +59,8 @@ def tried():
     for s in steps:
         if not s["ok"]:
             return {"ok": False, "step": "clickhouse_" + s["step"], "detail": f'{s["step"]}: {s["detail"]}'}
+    if table := others(cfg.clickhouse_external):
+        return {"ok": False, "step": "clickhouse_used", "detail": table}
     return {"ok": True, "version": steps[0]["detail"]}
 
 

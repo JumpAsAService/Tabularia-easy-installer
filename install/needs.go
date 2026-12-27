@@ -389,9 +389,7 @@ func asAdmin(name string, args []string) string {
 // openDesktop downloads Docker's installer and opens it. Its conditions are not accepted
 // here: Docker asks for that itself, the first time it is opened.
 func openDesktop(ctx context.Context, _ bool, r *engine.Reporter) (engine.Msg, error) {
-	from := DesktopURL()
-	name, _ := url.PathUnescape(path.Base(from))
-	file := filepath.Join(downloads(), name)
+	from, file := DesktopURL(), desktopFile()
 	if _, err := os.Stat(file); err != nil { // or the one of before, which was closed too soon
 		r.Note(engine.M("note.need_downloading"))
 		if err := save(ctx, from, file, r); err != nil {
@@ -407,7 +405,12 @@ func openDesktop(ctx context.Context, _ bool, r *engine.Reporter) (engine.Msg, e
 	return engine.M("done.docker_opened"), nil
 }
 
-// downloads is a folder for the time it takes: tidy empties it once Docker is there.
+func desktopFile() string {
+	name, _ := url.PathUnescape(path.Base(DesktopURL()))
+	return filepath.Join(downloads(), name)
+}
+
+// downloads is a folder for the time it takes: tidy clears it once Docker is there.
 func downloads() string {
 	dir, err := os.UserCacheDir()
 	if err != nil {

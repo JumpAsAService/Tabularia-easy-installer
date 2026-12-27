@@ -64,12 +64,30 @@ func (h Home) PageFile() string { return h.beside(".page") }
 // the keys or the database. Docker's installer goes too, once it has done its work. Only who has the lock may do it.
 func (h Home) tidy() {
 	for _, dir := range []string{string(h), h.backups()} {
-		old, _ := filepath.Glob(filepath.Join(dir, ".new-*"))
-		for _, f := range old {
-			os.Remove(f)
-		}
+		takeAway(dir, ".new-*")
 	}
 	if DesktopURL() != "" && findDocker() == nil {
-		os.RemoveAll(downloads())
+		file := desktopFile()
+		for _, f := range []string{file, file + ".part", wslMark()} {
+			os.Remove(f)
+		}
+		os.Remove(downloads()) // only if nothing else was put there
 	}
+}
+
+// takeAway removes the files with such names from a folder. The folder's own name is not a
+// pattern, whatever is in it: with filepath.Glob «a[bc]» would be another folder.
+func takeAway(dir string, names ...string) error {
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	for _, f := range files {
+		if f.Type().IsRegular() && slices.ContainsFunc(names, func(n string) bool { ok, _ := filepath.Match(n, f.Name()); return ok }) {
+			if no := os.Remove(filepath.Join(dir, f.Name())); !errors.Is(no, os.ErrNotExist) {
+				err = errors.Join(err, no)
+			}
+		}
+	}
+	return err
 }

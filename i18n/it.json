@@ -426,6 +426,8 @@
   "problem.clickhouse_blind.fix": "Il server risponde ma non riesce a leggere {s3}. Deve raggiungere da solo quell'indirizzo: controlla la sua rete e, se c'è, la named collection.",
   "problem.clickhouse_refused.title": "ClickHouse non fa entrare Tabularia",
   "problem.clickhouse_refused.fix": "Controlla host, porta, utente, password e database di {host}. I dettagli qui sotto dicono che cosa ha risposto.",
+  "problem.clickhouse_used.title": "Qui ci sono tabelle che Tabularia cancellerebbe",
+  "problem.clickhouse_used.fix": "Nel database «{database}» c'è almeno una tabella il cui nome comincia con _mv_ o _mvs_: Tabularia usa questi nomi per le sue copie, e le toglie da sola. Non è stato toccato niente. Fai creare un database solo per Tabularia e indica quello. La tabella è nei dettagli qui sotto.",
   "problem.server_refused.title": "Il server «{name}» non è stato aggiunto",
   "problem.server_refused.fix": "Controlla le sue risposte. I dettagli qui sotto dicono che cosa l'ha fermato.",
   "problem.server_slow.title": "Il server «{name}» è salvato ma non è ancora pronto",
@@ -844,6 +846,7 @@
   "extra.port": "Porta HTTP",
   "extra.secure": "Connessione cifrata (TLS)",
   "extra.database": "Database",
+  "extra.database.about": "Meglio uno creato solo per Tabularia.",
   "extra.username": "Utente",
   "extra.password": "Password",
   "extra.memory": "Memoria del server, in GB",
@@ -866,8 +869,9 @@
   "extra.mode.follow.about": "Quello che c'è sul ramo viene pubblicato qui.",
   "extra.branch": "Ramo",
   "extra.folder": "Cartella",
+  "extra.folder.about": "Solo per Tabularia: quando scrive, gli altri file di questa cartella spariscono dal ramo.",
   "extra.repository": "Registry e percorso",
-  "extra.repository.about": "Le immagini finiscono qui sotto.",
+  "extra.repository.about": "Le immagini finiscono qui sotto. Il percorso deve essere solo per questa Tabularia.",
   "extra.ca": "Certificato dell'autorità aziendale",
   "extra.ca.about": "Il percorso del file PEM su questo computer. Solo se il certificato del registry non è pubblico."
 }
