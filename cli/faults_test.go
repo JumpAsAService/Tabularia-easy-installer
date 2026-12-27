@@ -553,3 +553,35 @@ func TestASaveThatWasStopped(t *testing.T) {
 		t.Error(out)
 	}
 }
+
+// Only what passes by itself is waited for: the rest is said, with its remedy.
+func TestWaitingForDocker(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script")
+	}
+	was := desktopURL
+	desktopURL = func() string { return "https://example.com" } // as on Windows and on a Mac
+	defer func() { desktopURL = was }()
+	t.Setenv("DOCKER_HOST", "")
+	for answer, waits := range map[string]bool{
+		`echo '{"ServerVersion":"29.0","OSType":"windows"}'`:           false,
+		`echo "permission denied while trying to connect" >&2; exit 1`: false,
+		`echo "Cannot connect to the Docker daemon" >&2; exit 1`:       true,
+	} {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n[ \"$1\" = info ] || exit 0\n"+answer), 0o755)
+		t.Setenv("PATH", dir+":/usr/bin:/bin")
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		a := &app{w: i18n.Load("en"), out: os.Stdout}
+		out := said(t, func() {
+			a.out = os.Stdout
+			if code, on := a.await(ctx); code != 1 || on {
+				t.Errorf("%s: %d %v", answer, code, on)
+			}
+		})
+		if waited := ctx.Err() != nil; waited != waits || strings.Contains(out, "To go on:") == waits {
+			t.Errorf("%s: waited %v, %s", answer, waited, out)
+		}
+		cancel()
+	}
+}

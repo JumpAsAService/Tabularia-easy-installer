@@ -54,7 +54,7 @@ installation, and Docker asks you to accept its terms the first time you open it
 
 | | What | On which terms |
 |---|---|---|
-| **Windows** 10 22H2, 11 23H2 or later, 8 GB of memory | Docker Desktop, 600 MB, and WSL 2, a part of Windows. The computer may restart: then open the installer again | [Docker's][terms] |
+| **Windows** 10 22H2, 11 23H2 or later, 8 GB of memory | Docker Desktop, 600 MB, and WSL 2, a part of Windows. If WSL was not there, restart the computer when the installer says so, then open it again: it goes on from where it was | [Docker's][terms] |
 | **Mac**, one of the last three versions of macOS, 4 GB of memory | Docker Desktop, 600 MB | [Docker's][terms] |
 | **Linux**: Debian, Ubuntu, Fedora, openSUSE, Arch and those made from Debian, Ubuntu or Arch | Docker Engine, from the packages of the distribution. Your user is let use it, which gives the same powers as an administrator | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 

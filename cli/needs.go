@@ -50,7 +50,10 @@ func (a *app) provide(ctx context.Context) (code int, on bool) {
 	return a.await(ctx)
 }
 
+var desktopURL = install.DesktopURL
+
 // await goes on when Docker answers: on Windows and on a Mac its installer has only been opened.
+// What does not pass by waiting is said.
 func (a *app) await(ctx context.Context) (code int, on bool) {
 	for first := true; ; first = false {
 		pr := install.DockerProblem(ctx)
@@ -60,7 +63,7 @@ func (a *app) await(ctx context.Context) (code int, on bool) {
 		if a.json { // the checks say it, as events
 			return 0, true
 		}
-		if install.DesktopURL() == "" || a.plain {
+		if desktopURL() == "" || a.plain || !slices.Contains([]string{"docker_missing", "docker_stopped"}, pr.Code) {
 			code = a.fail(pr)
 			a.say("  %s\n\n", a.w.T("cli.go_on", "command", a.command("install")))
 			return code, false

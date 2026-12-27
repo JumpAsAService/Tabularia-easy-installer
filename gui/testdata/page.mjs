@@ -125,6 +125,22 @@ const stories = {
     await p.pass(3000)
     assert(p.find('#email'), p.panel.seen)
   },
+  async 'once the part of Windows is added, the computer is restarted'() {
+    const p = await open(lacking(windows)), docker = (code) => [{ id: 'docker', level: 'fail', found: { key: 'found.docker_missing' }, problem: { code } }]
+    p.find('#accept').checked = true
+    await p.find('#accept').do('change')
+    await p.button(T['ui.needs_install']).do('click')
+    Object.assign(p.server, { checks: docker('docker_restart'), state: { ...windows, needs: null } })
+    await p.tell({ kind: 'plan', steps: [{ id: 'wsl' }] }, { kind: 'start', step: 'wsl' }, { kind: 'done', step: 'wsl', msg: { key: 'done.wsl' } }, { kind: 'finish' })
+    assert(p.sees(T['problem.docker_restart.fix']) && !p.sees(T['ui.docker_follow']) && !p.sees(T['ui.docker_wait']) && !p.find('#accept') && !p.button(T['ui.recheck']), p.panel.seen)
+    const again = await open(lacking({ ...windows, needs: windows.needs.slice(1) })) // after it
+    assert(again.sees(T['need.docker_windows']) && !again.sees(T['need.wsl']), again.panel.seen)
+  },
+  async 'where nothing can be installed from here, it is said who to ask'() {
+    const p = await open({ state: { needs: null }, checks: [{ id: 'docker', level: 'fail', found: { key: 'found.docker_missing' }, problem: { code: 'docker_ask' } }] })
+    const link = [...p.panel.all()].find((k) => k.tag === 'a' && k.textContent === 'docs.docker.com/engine/install')
+    assert(link?.attrs.href === 'https://docs.docker.com/engine/install' && p.sees(T['ui.docker_wait']) && !p.find('#accept'), p.panel.seen)
+  },
   async 'what could not be installed leaves the way by hand open'() {
     const linux = { needs: [{ id: 'docker_linux', terms: 'https://example.com', command: 'sudo sh -c x' }] }
     const p = await open(lacking(linux))

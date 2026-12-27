@@ -125,7 +125,13 @@ func dockerGiven(ctx context.Context, in io.Reader, args ...string) (string, err
 func askDocker(ctx context.Context) (dockerInfo, *engine.Problem) {
 	var d dockerInfo
 	if findDocker() != nil {
-		return d, engine.Fail("docker_missing", nil)
+		code := "docker_missing"
+		if added, restarted := addedWSL(); added && !restarted {
+			code = "docker_restart"
+		} else if runtime.GOOS == "linux" && thisLinux().tool == "" {
+			code = "docker_ask"
+		}
+		return d, engine.Fail(code, nil)
 	}
 	if host := dockerHost(ctx); !here(host) {
 		return d, engine.Fail("docker_elsewhere", nil, "host", host)

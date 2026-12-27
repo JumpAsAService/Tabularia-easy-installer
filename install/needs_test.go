@@ -77,29 +77,43 @@ func TestWhatThePackagesSay(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("the password is asked of a user, by a shell script")
 	}
-	for script, want := range map[string]string{
-		"echo 'a password is required' >&2; exit 1": "need_admin",
-		"exit 126": "need_admin",
-		"echo Reading; echo 'E: no space' >&2; exit 100": "need_failed",
-		"printf 'one\\rtwo\\n\\nthree'":                  "",
+	const yes = `exec "$@"`
+	for _, c := range []struct{ sudo, dnf, want string }{
+		{"echo 'a password is required' >&2; exit 1", "", "need_admin"},
+		{"echo 'Sorry, try again.'; exit 1", "", "need_admin"},
+		{"exit 126", "", "need_admin"},
+		{yes, "echo Reading; echo 'E: no space' >&2; exit 100", "need_failed"},
+		{yes, "echo 'E: no space, and all of it among the errors' >&2; exit 1", "need_failed"}, // as dnf does without a network
+		{yes, "printf 'one\\rtwo\\n\\nthree\\n'", ""},
 	} {
 		dir := t.TempDir()
-		os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\n"+script), 0o755)
+		for tool, script := range map[string]string{"sudo": c.sudo, "dnf": c.dnf, "systemctl": "", "usermod": ""} {
+			os.WriteFile(filepath.Join(dir, tool), []byte("#!/bin/sh\n"+script), 0o755)
+		}
 		t.Setenv("PATH", dir+":/usr/bin:/bin")
-		var said []string
-		steps := NeedSteps([]Need{{step: StepDocker, do: packages([]string{"sh"})}}, true)
+		var said, notes []string
+		steps := NeedSteps([]Need{{step: StepDocker, do: packages(distribution("ID=fedora").order("ada"))}}, true)
 		err := engine.Run(t.Context(), steps, func(e engine.Event) {
-			if e.Kind == engine.Log {
+			switch e.Kind {
+			case engine.Log:
 				said = append(said, e.Line)
+			case engine.Note:
+				notes = append(notes, e.Msg.Key)
 			}
 		})
-		if codeOf(err) != want {
-			t.Errorf("%s: %v", script, err)
+		if codeOf(err) != c.want {
+			t.Errorf("%+v: %v", c, err)
 		}
-		if want == "need_failed" && !strings.Contains(engine.AsProblem(err).Detail, "E: no space") {
+		if slices.Contains(notes, "note.need_installing") != (c.sudo == yes) {
+			t.Errorf("%+v: %q", c, notes)
+		}
+		if c.want == "need_failed" && !strings.Contains(engine.AsProblem(err).Detail, "E: no space") {
 			t.Errorf("why is not said: %v", err)
 		}
-		if want == "" && !slices.Equal(said, []string{"one", "two", "three"}) {
+		if err != nil && strings.Contains(engine.AsProblem(err).Detail, "permission-given") {
+			t.Errorf("our own mark is told: %v", err)
+		}
+		if c.want == "" && !slices.Equal(said, []string{"one", "two", "three"}) {
 			t.Errorf("%q", said)
 		}
 	}
@@ -110,7 +124,7 @@ func TestPackagesAreNotLeftHalfWay(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("a shell script")
 	}
-	for script, whole := range map[string]bool{"echo asked >&2; exec sleep 20": false, "echo Reading; sleep 1; touch done": true} {
+	for script, whole := range map[string]bool{"echo asked >&2; exec sleep 20": false, "echo permission-given; echo Reading; sleep 1; touch done": true} {
 		t.Chdir(t.TempDir())
 		ctx, cancel := context.WithCancel(t.Context())
 		began := time.Now()
@@ -146,6 +160,88 @@ func TestThePartOfWindows(t *testing.T) {
 	}
 	if got := asAdmin("wsl.exe", []string{"--install", "--no-distribution"}); !strings.Contains(got, "Stop") || !strings.Contains(got, "-ArgumentList '--install','--no-distribution' -Verb RunAs -Wait") {
 		t.Error(got)
+	}
+}
+
+// Where WSL is not there it is added, and that is all until the computer is restarted. Then
+// Docker is what is missing, and WSL is not asked for again, not even if it is slow to answer.
+func TestTheRestartOfWindows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell scripts")
+	}
+	for name, c := range map[string]struct {
+		before, after string // what wsl.exe answers
+		listed, left  string
+		restart       bool
+	}{
+		"not there": {"exit 1", "echo WSL version: 2.6.1.0", "wsl docker_windows", "docker_windows", true},
+		"slow":      {"exit 1", "exit 1", "wsl docker_windows", "docker_windows", true},
+		"old":       {"echo WSL version: 2.0.9.0", "echo WSL version: 2.6.1.0", "wsl docker_windows", "docker_windows", false},
+		"there":     {"echo WSL version: 2.6.1.0", "echo WSL version: 2.6.1.0", "docker_windows", "docker_windows", false},
+	} {
+		dir := t.TempDir()
+		t.Setenv("HOME", dir)
+		t.Setenv("XDG_CACHE_HOME", dir)
+		t.Setenv("PATH", dir)
+		was, wasDirs := sinceBoot, dockerDirs
+		up := time.Hour
+		sinceBoot, dockerDirs = func() time.Duration { return up }, func() []string { return nil }
+		windows := func(wsl string) {
+			os.WriteFile(filepath.Join(dir, "wsl.exe"), []byte("#!/bin/sh\n"+wsl), 0o755)
+		}
+		ids := func(needs []Need) string {
+			var all []string
+			for _, n := range needs {
+				all = append(all, n.ID)
+			}
+			return strings.Join(all, " ")
+		}
+		windows(c.before)
+		os.WriteFile(filepath.Join(dir, "powershell.exe"), []byte("#!/bin/sh\n"), 0o755)
+		wsl.forget()
+		needs := onWindows(t.Context())
+		if got := ids(needs); got != c.listed {
+			t.Errorf("%s: %q", name, got)
+		}
+		if len(needs) == 2 {
+			steps := NeedSteps(needs, false)
+			if (len(steps) == 1) != c.restart {
+				t.Errorf("%s: %d steps", name, len(steps))
+			}
+			if err := engine.Run(t.Context(), steps[:1], func(engine.Event) {}); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		windows(c.after)
+		p := DockerProblem(t.Context())
+		if (p.Code == "docker_restart") != c.restart || c.restart && onWindows(t.Context()) != nil {
+			t.Errorf("%s: before the restart %v, %v", name, p, onWindows(t.Context()))
+		}
+		time.Sleep(20 * time.Millisecond)
+		up = 0 // it was restarted now
+		wsl.forget()
+		if got := ids(onWindows(t.Context())); got != c.left || DockerProblem(t.Context()).Code == "docker_restart" {
+			t.Errorf("%s: after the restart %q, %v", name, got, DockerProblem(t.Context()))
+		}
+		sinceBoot, dockerDirs = was, wasDirs
+	}
+	wsl.forget()
+}
+
+// Where nothing can be installed from here, the person is sent to who can.
+func TestALinuxToAskFor(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("of Linux")
+	}
+	t.Setenv("PATH", t.TempDir())
+	was, wasDirs := osRelease, dockerDirs
+	defer func() { osRelease, dockerDirs = was, wasDirs }()
+	osRelease, dockerDirs = filepath.Join(t.TempDir(), "os-release"), func() []string { return nil }
+	for release, want := range map[string]string{"ID=rhel\n": "docker_ask", "ID=alpine\n": "docker_ask", "ID=ubuntu\n": "docker_missing"} {
+		os.WriteFile(osRelease, []byte(release), 0o644)
+		if p := DockerProblem(t.Context()); p.Code != want {
+			t.Errorf("%s: %v", release, p)
+		}
 	}
 }
 

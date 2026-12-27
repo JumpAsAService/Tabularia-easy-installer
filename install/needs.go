@@ -32,8 +32,9 @@ type Need struct {
 	Bytes   int64  `json:"bytes,omitempty"`   // to download, more or less; 0: nobody knows
 	Command string `json:"command,omitempty"` // what is done as administrator, as one would write it
 
-	step string
-	do   func(ctx context.Context, terminal bool, r *engine.Reporter) (engine.Msg, error)
+	step    string
+	restart bool // the computer has to be restarted before the next one
+	do      func(ctx context.Context, terminal bool, r *engine.Reporter) (engine.Msg, error)
 }
 
 const (
@@ -47,23 +48,19 @@ const (
 )
 
 // Missing says what there is to install. Nothing, when Docker is there, and also when this
-// computer has no way of its own to install it: then problem.docker_missing says what to do.
+// computer has no way of its own to install it, or has to be restarted first: then the
+// problem of Docker says what to do.
 func Missing(ctx context.Context) []Need {
 	if findDocker() == nil {
 		return nil
 	}
 	switch runtime.GOOS {
 	case "windows":
-		desktop := Need{ID: "docker_windows", Terms: desktopTerms, Bytes: desktopBytes, step: StepDocker, do: openDesktop}
-		if way := wsl.missing(ctx); way != nil {
-			return []Need{{ID: "wsl", Command: "wsl " + strings.Join(way, " "), step: StepWSL, do: addWSL(way)}, desktop}
-		}
-		return []Need{desktop}
+		return onWindows(ctx)
 	case "darwin":
 		return []Need{{ID: "docker_mac", Terms: desktopTerms, Bytes: desktopBytes, step: StepDocker, do: openDesktop}}
 	}
-	release, _ := os.ReadFile("/etc/os-release")
-	d := distribution(string(release))
+	d := thisLinux()
 	if _, err := exec.LookPath(d.tool); err != nil {
 		return nil
 	}
@@ -71,8 +68,9 @@ func Missing(ctx context.Context) []Need {
 	return []Need{{ID: "docker_linux", Terms: engineTerms, Bytes: d.bytes, Command: inWords(order, os.Geteuid() == 0), step: StepDocker, do: packages(order)}}
 }
 
-// NeedSteps installs what was accepted, one thing after the other. In a terminal the
-// administrator's password is asked there, else in a window of the system.
+// NeedSteps installs what was accepted, one thing after the other, up to the first that wants
+// the computer restarted: the rest is missing still when this program is opened again. In a
+// terminal the administrator's password is asked there, else in a window of the system.
 func NeedSteps(needs []Need, terminal bool) []engine.Step {
 	var steps []engine.Step
 	for i, n := range needs {
@@ -81,6 +79,9 @@ func NeedSteps(needs []Need, terminal bool) []engine.Step {
 			s.Needs = []string{needs[i-1].step}
 		}
 		steps = append(steps, s)
+		if n.restart {
+			break
+		}
 	}
 	return steps
 }
@@ -98,7 +99,14 @@ type distro struct {
 	bytes         int64 // measured in December 2026 on a system with nothing in it; 0: not measured
 }
 
-// distribution reads /etc/os-release. Red Hat and those made from it are left out: they have
+var osRelease = "/etc/os-release"
+
+func thisLinux() distro {
+	release, _ := os.ReadFile(osRelease)
+	return distribution(string(release))
+}
+
+// distribution reads what is in osRelease. Red Hat and those made from it are left out: they have
 // Podman, and Docker comes from a repository that whoever looks after them has to choose.
 func distribution(release string) distro {
 	said := map[string]string{}
@@ -124,10 +132,14 @@ func distribution(release string) distro {
 	return distro{}
 }
 
+// allowed is the first thing the command writes: only who was given the permission gets there.
+// What the packages say would not do: some say everything among the errors.
+const allowed = "permission-given"
+
 // order is the one command to be run as administrator. The name of the user is an argument
 // of it: it never becomes part of the script.
 func (d distro) order(name string) []string {
-	script := "set -e; " + d.install + "; systemctl enable --now docker"
+	script := "set -e; echo " + allowed + "; " + d.install + "; systemctl enable --now docker"
 	if name == "" {
 		return []string{"sh", "-c", script}
 	}
@@ -191,8 +203,8 @@ func packages(order []string) func(context.Context, bool, *engine.Reporter) (eng
 	}
 }
 
-// follow runs a command and tells what it writes. began: it wrote something to its output,
-// so it was allowed to begin. From then on it is not interrupted but waited for: packages half
+// follow runs a command and tells what it writes. began: it wrote that it was allowed to, which
+// is not told. From then on it is not interrupted but waited for: packages half
 // installed are worse than a minute more.
 func follow(ctx context.Context, order []string, r *engine.Reporter) (began bool, err error) {
 	var writing atomic.Bool
@@ -205,8 +217,10 @@ func follow(ctx context.Context, order []string, r *engine.Reporter) (began bool
 		tail = append(tail[max(0, len(tail)-39):], line)
 	}
 	out := &liner{tell: func(line string) {
-		if !writing.Swap(true) {
+		if line == allowed {
+			writing.Store(true)
 			r.Note(engine.M("note.need_installing"))
+			return
 		}
 		tell(line)
 	}}
@@ -269,6 +283,32 @@ var joined = func() bool {
 
 // ── Windows and Mac: Docker's own installer, whose windows the person follows ──
 
+// onWindows is Docker Desktop, and before it the part of Windows it works in. That one is not
+// asked for twice: after the restart Docker itself says if something is still wrong with it.
+func onWindows(ctx context.Context) []Need {
+	added, restarted := addedWSL()
+	if added && !restarted {
+		return nil
+	}
+	desktop := Need{ID: "docker_windows", Terms: desktopTerms, Bytes: desktopBytes, step: StepDocker, do: openDesktop}
+	way := wsl.missing(ctx)
+	add := slices.Contains(way, "--install")
+	if way == nil || add && added {
+		return []Need{desktop}
+	}
+	return []Need{{ID: "wsl", Command: "wsl " + strings.Join(way, " "), step: StepWSL, restart: add, do: addWSL(way)}, desktop}
+}
+
+// wslMark is written when WSL is added from here, and goes away with the other downloads.
+func wslMark() string { return filepath.Join(downloads(), "wsl-added") }
+
+// addedWSL says whether WSL was added from here, and the computer restarted since: before
+// that it does not work, and Windows says so only in a window that closes.
+func addedWSL() (added, restarted bool) {
+	mark, err := os.Stat(wslMark())
+	return err == nil, err == nil && mark.ModTime().Before(time.Now().Add(-sinceBoot()))
+}
+
 // wsl remembers the answer for a while: the page asks every few seconds, and where that part of
 // Windows is not there wsl.exe may take its time to say so.
 var wsl wslAnswer
@@ -329,6 +369,11 @@ func addWSL(way []string) func(context.Context, bool, *engine.Reporter) (engine.
 		r.Note(engine.M("note.need_allow"))
 		if _, err := follow(ctx, []string{"powershell.exe", "-NoProfile", "-NonInteractive", "-Command", asAdmin("wsl.exe", way)}, r); err != nil {
 			return engine.Msg{}, engine.Fail("need_wsl", err)
+		}
+		if slices.Contains(way, "--install") {
+			if err := errors.Join(os.MkdirAll(downloads(), 0o700), os.WriteFile(wslMark(), nil, 0o600)); err != nil {
+				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", downloads())
+			}
 		}
 		return engine.M("done.wsl"), nil
 	}
