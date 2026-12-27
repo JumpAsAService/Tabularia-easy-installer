@@ -85,8 +85,20 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		}
 	}
 	r.Note(engine.M("note.node_image"))
+	if !onHost(ctx, defaults.Image) { // uninstalling takes it away again, and never one that was there
+		st.Base = defaults.Image
+		if err := h.write("state.json", st); err != nil {
+			return err
+		}
+	}
 	if err := fetch(ctx, defaults.Image, r); err != nil {
 		return err
+	}
+	// it took minutes: whoever made a cluster with this name meanwhile keeps it
+	if node, err := inspect(ctx, nodeName(o.Name)); err != nil {
+		return err
+	} else if node != nil {
+		return notOurs(o.Name, node)
 	}
 	st.Making, st.NodeID = o.Port, ""
 	if err := h.write("state.json", st); err != nil {

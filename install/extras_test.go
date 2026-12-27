@@ -186,6 +186,7 @@ func TestWhatTheTrySays(t *testing.T) {
 	for said, want := range map[string]string{
 		`{"ok": true, "version": "24.8"}`: "",
 		`{"ok": false, "step": "storage", "detail": "write: AccessDenied for very-secret"}`: "storage_refused",
+		`{"ok": false, "step": "storage_used", "detail": "exports/2025.csv"}`:               "storage_used",
 		`{"ok": false, "step": "clickhouse_storage", "detail": "storage: no"}`:              "clickhouse_blind",
 		`{"ok": false, "step": "clickhouse_server", "detail": "server: no"}`:                "clickhouse_refused",
 		`Traceback with very-secret in it`:                                                  "pod_crash",

@@ -2,6 +2,7 @@
 cluster and with Tabularia's own code: what works here works there. It leaves nothing
 behind, and its last line says how it went."""
 import json
+import os
 import uuid
 
 
@@ -13,6 +14,13 @@ def tried():
     s3, bucket = StorageService(quick=True).client, cfg.storage.bucket
     key = "tmp/tabularia-installer/" + uuid.uuid4().hex
     doing = "write"
+    if os.environ.get("INSTALLER_NEW"):
+        try:
+            found = s3.list_objects_v2(Bucket=bucket, MaxKeys=1).get("Contents")
+        except Exception:  # a key that may only list some folders: nothing can be said
+            found = None
+        if found:
+            return {"ok": False, "step": "storage_used", "detail": found[0]["Key"]}
     try:
         s3.put_object(Bucket=bucket, Key=key, Body=b"tabularia")
         doing = "read"

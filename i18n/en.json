@@ -420,6 +420,8 @@
   "problem.scripts_settled.fix": "The images built so far are in it. For another registry make a second installation with --name.",
   "problem.storage_refused.title": "The storage does not work",
   "problem.storage_refused.fix": "The installer could not write, read or delete a file in it. Check the address, the bucket and the keys. The details below say what it answered.",
+  "problem.storage_used.title": "There are files in this bucket already",
+  "problem.storage_used.fix": "Tabularia clears its own folders by itself, and could delete files that are not its own. Nothing was touched: give it an empty bucket, for it alone. If the files are of a Tabularia you had, start again from its copy, or empty the bucket yourself.",
   "problem.clickhouse_blind.title": "ClickHouse does not see the storage",
   "problem.clickhouse_blind.fix": "The server answers but cannot read {s3}. It must reach that address by itself: check its network, and the named collection if it has one.",
   "problem.clickhouse_refused.title": "ClickHouse does not let Tabularia in",
@@ -473,7 +475,7 @@
 
   "need.wsl": "A part of Windows (WSL 2)",
   "need.wsl.about": "It is Microsoft's, and Docker works inside it. Here it is missing, or too old.",
-  "need.wsl.changes": "Windows asks for an administrator's permission. If it is not there at all, the computer is restarted afterwards: then open this program again, and it goes on from where it was.",
+  "need.wsl.changes": "Windows asks for an administrator's permission. If it is not there at all, the computer is restarted afterwards: then open this program again, and it goes on from where it was. If you already use Linux inside Windows, first save and close what you have open there.",
   "need.docker_windows": "Docker Desktop",
   "need.docker_windows.about": "The program that Tabularia works inside. It is made by Docker, and comes from its site.",
   "need.docker_windows.terms": "Free for personal use, for schools, for non-commercial open source projects and for companies with fewer than 250 employees and less than 10 million dollars of revenue. The others, and public bodies, have to pay. Docker itself asks you to accept its terms, the first time you open it.",
@@ -810,7 +812,7 @@
   "cli.save_with": "To save a copy of everything: {command}",
 
   "extra.storage": "Your own S3 storage",
-  "extra.storage.about": "In the place of the one made here. It is chosen now: it cannot be changed once there is data in it.",
+  "extra.storage.about": "In the place of the one made here. It is chosen now: it cannot be changed once there is data in it. It must be an empty bucket, for Tabularia alone.",
   "extra.clickhouse": "ClickHouse engine",
   "extra.clickhouse.about": "One more engine for the flows, besides DuckDB. It stays: some flows may come to run on it.",
   "extra.servers": "More ClickHouse servers",

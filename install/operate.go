@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"sigs.k8s.io/kind/pkg/apis/config/defaults"
 	"sigs.k8s.io/kind/pkg/cluster"
 
 	"github.com/JumpAsAService/tabularia-installer/engine"
@@ -278,7 +277,9 @@ func RemoveSteps(name string, h Home) []engine.Step {
 				if err := kind.Delete(name, h.Kubeconfig()); err != nil {
 					return engine.Msg{}, engine.Fail("unexpected", err)
 				}
-				docker(ctx, "image", "rm", defaults.Image) // almost 1 GB: Docker refuses if another cluster uses it
+			}
+			if st != nil && st.Base != "" { // almost 1 GB: Docker refuses if another cluster uses it
+				docker(ctx, "image", "rm", st.Base)
 			}
 			if x, _ := h.Extras(); x.has(Storage) {
 				return engine.M("done.remove_storage", "name", name, "bucket", x.one(Storage)["bucket"]), nil

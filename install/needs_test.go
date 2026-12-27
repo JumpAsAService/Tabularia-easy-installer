@@ -60,7 +60,7 @@ func TestTheOneCommand(t *testing.T) {
 			t.Fatalf("%v %s", err, out)
 		}
 		b, _ := os.ReadFile(filepath.Join(dir, "asked"))
-		want := "apt-get update\napt-get install -y -o DPkg::Lock::Timeout=300 docker.io\nsystemctl enable --now docker\nusermod -aG docker a'; touch x; $(id)\n"
+		want := "apt-get update\napt-get install -y --no-remove -o DPkg::Lock::Timeout=300 docker.io\nsystemctl enable --now docker\nusermod -aG docker a'; touch x; $(id)\n"
 		if string(b) != want {
 			t.Errorf("%q: %q", run, b)
 		}

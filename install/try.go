@@ -24,7 +24,13 @@ func storageStep(o Options, h Home) engine.Step {
 		}
 		s3 := o.Extras.one(Storage)
 		r.Note(engine.M("note.storage_try"))
-		if _, err := k.try(ctx, s3, nil); err != nil {
+		st, err := h.State()
+		if err != nil {
+			return engine.Msg{}, err
+		}
+		// Tabularia clears its own folders by age, «exports» and «cache» among them: files of others
+		// in there would go too. Later, and with a copy, what is in the bucket is Tabularia's
+		if _, err := k.try(ctx, s3, nil, st != nil && st.Open && st.From == ""); err != nil {
 			return engine.Msg{}, err
 		}
 		return engine.M("done.storage", "bucket", s3["bucket"]), nil
@@ -35,11 +41,14 @@ const tryName = "installer-try"
 
 // try has a Pod with Tabularia's engine in it write to the storage, read, list and delete;
 // and, given a ClickHouse server, sign in there and have it read the storage. It gives the
-// server's version.
-func (k *clients) try(ctx context.Context, s3 Answers, server *connection) (string, error) {
+// server's version. empty: there must be nothing in the bucket yet.
+func (k *clients) try(ctx context.Context, s3 Answers, server *connection, empty bool) (string, error) {
 	env := map[string]string{
 		"STORAGE__ENDPOINT": s3["endpoint"], "STORAGE__BUCKET": s3["bucket"], "STORAGE__REGION": s3["region"],
 		"STORAGE__ACCESS_KEY": s3["accessKey"], "STORAGE__SECRET_KEY": s3["secretKey"],
+	}
+	if empty {
+		env["INSTALLER_NEW"] = "yes"
 	}
 	hide := []string{s3["secretKey"]}
 	if server != nil {
@@ -134,6 +143,8 @@ func tryResult(said string, server *connection, hide []string) (string, error) {
 		return end.Version, nil
 	case end.Step == "storage":
 		return "", engine.Fail("storage_refused", why)
+	case end.Step == "storage_used":
+		return "", engine.Fail("storage_used", why)
 	case end.Step == "clickhouse_storage":
 		return "", engine.Fail("clickhouse_blind", why, "s3", server.s3)
 	}

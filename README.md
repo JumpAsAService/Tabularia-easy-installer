@@ -262,6 +262,9 @@ cluster it did not create. Podman, and a Docker on another computer, are recogni
 - The administrator and the port are chosen once. To change them, make a second installation with `--name`.
 - `docker container prune` deletes a Tabularia that is stopped. If Docker loses the container, the installer starts
   again from empty only when asked: a button of its own, or `install --yes`.
+- What was on the computer before stays as it was: the other containers, images, volumes and clusters of Docker, your
+  `~/.kube/config`, and Docker itself. Uninstalling takes away only what the installer made, and the images it downloaded
+  into this computer's Docker, unless they were there already. A cluster of somebody else with the same name stops it.
 - To be sure that a file is ours, compare it with `SHA256SUMS`, which is with the others: `sha256sum` on Linux,
   `shasum -a 256` on a Mac, `Get-FileHash` in PowerShell.
 
@@ -310,7 +313,7 @@ each one. All but the storage can also be added later: **Add a component** in th
 
 | Component | What it is for |
 |---|---|
-| your own S3 storage | the data goes there instead of the storage made in the cluster. Chosen at the start: once there is data in it, it does not change |
+| your own S3 storage | the data goes there instead of the storage made in the cluster. The bucket must be empty and for Tabularia alone, which clears its own folders by age. Chosen at the start: once there is data in it, it does not change |
 | ClickHouse | one more engine for the flows, besides DuckDB: made here, or a server you have |
 | more ClickHouse servers | each is an engine of its own, to keep heavy work apart |
 | scripts and statistics | Python and R in the flows, notebooks, statistical models. Tabularia builds their images and needs a registry to keep them: made here, or yours |

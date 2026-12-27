@@ -420,6 +420,8 @@
   "problem.scripts_settled.fix": "Contiene le immagini costruite finora. Per un altro registry fai una seconda installazione con --name.",
   "problem.storage_refused.title": "L'archivio non funziona",
   "problem.storage_refused.fix": "L'installer non è riuscito a scrivere, leggere o cancellare un file. Controlla indirizzo, bucket e chiavi. I dettagli qui sotto dicono che cosa ha risposto.",
+  "problem.storage_used.title": "In questo bucket ci sono già dei file",
+  "problem.storage_used.fix": "Tabularia svuota da sola le sue cartelle, e potrebbe cancellare file non suoi. Non è stato toccato niente: dalle un bucket vuoto, solo per lei. Se i file sono di una Tabularia che avevi, riparti dalla sua copia, oppure svuota tu il bucket.",
   "problem.clickhouse_blind.title": "ClickHouse non vede l'archivio",
   "problem.clickhouse_blind.fix": "Il server risponde ma non riesce a leggere {s3}. Deve raggiungere da solo quell'indirizzo: controlla la sua rete e, se c'è, la named collection.",
   "problem.clickhouse_refused.title": "ClickHouse non fa entrare Tabularia",
@@ -473,7 +475,7 @@
 
   "need.wsl": "Una parte di Windows (WSL 2)",
   "need.wsl.about": "È di Microsoft, e Docker ci funziona dentro. Qui manca, o è troppo vecchia.",
-  "need.wsl.changes": "Windows chiede il permesso di amministratore. Se manca del tutto, dopo si riavvia il computer: poi riapri questo programma, che va avanti da dove era.",
+  "need.wsl.changes": "Windows chiede il permesso di amministratore. Se manca del tutto, dopo si riavvia il computer: poi riapri questo programma, che va avanti da dove era. Se usi già Linux dentro Windows, prima salva e chiudi quello che hai aperto lì.",
   "need.docker_windows": "Docker Desktop",
   "need.docker_windows.about": "Il programma dentro cui funziona Tabularia. Lo fa Docker, e arriva dal suo sito.",
   "need.docker_windows.terms": "Gratis per uso personale, per la scuola, per i progetti open source non commerciali e per le aziende con meno di 250 dipendenti e meno di 10 milioni di dollari di ricavi. Per le altre e per gli enti pubblici è a pagamento. Le condizioni te le fa accettare Docker, la prima volta che lo apri.",
@@ -810,7 +812,7 @@
   "cli.save_with": "Per salvare una copia di tutto: {command}",
 
   "extra.storage": "Il tuo archivio S3",
-  "extra.storage.about": "Al posto di quello creato qui. Si sceglie adesso: quando contiene dati non si cambia più.",
+  "extra.storage.about": "Al posto di quello creato qui. Si sceglie adesso: quando contiene dati non si cambia più. Il bucket deve essere vuoto, e solo per Tabularia.",
   "extra.clickhouse": "Motore ClickHouse",
   "extra.clickhouse.about": "Un motore in più per i flussi, oltre a DuckDB. Poi resta: ci possono essere flussi che lo usano.",
   "extra.servers": "Altri server ClickHouse",

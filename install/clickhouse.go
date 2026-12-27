@@ -103,7 +103,7 @@ func clickhouseStep(o Options, h Home, memory func() int64) engine.Step {
 		}
 		r.Note(engine.M("note.clickhouse_try"))
 		s := serverOf(a, ClickHouse, s3, keys, 0)
-		version, err := k.try(ctx, s3, &s)
+		version, err := k.try(ctx, s3, &s, false)
 		if err != nil {
 			return engine.Msg{}, err
 		}

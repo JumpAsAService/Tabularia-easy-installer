@@ -636,14 +636,40 @@ func TestThePortCanBeChangedOrNot(t *testing.T) {
 	}
 }
 
-// Two gigabytes of images: the one of the node is nobody's any more.
-func TestUninstallingTakesTheImageOfTheNode(t *testing.T) {
-	asked := pretend(t, by(goodInfo, node("abc", "18080"), `ps) :;; rm) :;; `))
-	if err := engine.Run(t.Context(), RemoveSteps("test", remember(t, State{NodeID: "abc"})), func(engine.Event) {}); err != nil {
-		t.Fatal(err)
-	}
-	if b, _ := os.ReadFile(asked); !strings.Contains(string(b), "image rm kindest/node:") {
-		t.Errorf("still there:\n%s", b)
+// Two gigabytes of images: the one of the node goes with it, unless it was there before.
+func TestTheImageOfTheNode(t *testing.T) {
+	for name, theirs := range map[string]bool{"downloaded for this": false, "there before": true} {
+		// a Docker with a cluster that somebody made while the image arrived: ours is not to be
+		dir := t.TempDir()
+		if theirs {
+			os.WriteFile(filepath.Join(dir, "image"), nil, 0o600)
+		}
+		was := `image) [ -f "` + dir + `/image" ] || { echo "No such image: x" >&2; exit 1; }; [ "$2" = inspect ] || rm "` + dir + `/image";; pull) touch "` + dir + `/image" "` + dir + `/node";; context) echo npipe:////./pipe/x;; `
+		h := remember(t, State{})
+		if theirs {
+			was = strings.Replace(was, "exit 1; }; ", `exit 1; }; [ "$2" = inspect ] && touch "`+dir+`/node"; `, 1)
+		}
+		asked := pretend(t, by(was, `inspect) [ -f "`+dir+`/node" ] || { echo "No such container" >&2; exit 1; }; echo '[{"Id":"theirs"}]';; `, goodInfo))
+		if err := makeCluster(t.Context(), opts(), h, silent()); codeOf(err) != "cluster_not_ours" {
+			t.Errorf("%s: %v", name, err)
+		}
+		if b, _ := os.ReadFile(asked); strings.Contains(string(b), "rm ") || strings.Contains(string(b), "run ") {
+			t.Errorf("%s: the cluster of somebody else was touched:\n%s", name, b)
+		}
+		st, _ := h.State()
+		if st.Making != 0 || (st.Base == "") != theirs {
+			t.Errorf("%s: %+v", name, st)
+		}
+
+		// and of an installation that came to its end
+		st.NodeID = "abc"
+		asked = pretend(t, by(goodInfo, node("abc", "18080"), `ps) :;; rm) :;; `))
+		if err := engine.Run(t.Context(), RemoveSteps("test", remember(t, *st)), func(engine.Event) {}); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(asked); strings.Contains(string(b), "image rm kindest/node:") == theirs {
+			t.Errorf("%s:\n%s", name, b)
+		}
 	}
 }
 

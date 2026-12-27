@@ -120,8 +120,9 @@ func distribution(release string) distro {
 	}
 	switch {
 	case is("debian", "ubuntu"):
-		// a repository that does not answer, among many, is not a reason to stop
-		return distro{"apt-get", "apt-get update || true; DEBIAN_FRONTEND=noninteractive apt-get install -y -o DPkg::Lock::Timeout=300 docker.io", 130e6}
+		// a repository that does not answer, among many, is not a reason to stop. Taking away a
+		// package that is there is: the others refuse to by themselves
+		return distro{"apt-get", "apt-get update || true; DEBIAN_FRONTEND=noninteractive apt-get install -y --no-remove -o DPkg::Lock::Timeout=300 docker.io", 130e6}
 	case id == "fedora":
 		return distro{"dnf", "dnf install -y moby-engine", 130e6}
 	case is("opensuse") || strings.HasPrefix(id, "opensuse"):
