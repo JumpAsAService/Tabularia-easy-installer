@@ -656,6 +656,7 @@
   "cli.opt_clickhouse": "ClickHouse come motore in più: none, cluster (ne crea uno)",
   "cli.one_word": "Non capisco «{word}». Ogni volta si dà un comando solo, e il nome di un'installazione si scrive --name {word}.",
   "cli.opt_components": "un file con i componenti facoltativi (vedi: components)",
+  "cli.address_with": "Aggiungi al comando: --address e il nome",
   "cli.opt_https": "connessione dei colleghi, con share: on (cifrata, con un certificato fatto qui), off",
   "cli.opt_certificate": "con share: il file del certificato dell'azienda, in formato PEM",
   "cli.opt_key": "con share: il file della sua chiave",

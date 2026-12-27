@@ -656,6 +656,7 @@
   "cli.opt_clickhouse": "ClickHouse as one more engine: none, cluster (one is created)",
   "cli.one_word": "«{word}» is not understood. One command at a time, and the name of an installation is given as --name {word}.",
   "cli.opt_components": "a file with the optional components (see: components)",
+  "cli.address_with": "Add to the command: --address and the name",
   "cli.opt_https": "your colleagues' connection, with share: on (encrypted, with a certificate made here), off",
   "cli.opt_certificate": "with share: the file of the company's certificate, in PEM format",
   "cli.opt_key": "with share: the file of its key",

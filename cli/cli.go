@@ -161,7 +161,11 @@ func Main(args []string) int {
 	case "share":
 		how, err := a.connection(*https, *certificate, *key, *address)
 		if err != nil {
-			return a.fail(err)
+			code := a.fail(err)
+			if engine.AsProblem(err).Code == "https_which" {
+				a.say("  %s\n\n", a.w.T("cli.address_with"))
+			}
+			return code
 		}
 		return a.operate(ctx, a.w.T("ui.share"), install.ShareSteps(a.opts.Name, a.home, how), a.shared)
 	case "unshare":

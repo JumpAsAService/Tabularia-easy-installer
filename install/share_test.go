@@ -403,7 +403,8 @@ func TestThePagesOfTheContainer(t *testing.T) {
 			if strings.Contains(s, "NODE") || strings.Contains(s, "LANGUAGE") || strings.Contains(s, "ASLEEP") || strings.Contains(s, "OUTSIDE") || https && strings.Contains(s, "#https") {
 				t.Errorf("something was left to fill in:\n%s", s)
 			}
-			if in := regexp.MustCompile(`(?m)^\s*(tls /tls|http_redirect)`).FindAllString(s, -1); len(in) != map[bool]int{true: 2}[https] {
+			// the last: with one name for both, going back in clear nobody could sign in
+			if in := regexp.MustCompile(`(?m)^\s*(tls /tls|http_redirect|header_down Set-Cookie \^tab_token= tab_token_https=)`).FindAllString(s, -1); len(in) != map[bool]int{true: 3}[https] {
 				t.Errorf("https %v: %q", https, in)
 			}
 		}
