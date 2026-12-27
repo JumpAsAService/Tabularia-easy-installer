@@ -3,6 +3,7 @@
 package install
 
 import (
+	"os/exec"
 	"runtime"
 
 	"golang.org/x/sys/unix"
@@ -19,3 +20,6 @@ func diskFree(dir string) (int64, error) {
 func systemZone() string { return "" } // /etc/localtime said it already
 
 func processor() string { return runtime.GOARCH }
+
+// openFile opens a file as a double click does. Only a Mac has one to open.
+func openFile(file string) error { return exec.Command("open", file).Run() }

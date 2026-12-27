@@ -61,12 +61,15 @@ func (h Home) beside(end string) string {
 func (h Home) PageFile() string { return h.beside(".page") }
 
 // tidy takes away the files that were being written when a program was killed: some hold
-// the keys or the database. Only who has the lock may do it.
+// the keys or the database. Docker's installer goes too, once it has done its work. Only who has the lock may do it.
 func (h Home) tidy() {
 	for _, dir := range []string{string(h), h.backups()} {
 		old, _ := filepath.Glob(filepath.Join(dir, ".new-*"))
 		for _, f := range old {
 			os.Remove(f)
 		}
+	}
+	if DesktopURL() != "" && findDocker() == nil {
+		os.RemoveAll(downloads())
 	}
 }

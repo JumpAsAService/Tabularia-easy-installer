@@ -492,3 +492,14 @@ func TestTheCopiesOnThePage(t *testing.T) {
 		t.Error("something was begun")
 	}
 }
+
+// What is missing is not installed unless it was accepted, nor when nothing is.
+func TestNothingIsInstalledUnasked(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	_, c, at := serve(t)
+	for _, body := range []string{`{"action":"needs"}`, `{"action":"needs","accept":true}`} { // no package manager either
+		if code, _ := post(t, c, at+"/api/run", at, body); code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d", body, code)
+		}
+	}
+}

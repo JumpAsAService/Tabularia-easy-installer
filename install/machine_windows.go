@@ -46,3 +46,12 @@ func processor() string {
 	}
 	return runtime.GOARCH
 }
+
+// openFile opens a file as a double click does: a program that wants an administrator asks.
+func openFile(file string) error {
+	p, err := windows.UTF16PtrFromString(file)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, nil, p, nil, nil, windows.SW_SHOWNORMAL)
+}

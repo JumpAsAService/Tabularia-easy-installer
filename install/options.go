@@ -431,7 +431,10 @@ func NewPassword() string {
 	return b.String()
 }
 
-// GuidesURL is where the public guides are, and the way to support.
+// HelpURL is where to ask for help, or to say that something does not work: in public.
+const HelpURL = "https://github.com/JumpAsAService/Tabularia/issues/new/choose"
+
+// GuidesURL is where the public guides are.
 const GuidesURL = "https://github.com/JumpAsAService/Tabularia/tree/main/docs"
 
 // RestoreURL is how to put back the copy an upgrade makes.

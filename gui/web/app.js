@@ -82,6 +82,9 @@ let picked = null
 let checks = null
 let keys = null
 let source = null
+let fell = null // why what was missing could not be installed
+let opened = false // or Docker's own installation is open, for the person to go on
+let byHand = false // they would rather install it themselves
 
 const fresh = (action) => ({ action, steps: new Map(), log: [], end: null, at: Date.now(), last: 0 })
 
@@ -131,6 +134,12 @@ function listen(mine) {
     }
     if (e.kind !== 'finish') return
     here.close()
+    if (action === 'needs') { // whether Docker is there, Docker itself says
+      run = null
+      fell = e.problem ?? null
+      opened = !fell && !!S.desktop
+      return recheck()
+    }
     if (mine === way && action === 'share' && !e.problem) { secure = null; choosing = false } // not before: tried again, it is still what was chosen
     if (!e.problem && answers.extras) answers.extras = Object.fromEntries(Object.entries(answers.extras).filter(([id]) => e.without?.some((s) => part(s) === id)))
     keys = action === 'uninstall' && !e.problem ? null : (await call('/api/keys')).data // also after a problem: Tabularia may be there
@@ -207,6 +216,7 @@ async function act(action, more = {}) {
   if (r.ok) { redo = adding = copying = false; refused = null; const from = more.from ?? S.status.from; follow(action); run && (run.from = action === 'install' && from) }
   else if (r.data?.from) { refused = r.data.from; copying = true; run = null; await refresh() } // that copy will not do: another may
   else if (r.status === 409) { await refresh(); if (S.running) follow(S.action) } // begun from another tab
+  else if (action === 'needs') recheck() // it is there by now
   else if (r.status === 422 && !['setup', 'add'].includes(view()) && !r.data?.password && !r.data?.https) { run = null; redo = true; await refresh(); look() }
   return r
 }
@@ -217,7 +227,7 @@ const looks = {
   images: ['package', '#f59e0b'], database: ['database', '#6ee7b7'], queue: ['list-ordered', '#6ee7b7'],
   storage: ['hard-drive', '#6ee7b7'], door: ['globe', '#38bdf8'], app: [null, '#4f8cff'], open: ['circle-check', '#fbbf24'], samples: ['table-properties', '#fbbf24'], backup: ['archive', '#6ee7b7'], copy: ['archive', '#6ee7b7'], refill: ['archive', '#6ee7b7'], clickhouse: ['database', '#f59e0b'],
   servers: ['server', '#f59e0b'], ai: ['sparkles', '#a78bfa'], git: ['git-branch', '#f59e0b'], registry: ['container', '#38bdf8'], scripts: ['file-code', '#a78bfa'], scripting: ['file-code', '#a78bfa'],
-  share: ['users', '#38bdf8'], stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
+  docker: ['container', '#38bdf8'], wsl: ['boxes', '#a78bfa'], share: ['users', '#38bdf8'], stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
 const nodes = new Map()
 
@@ -438,7 +448,7 @@ function view() {
 }
 
 function drawPanel() {
-  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${(S.problem ?? undocked())?.code}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${(v !== 'working' || onlySamples()) && keys?.password}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
+  const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${(S.problem ?? undocked())?.code}/${fell?.code}/${opened}/${byHand}/${S.needs?.map((n) => n.id)}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${(v !== 'working' || onlySamples()) && keys?.password}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
   const box = $('panel')
   if (id !== shown) {
     const same = shown.split('/')[0] === v, at = document.activeElement
@@ -455,7 +465,9 @@ function drawPanel() {
 
 const heading = (name, text, cls = '') => h('h1', { tabIndex: -1 }, h(`span${cls && '.' + cls}`, {}, icon(name)), text)
 const command = (c) => h('details', {}, h('summary', {}, t('ui.command')), h('div.cmd', {}, h('code', {}, c), copy(() => c)))
-const details = (p) => p.detail && p.detail !== 'stopped' && h('details', {}, h('summary', {}, t('ui.details')), h('pre', { tabIndex: 0 }, p.detail), copy(() => `Tabularia ${S.version}, ${p.code}\n${p.detail}`, t('ui.copy_details')))
+const details = (p) => p.detail && p.detail !== 'stopped' && h('details', {}, h('summary', {}, t('ui.details')), h('pre', { tabIndex: 0 }, p.detail),
+  h('div.row', {}, copy(() => `Tabularia ${S.version}, ${p.code}\n${p.detail}`, t('ui.copy_details')), away(S.help, t('ui.help_report'))), h('p.small', {}, t('ui.help_paste')))
+const away = (url, text) => h('a', { href: url, target: '_blank', rel: 'noopener' }, text)
 function copy(what, text) {
   const word = text ?? t('ui.copy')
   const b = h(text ? 'button.plain' : 'button.quiet.icon', { type: 'button', title: text ? null : word, onclick: async () => {
@@ -906,7 +918,7 @@ const views = {
       return [top, lead, field, figures, body, ...access('plain'), h('div.foot', {}, stop)]
     }
     return [top, lead, field, figures, body,
-      ['install', 'upgrade', 'save'].includes(run.action) && h('div.foot', {}, note, stop)]
+      ['install', 'upgrade', 'save', 'needs'].includes(run.action) && h('div.foot', {}, note, stop)]
   },
 
   failed() {
@@ -922,20 +934,33 @@ const views = {
     const other = from ? startable() && button('quiet.wide', 'archive', t('ui.from'), start) : again === 'save' ? button('quiet.wide', null, t('ui.extras_back'), () => { run = null; render() }) : again === 'install' && (S.status.phase === 'absent' || S.status.begun ? change() : (S.status.phase === 'partial' && S.status.open || S.status.pending?.length > 0) && Object.keys(S.options.extras ?? {}).length > 0 && button('plain.wide', null, t('ui.extras_fix'), add)) // of the components: there are no others to change
     return [heading(p.code === 'stopped' ? 'square' : 'triangle-alert', title(p), p.code === 'stopped' ? 'dim' : 'bad'), h('p', {}, remedy(p)),
       again === 'upgrade' && h('p', {}, t('ui.data_there'), usable && ` ${t('ui.still_running')}`), mine?.el, go, other, ...(mine ? [link(S.status.url)] : usable ? access() : []), // the password kept here is the old one
-      again === 'upgrade' && saved(), details(p),
+      again === 'upgrade' && saved(), details(p) || (p.code !== 'stopped' && help()),
       command(`${S.program} ${again}${flags()}`)]
   },
 
   docker() {
-    const p = S.problem ?? undocked(), guide = p.code === 'docker_missing' && S.desktop
+    const p = S.problem ?? undocked(), missing = p.code === 'docker_missing' && S.needs, top = heading('triangle-alert', title(p), 'warn')
     // who was just let use Docker signs in again, and this program was started before
-    const alone = p.code.startsWith('docker_') && p.code !== 'docker_permission'
-    return [heading('triangle-alert', title(p), 'warn'),
-      ...(guide ? [h('p', {}, t('ui.docker_what')), h('ol.steps', {},
-        h('li', {}, h('button.primary', { type: 'button', onclick: () => window.open(S.desktop, '_blank', 'noopener') }, icon('download'), t('ui.docker_get'))),
-        h('li', {}, t('ui.docker_run')), h('li', {}, t('ui.docker_open')))] : [h('p', {}, remedy(p))]),
-      alone ? h('p.wait', {}, icon('refresh-cw'), t('ui.docker_wait')) : button('primary.wide', 'refresh-cw', t('ui.recheck'), recheck),
-      guide && h('p.small', {}, t('ui.docker_paid')), details(p)]
+    const goesOn = p.code.startsWith('docker_') && !['docker_permission', 'docker_signout'].includes(p.code)
+    const waits = goesOn ? h('p.wait', {}, icon('refresh-cw'), t('ui.docker_wait')) : button('primary.wide', 'refresh-cw', t('ui.recheck'), recheck)
+    const back = (text) => button('quiet.wide', null, t(text), () => { opened = byHand = false; render() })
+    if (!missing) return [top, h('p', {}, remedy(p)), waits, details(p), help()]
+    if (opened) return [heading('download', t('ui.needs_opened')), h('ol.steps', {}, h('li', {}, t('ui.docker_follow')), h('li', {}, t('ui.docker_open'))), waits, help(), back('ui.needs_reopen')]
+
+    const orders = missing.map((n) => n.command).filter(Boolean).join('\n')
+    const exactly = (open) => orders && h('details', { open }, h('summary', {}, t('ui.needs_exactly')), h('div.cmd', {}, h('code', {}, orders), copy(() => orders)))
+    if (byHand) return [top, S.desktop ? h('ol.steps', {},
+      h('li', {}, button('primary', 'download', t('ui.docker_get'), () => window.open(S.desktop, '_blank', 'noopener'))),
+      h('li', {}, t('ui.docker_run')), h('li', {}, t('ui.docker_open'))) : h('p', {}, remedy(p)), exactly(), waits, help(), back('ui.extras_back')]
+
+    const go = h('button.primary.wide', { type: 'button', disabled: true, onclick: async () => { go.disabled = true; await act('needs', { accept: true }); go.disabled = !yes.checked } }, icon('download'), t('ui.needs_install'))
+    const yes = h('input', { type: 'checkbox', id: 'accept', onchange: () => { go.disabled = !yes.checked } })
+    const calm = fell?.code === 'stopped'
+    return [...(fell ? [heading(calm ? 'square' : 'triangle-alert', title(fell), calm ? 'dim' : 'bad'), h('p', {}, remedy(fell)), details(fell)] : [top, h('p', {}, t('ui.needs_about'))]),
+      h('ul.needs', {}, missing.map((n) => h('li', {}, h('b', {}, t(`need.${n.id}`)), h('p', {}, t(`need.${n.id}.about`), n.bytes && ` ${t('ui.needs_size', { size: mb(n.bytes) })}`),
+        n.terms && h('p', {}, t(`need.${n.id}.terms`), ' ', away(n.terms, t('ui.needs_terms'))), h('p', {}, t(`need.${n.id}.changes`))))),
+      exactly(fell?.code === 'need_admin'), h('p.small', {}, t('ui.needs_then')), help(),
+      h('div.go', {}, h('div.field', {}, h('label.tick', {}, yes, t('ui.needs_accept'))), go, button('quiet.wide', null, t('ui.needs_mine'), () => { byHand = true; render() }))]
   },
 
   partial() {
@@ -1033,7 +1058,8 @@ function facts() {
   const s = S.status
   return h('p.small.facts', {}, [`Tabularia ${s.version}`, t('ui.since', { date: new Date(s.since).toLocaleDateString(S.lang, { dateStyle: 'long' }) }), s.memory && t('ui.memory_used', { memory: s.memory })].filter(Boolean).join(' · '))
 }
-const company = () => h('p.small.foot', {}, h('span', {}, t('ui.company'), ' ', h('a', { href: S.guides, target: '_blank', rel: 'noopener' }, t('ui.support')), ' · ', h('a', { href: '/licenses', target: '_blank', rel: 'noopener' }, t('ui.licenses'))))
+const help = () => h('p.small', {}, t('ui.help'), ' ', away(S.help, t('ui.help_open')), `. ${t('ui.help_public')}`)
+const company = () => h('div.foot', {}, help(), h('p.small', {}, t('ui.company'), ' ', away(S.guides, t('ui.guides')), ' · ', away('/licenses', t('ui.licenses'))))
 
 /** Uninstalling asks for the name, here and not in a window over everything. */
 function removal() {
