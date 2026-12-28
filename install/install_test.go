@@ -55,6 +55,10 @@ func TestTheReleasedChartTakesOurValues(t *testing.T) {
 			t.Errorf("no Service %s", s)
 		}
 	}
+	// the Monitoring page has its history, and measures the database and the storage too
+	if !strings.Contains(m, "name: tabularia-tabularia-metrics-store\n") || !strings.Contains(m, "namespace: "+depsNS+"\n") {
+		t.Error("the Monitoring page would be empty, or without the services next to Tabularia")
+	}
 	refs, err := chartImages(v)
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +67,7 @@ func TestTheReleasedChartTakesOurValues(t *testing.T) {
 	for i, w := range want {
 		want[i] = "jumpasaservice/tabularia-" + w + ":" + Version
 	}
+	want = append(want, "victoriametrics/victoria-metrics:v1.158.0")
 	slices.Sort(want)
 	if !slices.Equal(refs, want) {
 		t.Errorf("images %v, want %v", refs, want)

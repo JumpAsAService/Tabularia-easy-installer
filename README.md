@@ -161,6 +161,7 @@ folder `Tabularia-copies` of your own folder, while everybody goes on working. O
 - **Put the file somewhere else**: on another disk, or in a folder of the company. If the computer breaks, the copy in
   it breaks too.
 - The file has your data and the passwords in it. Whoever has it can read them.
+- The charts of **Administration → Monitoring** are not in it: they start again from that day.
 
 To start again from a copy, on this computer or on another one, also with another system: open the installer and
 choose **Do you have a copy already? Start from it**, below **Install**. On a server:
@@ -247,8 +248,8 @@ cluster it did not create. Podman, and a Docker on another computer, are recogni
 
 - The images come from Docker Hub: 1.1 GB, and 0.3 for the sample data. Where only Docker gets out, through a proxy
   or with certificates of the company, they come through it. Only what measures the memory and the processor of each
-  part, for the page **Administration → Cluster**, comes from `registry.k8s.io`: where that is closed the page goes
-  without those figures, and the rest works.
+  part, for the pages **Cluster** and **Monitoring** of **Administration**, comes from `registry.k8s.io`: where that is
+  closed they go without those figures, and the rest works.
 - Tabularia uses about 2 GB of memory at rest. Its workers share three quarters of what Docker has, and what does not
   fit goes to the disk.
 - It answers on `127.0.0.1` only, in clear. `share` adds a container next to the cluster, `tabularia-network`, with
@@ -365,10 +366,10 @@ the statistical models, the notebooks and the data API: they are part of Tabular
 
 On Linux, with Go 1.27 or later:
 
-    scripts/release.sh 1.5.6                 # the files to download, in dist/
+    scripts/release.sh 1.5.7                 # the files to download, in dist/
     CGO_ENABLED=0 go build -o dist/tabularia-installer ./cmd/tabularia-installer      # one for this computer
     go test ./...
-    scripts/chart.sh ../Tabularia 1.5.6      # only to change the version of Tabularia
+    scripts/chart.sh ../Tabularia 1.5.7      # only to change the version of Tabularia
     go run ./scripts/licenses                # after a change of go.mod; a test says when it is needed
 
 | Folder | What is in it |

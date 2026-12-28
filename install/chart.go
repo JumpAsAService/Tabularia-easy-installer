@@ -87,6 +87,8 @@ func values(o Options, k *Keys, zone string, docker int64) vals {
 		"frontend":          vals{"replicaCount": 1, "resources": asks("50m")},
 		"ingress":           vals{"enabled": false}, // assets/door.yaml does its work
 		"networkPolicy":     vals{"enabled": true, "egressCIDRs": []any{"0.0.0.0/0"}},
+		// the Monitoring page: one more pod, which keeps the last 30 days
+		"monitoring": vals{"enabled": true, "extraNamespaces": []any{depsNS}},
 	}
 	if a := o.Extras.one(ClickHouse); a != nil {
 		s := serverOf(a, ClickHouse, s3, k, o.clickhouseMemory(docker))
