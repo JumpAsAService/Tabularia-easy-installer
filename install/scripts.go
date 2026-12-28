@@ -81,10 +81,13 @@ var repositoryName = regexp.MustCompile(`^[a-z0-9]([a-z0-9.:_/-]*[a-z0-9])?$`)
 func repositoryProblem(v, example string) *engine.Problem {
 	host, _, _ := strings.Cut(v, "/")
 	_, err := name.NewRepository(v + "/x")
-	if err != nil || !repositoryName.MatchString(v) || !strings.ContainsAny(host, ".:") || strings.Contains(v, "//") {
+	if err != nil || !repositoryName.MatchString(v) || !strings.ContainsAny(host, ".:") || strings.Contains(v, "//") || strings.Contains(v, "..") {
 		return engine.Fail("extra_repository", nil, "example", example)
 	}
-	if h, _, err := net.SplitHostPort(host); err == nil {
+	if h, port, err := net.SplitHostPort(host); err == nil {
+		if !portOK(port) {
+			return engine.Fail("extra_repository", nil, "example", example)
+		}
 		host = h
 	}
 	return outside(host)
@@ -95,7 +98,7 @@ const pemHead = "-----BEGIN CERTIFICATE-----"
 // certificate gives an authority's certificate: the answer is it, or the file with it. Only
 // the certificates are taken, written anew, and not what else is around them.
 func certificate(v string) (string, error) {
-	if !strings.HasPrefix(v, pemHead) {
+	if !strings.Contains(v, pemHead) { // some have a few words before it
 		b, err := os.ReadFile(v)
 		if err != nil {
 			return "", err

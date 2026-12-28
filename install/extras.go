@@ -282,7 +282,15 @@ var (
 	bucketName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{1,61}[a-zA-Z0-9]$`)
 	hostName   = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?$`)
 	word       = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+	// in an address: also the names a company gives inside, and those of other alphabets
+	addressName = regexp.MustCompile(`^[\p{L}\p{N}_]([\p{L}\p{M}\p{N}._-]*[\p{L}\p{M}\p{N}])?\.?$`)
 )
+
+func portOK(s string) bool {
+	n, err := strconv.ParseUint(s, 10, 16)
+	return err == nil && n > 0
+}
 
 // problem of one answer; the empty one is judged by who knows whether it is needed.
 func (f *Field) problem(of, v string) *engine.Problem {
@@ -295,7 +303,7 @@ func (f *Field) problem(of, v string) *engine.Problem {
 		}
 		return nil
 	}
-	if !oneLine(v) {
+	if !oneLine(v) || f.Kind != "secret" && !visible(v) {
 		return engine.Fail("extra_text", nil)
 	}
 	wrong := func(ok bool, code string) *engine.Problem {
@@ -316,7 +324,8 @@ func (f *Field) problem(of, v string) *engine.Problem {
 	switch f.ID {
 	case "endpoint", "s3Endpoint", "baseUrl", "url":
 		u, err := url.Parse(v)
-		if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" || u.RawQuery != "" || u.Fragment != "" {
+		if err != nil || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" || strings.ContainsAny(v, "?#") ||
+			net.ParseIP(u.Hostname()) == nil && !addressName.MatchString(u.Hostname()) || strings.HasSuffix(u.Host, ":") || u.Port() != "" && !portOK(u.Port()) {
 			return engine.Fail("extra_url", nil, "example", f.Example)
 		}
 		if u.User != nil {
@@ -332,7 +341,7 @@ func (f *Field) problem(of, v string) *engine.Problem {
 			if err != nil {
 				h, port = v, "443"
 			}
-			if _, err := strconv.ParseUint(port, 10, 16); err != nil || !hostName.MatchString(h) {
+			if !portOK(port) || !hostName.MatchString(h) {
 				return engine.Fail("extra_host", nil, "example", f.Example)
 			}
 			return outside(h)
@@ -356,6 +365,11 @@ func (f *Field) problem(of, v string) *engine.Problem {
 // oneLine: a text of a reasonable length, with nothing in it that ends a line or is not seen.
 func oneLine(s string) bool {
 	return len(s) <= 4000 && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
+}
+
+// visible: what is read is all there is in it.
+func visible(s string) bool {
+	return !strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) })
 }
 
 // outside refuses this computer's own names: in the cluster they are the pod itself.

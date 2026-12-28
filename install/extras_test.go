@@ -384,3 +384,23 @@ func TestWhatWasRefusedCanChange(t *testing.T) {
 		}
 	}
 }
+
+// The name of an address may be of a company's network or of another alphabet; it is a name.
+func TestTheNameInAnAddress(t *testing.T) {
+	f := known(Storage).field("endpoint")
+	for v, fine := range map[string]bool{
+		"https://s3.eu-west-1.amazonaws.com": true, "http://my_minio:9000": true, "https://10.0.0.7:9000/": true, "https://[2001:db8::1]:9000": true, "https://магазин.example": true,
+		"https://minio.data.svc.cluster.local.:9000/a": true,
+		`https://a"b.com`: false, "https://a$(b).com": false, "https://*.svc": false, "https://a:99999": false, "https://a:0": false, "https://a:": false, "https://a?": false, "https://a/#": false,
+		"https://[fe80::1%25eth0]/": false,
+	} {
+		if p := f.problem(Storage, v); (p == nil) != fine {
+			t.Errorf("%s: %+v", v, p)
+		}
+	}
+	for v, fine := range map[string]bool{"r.example.com:5000/a/b": true, "docker.io/me": true, "r.example.com/../x": false, "r.example.com:70000/x": false} {
+		if p := repositoryProblem(v, ""); (p == nil) != fine {
+			t.Errorf("%s: %+v", v, p)
+		}
+	}
+}

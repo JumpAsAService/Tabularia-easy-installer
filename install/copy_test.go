@@ -203,10 +203,12 @@ func TestWhatACopySaysIsChecked(t *testing.T) {
 	for field, c := range map[string]changed{
 		"name":                  {say: func(c *Copy) { c.Name = "a b" }},
 		"email":                 {say: func(c *Copy) { c.Email = "bob@example.com\nx: y" }},
+		"email ":                {say: func(c *Copy) { c.Email = "bob\u202e@example.com" }},
 		"port":                  {say: func(c *Copy) { c.Port = 80 }},
 		"samples":               {say: func(c *Copy) { c.Samples = "small }" }},
 		"lang":                  {say: func(c *Copy) { c.Lang = "../en" }},
 		"encryptionKey":         {keys: func(k *Keys) { k.Fernet = "short" }},
+		"encryptionKey ":        {keys: func(k *Keys) { k.Fernet = k.Fernet[:9] + "\n" + k.Fernet[9:] }},
 		"sessionKey":            {keys: func(k *Keys) { k.JWT = "" }},
 		"databasePassword":      {keys: func(k *Keys) { k.Database = "a\nb" }},
 		"storagePassword":       {keys: func(k *Keys) { k.Storage = "a\u2028b" }},
@@ -223,8 +225,11 @@ func TestWhatACopySaysIsChecked(t *testing.T) {
 		"scripts.repository":    {extras: Extras{Scripts: {with(theirs, "repository", "r.example.com/$(x)")}}},
 		"scripts.ca":            {extras: Extras{Scripts: {with(theirs, "ca", secret)}}},
 		"storage.endpoint":      {extras: Extras{Storage: {with(ownStorage, "endpoint", "nowhere", outcome, "yes")}}},
+		"storage.endpoint ":     {extras: Extras{Storage: {with(ownStorage, "endpoint", "https://a.\"b.svc")}}},
+		"storage.region":        {extras: Extras{Storage: {with(ownStorage, "region", "eu\u200b")}}},
 		"mail":                  {extras: Extras{"mail": {{}}}},
 	} {
+		field = strings.TrimSpace(field)
 		if _, p := open(c); p == nil || p.Code != "copy_wrong" || p.Args["field"] != field {
 			t.Errorf("%s: %+v", field, p)
 		}
@@ -243,7 +248,8 @@ func TestWhatACopySaysIsChecked(t *testing.T) {
 		// they were connected, or refused: their secrets are forgotten by now
 		"connected": {extras: Extras{AI: {{"kind": "anthropic", outcome: "yes"}}, Git: {{"url": "https://git.example.com/x.git", "mode": "write", "branch": "main", "folder": "tabularia", "username": "git", outcome: "no"}},
 			Registry: {{"host": "registry.example.com", "username": "me", outcome: "no"}}, Scripts: {with(theirs, "ca", ca)}}},
-		"to be connected": {extras: servers(night, with(night, "name", "day", outcome, "no"), Answers{"name": "noon", "where": Here})},
+		"a certificate with words": {extras: Extras{Scripts: {with(theirs, "ca", "# of the company\n"+ca)}}},
+		"to be connected":          {extras: servers(night, with(night, "name", "day", outcome, "no"), Answers{"name": "noon", "where": Here})},
 	} {
 		a, p := open(c)
 		if p != nil {
@@ -251,7 +257,10 @@ func TestWhatACopySaysIsChecked(t *testing.T) {
 			continue
 		}
 		o := opts()
-		o.Extras = a.extras
+		var err error
+		if o.Extras, err = a.extras.withCertificate(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 		if bad := o.Validate(); len(bad) > 0 {
 			t.Errorf("%s: it was opened, and cannot be installed: %v", name, bad)
 		}
@@ -466,6 +475,57 @@ func TestTheTarIsSifted(t *testing.T) {
 		if err := sift(pack(f), io.Discard); err == nil || !strings.Contains(err.Error(), f.Name) {
 			t.Errorf("%s (%c): %v", f.Name, f.Typeflag, err)
 		}
+	}
+}
+
+// A tar can say that a file is large without having it: its holes would be written as zeros.
+func TestAFileWithHolesIsNotOfACopy(t *testing.T) {
+	record := func(k, v string) string {
+		n := len(k) + len(v) + 3
+		for len(strconv.Itoa(n))+len(k)+len(v)+3 != n {
+			n++
+		}
+		return fmt.Sprintf("%d %s=%s\n", n, k, v)
+	}
+	var b bytes.Buffer
+	add := func(kind byte, name, body string) {
+		h := make([]byte, 512)
+		for at, s := range map[int]string{0: name, 100: "0000644", 108: "0000000", 116: "0000000", 124: fmt.Sprintf("%011o", len(body)), 136: "00000000000", 148: "        ", 156: string(kind), 257: "ustar\x0000"} {
+			copy(h[at:], s)
+		}
+		sum := 0
+		for _, c := range h {
+			sum += int(c)
+		}
+		copy(h[148:], fmt.Sprintf("%06o\x00 ", sum))
+		b.Write(h)
+		b.WriteString(body + strings.Repeat("\x00", -len(body)&511))
+	}
+	add('x', "x", record("GNU.sparse.major", "1")+record("GNU.sparse.minor", "0")+record("GNU.sparse.name", "large")+record("GNU.sparse.realsize", "9000000"))
+	add('0', "large", "1\n9000000\n0\n"+strings.Repeat("\x00", 500))
+	b.Write(make([]byte, 1024))
+	var out bytes.Buffer
+	if err := sift(&b, &out); err == nil || !strings.Contains(err.Error(), "large") || out.Len() > 0 {
+		t.Errorf("%v, and %d bytes were let through", err, out.Len())
+	}
+}
+
+// What a copy has in it takes the room of its file and no more: that is how much is looked for
+// before anything is made.
+func TestNothingInACopyIsLargerThanItsFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "one"+copyEnd)
+	f := must(os.Create(file))
+	z := zip.NewWriter(f)
+	for _, p := range of(theCopy, NewKeys(""), Extras{}) {
+		if p.name == databasePart {
+			p.write = text(strings.Repeat("0", 1<<20))
+		}
+		p.write(must(z.Create(p.name))) // compressed
+	}
+	z.Close()
+	f.Close()
+	if _, p := openCopy(file); p == nil || p.Code != "copy_wrong" || p.Args["field"] != databasePart {
+		t.Errorf("%+v", p)
 	}
 }
 

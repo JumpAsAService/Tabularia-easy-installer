@@ -159,6 +159,20 @@ func (c *archive) size() (n int64) {
 	return n
 }
 
+// swollen gives the part with which there is more in the file than its own size. In a copy
+// nothing is compressed a second time (writeCopy), and the room it takes is known from the
+// file (Checks).
+func (c *archive) swollen() (part string, is bool) {
+	left := uint64(c.bytes)
+	for _, f := range c.zip.File {
+		if f.UncompressedSize64 > left {
+			return f.Name, true
+		}
+		left -= f.UncompressedSize64
+	}
+	return "", false
+}
+
 // openCopy opens a copy and says whether this installer can start from it. What is in it is
 // read to the end later (whole): it takes minutes.
 func openCopy(file string) (_ *archive, p *engine.Problem) {
@@ -187,6 +201,9 @@ func openCopy(file string) (_ *archive, p *engine.Problem) {
 	}
 	if c.part(notePart) == nil {
 		return nil, engine.Fail("copy_foreign", nil, "file", file)
+	}
+	if name, is := c.swollen(); is {
+		return nil, engine.Fail("copy_wrong", errors.New("larger than its file"), "file", file, "field", legible(name))
 	}
 	broken := func(err error) (*archive, *engine.Problem) {
 		return nil, engine.Fail("copy_broken", err, "file", file)
@@ -231,7 +248,7 @@ func (c *archive) wrong() (at string, p *engine.Problem) {
 
 	k := c.keys
 	fernet, err := base64.URLEncoding.DecodeString(k.Fernet)
-	unless(err == nil && len(fernet) == 32, "encryptionKey", "extra_text")
+	unless(err == nil && len(fernet) == 32 && oneLine(k.Fernet), "encryptionKey", "extra_text") // the decoder passes over the ends of a line
 	// some may be the person's: of a storage or a server of theirs (Home.Keys)
 	for at, v := range map[string]string{"sessionKey": k.JWT, "databasePassword": k.Database, "storagePassword": k.Storage, "clickhousePassword": k.ClickHouse} {
 		needed := at == "sessionKey" || at == "databasePassword" || at == "storagePassword" && !c.extras.has(Storage)
@@ -245,7 +262,7 @@ func (c *archive) wrong() (at string, p *engine.Problem) {
 	unless(k.AdminPassword != "" && len(k.AdminPassword) <= maxPassword && (!k.AdminMade || oneLine(k.AdminPassword)), "administratorPassword", "extra_text")
 
 	for _, a := range c.extras[Scripts] { // the certificate itself: the name of a file would be of one here
-		if a["ca"] != "" && !strings.HasPrefix(a["ca"], pemHead) {
+		if a["ca"] != "" && !strings.Contains(a["ca"], pemHead) {
 			bad[Scripts+".ca"] = engine.Fail("extra_certificate", nil)
 		}
 	}

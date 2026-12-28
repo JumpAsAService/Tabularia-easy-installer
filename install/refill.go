@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -217,7 +218,8 @@ func (d *holding) unpack(ctx context.Context, in io.Reader) error {
 }
 
 // sift lets through only the files and the folders of a tar, with a name below the folder it
-// is unpacked in: a copy may have come from anywhere.
+// is unpacked in, and whole: one with holes in it may be larger than any disk, in a few bytes.
+// A copy may have come from anywhere.
 func sift(in io.Reader, out io.Writer) error {
 	from, to := tar.NewReader(in), tar.NewWriter(out)
 	for {
@@ -231,7 +233,7 @@ func sift(in io.Reader, out io.Writer) error {
 			return err
 		}
 		name := path.Clean(f.Name)
-		if !fs.ValidPath(name) || f.Typeflag != tar.TypeReg && f.Typeflag != tar.TypeDir {
+		if !fs.ValidPath(name) || f.Typeflag != tar.TypeReg && f.Typeflag != tar.TypeDir || holed(f) {
 			return fmt.Errorf("not a file of a copy: %q", f.Name)
 		}
 		if f.Typeflag == tar.TypeDir {
@@ -244,6 +246,15 @@ func sift(in io.Reader, out io.Writer) error {
 			return err
 		}
 	}
+}
+
+func holed(f *tar.Header) bool {
+	for k := range f.PAXRecords {
+		if strings.HasPrefix(k, "GNU.sparse.") {
+			return true
+		}
+	}
+	return false
 }
 
 // restart has a service look again at its files.
