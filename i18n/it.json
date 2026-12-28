@@ -672,7 +672,7 @@
   "ui.lost_cut": "Quello che stava facendo si è fermato. Apri di nuovo il programma che hai scaricato: continua da dov'era.",
   "ui.quit": "Chiudi l'installer",
   "ui.outside": "Questa pagina si apre dal programma",
-  "ui.outside_fix": "Apri di nuovo il programma che hai scaricato: ti riporta dov'eri.",
+  "ui.outside_fix": "Apri di nuovo il programma che hai scaricato, o copia qui l'indirizzo che c'è nella sua finestra: ti riporta dov'eri.",
   "ui.theme": "Chiaro o scuro",
   "ui.language": "Lingua",
   "ui.language_name": "Italiano",

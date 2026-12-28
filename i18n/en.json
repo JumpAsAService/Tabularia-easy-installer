@@ -672,7 +672,7 @@
   "ui.lost_cut": "What it was doing has stopped. Open again the program you downloaded: it goes on from where it was.",
   "ui.quit": "Close the installer",
   "ui.outside": "This page opens from the program",
-  "ui.outside_fix": "Open the program you downloaded again: it brings you back to where you were.",
+  "ui.outside_fix": "Open the program you downloaded again, or copy here the address in its window: it brings you back to where you were.",
   "ui.theme": "Light or dark",
   "ui.language": "Language",
   "ui.language_name": "English",

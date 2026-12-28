@@ -42,6 +42,7 @@ func home(t *testing.T, state string) string {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("TABULARIA_INSTALLER_HOME", dir)
+	t.Setenv("HOME", t.TempDir())
 	t.Setenv("PATH", t.TempDir()) // no Docker at all
 	t.Setenv("TABULARIA_ADMIN_PASSWORD", "")
 	if state != "" {
@@ -246,7 +247,7 @@ func TestStartedWithNoCommand(t *testing.T) {
 	}
 	dir := home(t, "")
 	opened := filepath.Join(dir, "opened")
-	os.WriteFile(filepath.Join(os.Getenv("PATH"), "xdg-open"), []byte("#!/bin/sh\necho \"$1\" >"+opened+"\n"), 0o755)
+	os.WriteFile(filepath.Join(os.Getenv("PATH"), "xdg-open"), []byte("#!/bin/sh\necho \"$1\" >"+opened+"\nexec /bin/cat \"$1\" >>"+opened+"\n"), 0o755)
 	over, end := context.WithCancel(t.Context())
 	end() // the page closes as soon as it is there
 	run := func(ctx context.Context, do func(*app, context.Context) int) string {
@@ -267,15 +268,24 @@ func TestStartedWithNoCommand(t *testing.T) {
 		}
 	}
 	t.Setenv("SSH_CONNECTION", "")
-	out = run(over, (*app).open)
-	for range 100 {
-		if _, err := os.Stat(opened); err == nil {
-			break
+	open, shut := context.WithCancel(t.Context())
+	go func() {
+		for range 200 {
+			if b, _ := os.ReadFile(opened); strings.Contains(string(b), "</p>") {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
 		}
-		time.Sleep(20 * time.Millisecond)
+		shut()
+	}()
+	out = run(open, (*app).open)
+	b, _ := os.ReadFile(opened)
+	at, page, _ := strings.Cut(string(b), "\n")
+	if !strings.HasPrefix(at, os.Getenv("HOME")) || strings.Contains(at, "key=") || !strings.Contains(page, `url=http://127.0.0.1:`) || !strings.Contains(out, "Keep this window open") {
+		t.Errorf("opened %q, and said:\n%s", b, out)
 	}
-	if at, _ := os.ReadFile(opened); !strings.HasPrefix(string(at), "http://127.0.0.1:") || !strings.Contains(out, "Keep this window open") {
-		t.Errorf("opened %q, and said:\n%s", at, out)
+	if left := must(os.ReadDir(os.Getenv("HOME"))); len(left) > 0 {
+		t.Errorf("closed, and %v is still there", left)
 	}
 
 	// on a server, with one installed already: the colleagues come first, and no favourites

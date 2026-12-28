@@ -973,7 +973,7 @@ func (a *app) ui(ctx context.Context) int {
 	if at, once := gui.Already(a.home, Build); at != "" && reflect.DeepEqual(a.said, install.Options{Name: a.said.Name, Lang: a.said.Lang}) {
 		a.say("\n%s\n\n    %s\n\n    %s\n\n", indent(header(p, a.w.T("ui.title")), 2), a.w.T("cli.gui_there"), ink(p.accent, at))
 		if !a.quiet {
-			OpenBrowser(once)
+			<-openPage(ctx, once, func() bool { return gui.Spent(a.home, once) })
 		}
 		return 0
 	}
@@ -1000,7 +1000,9 @@ func (a *app) ui(ctx context.Context) int {
 	a.say("\n%s\n\n%s\n\n    %s\n\n%s\n", indent(header(p, a.w.T("ui.title")), 2), indent(wrap(how, a.width()-6), 4),
 		ink(p.accent, s.Address()), indent(wrap(a.w.T("cli.gui_close"), a.width()-6), 4))
 	if !a.quiet {
-		OpenBrowser(s.Once())
+		once := s.Once()
+		opening := openPage(ctx, once, func() bool { return s.Spent(once) })
+		defer func() { cancel(); <-opening }()
 	}
 	if err := s.Serve(ctx); err != nil {
 		return a.fail(err)
@@ -1050,7 +1052,8 @@ func (l lines) write(e engine.Event) {
 }
 
 // OpenBrowser asks the desktop to open an address; when it cannot, the address is on the
-// screen anyway.
+// screen anyway. Everybody on this computer can read it among the programs that run: one with
+// a key goes through openPage.
 func OpenBrowser(url string) {
 	if !screen() {
 		return

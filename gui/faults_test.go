@@ -21,7 +21,7 @@ import (
 	"github.com/JumpAsAService/Tabularia-easy-installer/install"
 )
 
-// The address a browser is started with can be read by everybody on this computer.
+// The address in the file a browser is started with.
 func TestTheAddressGoodOnce(t *testing.T) {
 	s, mine, _ := serve(t)
 	open := func(at string) int {
@@ -39,11 +39,24 @@ func TestTheAddressGoodOnce(t *testing.T) {
 		return n
 	}
 	at, slow := s.Once(), s.Once()
+	if s.Spent(at) || Spent(s.home, at) {
+		t.Error("spent before it was opened")
+	}
 	if n := open(at); n != http.StatusOK {
 		t.Errorf("the first opening: %d", n)
 	}
+	if !s.Spent(at) || !Spent(s.home, at) || s.Spent(slow) || Spent(s.home, slow) {
+		t.Error("the one that was opened is spent, and no other")
+	}
 	if n := open(at); n != http.StatusForbidden {
 		t.Errorf("somebody else opened it again: %d", n)
+	}
+	// a browser that comes from a file shows the cookie only to a page asked for by ours
+	res := must(http.DefaultTransport.RoundTrip(must(http.NewRequest(http.MethodGet, s.Once(), nil))))
+	b := must(io.ReadAll(res.Body))
+	res.Body.Close()
+	if res.StatusCode != http.StatusOK || len(res.Cookies()) != 1 || !strings.Contains(string(b), `content="0; url=/"`) || strings.Contains(string(b), "key") {
+		t.Errorf("%d %s", res.StatusCode, b)
 	}
 	if n := open(slow); n != http.StatusOK { // opened twice, because the browser takes its time
 		t.Errorf("the other address: %d", n)

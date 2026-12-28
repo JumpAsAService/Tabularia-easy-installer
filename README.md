@@ -262,6 +262,8 @@ cluster it did not create. Podman, and a Docker on another computer, are recogni
   what `docker inspect` shows. One made here is good for 800 days, signs nothing else, and is made again when the
   colleagues are let in from another address.
 - The passwords and the encryption key are in `keys.json`, which only you can read, in the folder that `status` shows.
+- The page of the installer is for you alone: its address has a key, and the browser gets it from a file that only you
+  can read. On Linux you may see the folder of that file, `Tabularia-page-…`, for a moment in your own.
 - The administrator and the port are chosen once. To change them, make a second installation with `--name`.
 - After a restart, or a start from a copy, the additional ClickHouse servers may take a minute more to answer.
 - `docker container prune` deletes a Tabularia that is stopped. If Docker loses the container, the installer starts

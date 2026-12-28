@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -50,7 +51,7 @@ type Server struct {
 	once  sync.Once
 
 	mu      sync.Mutex
-	good    map[string]bool // for one opening: in the addresses given to a browser, which other people of this computer may see
+	good    map[string]bool // for one opening: in the files a browser is started with
 	action  string          // of the last run: install, needs, save, start, stop, share, uninstall
 	copied  string          // and the copy it installed from
 	events  []engine.Event
@@ -76,8 +77,7 @@ func (s *Server) Address() string { return "http://" + s.l.Addr().String() + "/?
 // Port of this computer the page is at.
 func (s *Server) Port() int { return s.l.Addr().(*net.TCPAddr).Port }
 
-// Once is an address good for one opening. A program is started with it, and what programs
-// are started with everybody on this computer can read.
+// Once is an address good for one opening, for the file a browser is started with.
 func (s *Server) Once() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -86,11 +86,19 @@ func (s *Server) Once() string {
 	return "http://" + s.l.Addr().String() + "/?key=" + k
 }
 
-// opens says whether a key opens the page, and spends the one that is good once.
-func (s *Server) opens(k string) bool {
-	if same(k, s.key) {
+// Spent says whether an address of Once was opened.
+func (s *Server) Spent(once string) bool {
+	at, err := url.Parse(once)
+	if err != nil {
 		return true
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.good[at.Query().Get("key")]
+}
+
+// spend says whether a key is one of those good once, which it is no more.
+func (s *Server) spend(k string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	was := s.good[k]
@@ -150,6 +158,7 @@ func (s *Server) handler() http.Handler {
 	m.HandleFunc("GET /api/events", s.stream)
 	m.HandleFunc("GET /api/keys", s.keys)
 	m.HandleFunc("GET /api/again", s.again)
+	m.HandleFunc("GET /api/spent", s.spent)
 	m.HandleFunc("POST /api/run", s.run)
 	m.HandleFunc("POST /api/folder", s.folder)
 	m.HandleFunc("POST /api/stop", s.stop)
@@ -179,17 +188,25 @@ func (s *Server) guard(next http.Handler) http.Handler {
 		}
 		if k := r.URL.Query().Get("key"); r.URL.Path == "/" && k != "" {
 			if c, err := r.Cookie(cookie(host)); err == nil && same(c.Value, s.pass) {
-				s.opens(k)                                    // spent all the same
+				s.spend(k)                                    // all the same
 				http.Redirect(w, r, "/", http.StatusSeeOther) // opened again from the history
 				return
 			}
-			if !s.opens(k) {
+			once := s.spend(k)
+			if !once && !same(k, s.key) {
 				s.shut(w, r)
 				return
 			}
 			// it outlives a browser that is closed while the work goes on; the pass itself ends with
 			// this program
 			http.SetCookie(w, &http.Cookie{Name: cookie(host), Value: s.pass, Path: "/", MaxAge: 7 * 24 * 60 * 60, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			if once {
+				// it comes from a file, which for a browser is another site: sent on from here it would
+				// not show the cookie. The page after this one is asked for by a page of ours
+				h.Set("Content-Type", "text/html; charset=utf-8")
+				io.WriteString(w, `<!doctype html><title>Tabularia</title><meta http-equiv="refresh" content="0; url=/">`)
+				return
+			}
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
