@@ -948,8 +948,10 @@ func TestTheSizeThatIsThere(t *testing.T) {
 	if scale(nil) != "" || scale(job) != "" {
 		t.Error("no size")
 	}
-	job.Spec.Template.Spec.Containers = []corev1.Container{{Env: []corev1.EnvVar{{Name: "SAMPLES_SCALE", Value: "small"}}}}
-	if scale(job) != "small" {
-		t.Error(scale(job))
+	for name, want := range map[string]string{"SAMPLES_SCALE": "medium", "SAMPLES_medium": "small"} { // the second is how it was called once
+		job.Spec.Template.Spec.Containers = []corev1.Container{{Env: []corev1.EnvVar{{Name: name, Value: "medium"}}}}
+		if scale(job) != want {
+			t.Errorf("%s: %q", name, scale(job))
+		}
 	}
 }

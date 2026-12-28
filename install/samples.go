@@ -115,7 +115,8 @@ func (k *clients) samplesJob(ctx context.Context) (*batchv1.Job, error) {
 	return job, err
 }
 
-// scale is the size of the sample data a Job was started for.
+// scale is the size of the sample data a Job was started for. Those of the first installers do
+// not say it: whatever had been asked for, they load the smallest.
 func scale(job *batchv1.Job) string {
 	if job != nil && len(job.Spec.Template.Spec.Containers) > 0 {
 		for _, e := range job.Spec.Template.Spec.Containers[0].Env {
@@ -123,6 +124,7 @@ func scale(job *batchv1.Job) string {
 				return e.Value
 			}
 		}
+		return Sizes[0].ID
 	}
 	return ""
 }
