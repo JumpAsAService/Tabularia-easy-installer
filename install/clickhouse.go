@@ -75,7 +75,13 @@ func serverOf(a Answers, name string, s3 Answers, k *Keys, memory int64) connect
 // clickhouseTry reads the storage as Tabularia will: that user, those keys. It asks for a
 // file that is not there, and leaves nothing behind.
 func clickhouseTry(s3 Answers) string {
-	return "SELECT count() FROM s3(" + collection + ", url = '" + strings.TrimRight(s3["endpoint"], "/") + "/" + s3["bucket"] + "/**.tabularia-installer', format = 'LineAsString', structure = 'line String')"
+	url := strings.TrimRight(s3["endpoint"], "/") + "/" + s3["bucket"] + "/**.tabularia-installer"
+	return "SELECT count() FROM s3(" + collection + ", url = " + quoted(url) + ", format = 'LineAsString', structure = 'line String')"
+}
+
+// quoted is a text as ClickHouse reads it in a query.
+func quoted(s string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(s) + "'"
 }
 
 // clickhouseStep has the engine there before Tabularia looks for it: made here, or the

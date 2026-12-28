@@ -230,7 +230,7 @@ func TestThePageKnowsWhichCopy(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "a.tabularia")
 	f := must(os.Create(file))
 	z := zip.NewWriter(f)
-	for _, p := range [][2]string{{"keys.json", `{"encryptionKey":"k"}`}, {"components.json", "{}"}, {"database.dump", "d"}, {"files.tar", "f"},
+	for _, p := range [][2]string{{"keys.json", `{"encryptionKey":"` + strings.Repeat("A", 43) + `=","sessionKey":"s","databasePassword":"d","storagePassword":"s","administratorPassword":"chosen by a person"}`}, {"components.json", "{}"}, {"database.dump", "d"}, {"files.tar", "f"},
 		{"copy.json", `{"format":1,"version":"` + install.Version + `","made":"2026-12-27T10:30:00Z","name":"x","email":"bob@example.com","port":18081}`}} {
 		io.WriteString(must(z.Create(p[0])), p[1])
 	}

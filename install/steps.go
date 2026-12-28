@@ -256,7 +256,7 @@ func Steps(o Options, h Home) []engine.Step {
 						return engine.Msg{}, engine.Fail("scripts_setup", err)
 					}
 					if a[outcome] != "" && a["password"] != "" { // it came with a copy
-						if err := h.told(Scripts, a, a[outcome] == "yes"); err != nil {
+						if err := h.told(Scripts, a, a[outcome] == wentWell); err != nil {
 							return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
 						}
 					}

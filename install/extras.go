@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"sigs.k8s.io/yaml"
 
@@ -152,7 +153,11 @@ func (x Extras) has(id string) bool { return len(x[id]) > 0 }
 
 // outcome is written among the answers once a component was connected, or could not be: it
 // is not tried again unasked, and its secrets are Tabularia's from then on.
-const outcome = "done"
+const (
+	outcome   = "done"
+	wentWell  = "yes"
+	wentBadly = "no"
+)
 
 // due are the answers of a component still to be connected.
 func (x Extras) due(id string) []Answers {
@@ -214,11 +219,14 @@ func (x Extras) Problems() map[string]*engine.Problem {
 			if c.Many > 0 {
 				at += strconv.Itoa(i) + "."
 			}
-			if a[outcome] != "" {
-				names[a["name"]] = true
-				continue
+			done := a[outcome]
+			if done != "" && done != wentWell && done != wentBadly {
+				bad[at+outcome] = engine.Fail("extra_choice", nil)
 			}
 			for k, v := range a {
+				if k == outcome {
+					continue
+				}
 				if f := c.field(k); f == nil {
 					bad[at+k] = engine.Fail("extra_unknown", nil, "name", at+k)
 				} else if p := f.problem(c.ID, v); p != nil {
@@ -226,7 +234,7 @@ func (x Extras) Problems() map[string]*engine.Problem {
 				}
 			}
 			for _, f := range c.Fields {
-				if a[f.ID] == "" && !f.Optional && f.Asked(a) {
+				if a[f.ID] == "" && !f.Optional && f.Asked(a) && (done == "" || f.Kind != "secret") { // told forgot the secrets
 					bad[at+f.ID] = engine.Fail("extra_missing", nil, "name", at+f.ID)
 				}
 			}
@@ -287,7 +295,7 @@ func (f *Field) problem(of, v string) *engine.Problem {
 		}
 		return nil
 	}
-	if strings.ContainsFunc(v, func(r rune) bool { return r < ' ' || r == 0x7f }) || len(v) > 4000 {
+	if !oneLine(v) {
 		return engine.Fail("extra_text", nil)
 	}
 	wrong := func(ok bool, code string) *engine.Problem {
@@ -343,6 +351,11 @@ func (f *Field) problem(of, v string) *engine.Problem {
 		return wrong(word.MatchString(v), "extra_word")
 	}
 	return nil
+}
+
+// oneLine: a text of a reasonable length, with nothing in it that ends a line or is not seen.
+func oneLine(s string) bool {
+	return len(s) <= 4000 && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || r == '\u2028' || r == '\u2029' })
 }
 
 // outside refuses this computer's own names: in the cluster they are the pod itself.
@@ -569,7 +582,7 @@ func (h Home) told(id string, which Answers, well bool) error {
 				delete(a, f.ID)
 			}
 		}
-		a[outcome] = map[bool]string{true: "yes", false: "no"}[well]
+		a[outcome] = map[bool]string{true: wentWell, false: wentBadly}[well]
 	}
 	return h.write(extrasFile, x)
 }

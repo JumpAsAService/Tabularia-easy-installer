@@ -85,7 +85,7 @@ func (o Options) Validate() map[string]*engine.Problem {
 
 func EmailProblem(s string) *engine.Problem {
 	a, err := mail.ParseAddress(s)
-	if err != nil || a.Address != s || !strings.Contains(s[strings.LastIndex(s, "@")+1:], ".") {
+	if err != nil || a.Address != s || !oneLine(s) || !strings.Contains(s[strings.LastIndex(s, "@")+1:], ".") {
 		return engine.Fail("bad_email", nil)
 	}
 	return nil

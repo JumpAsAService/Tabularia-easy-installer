@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	batchv1 "k8s.io/api/batch/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+
 	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
@@ -70,10 +73,18 @@ func TestTheJobIsOfThisVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, word := range []string{"VERSION", "SCALE }"} {
+	for _, word := range []string{"VERSION", "@scale@"} {
 		if strings.Count(string(b), word) != 1 {
 			t.Errorf("%s must be there once", word)
 		}
+	}
+	all := must(manifests("samples-job.yaml", "VERSION", Version, "@scale@", "medium"))
+	var job batchv1.Job
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(all[0].Object, &job); err != nil || len(all) != 1 {
+		t.Fatal(len(all), err)
+	}
+	if got := scale(&job); got != "medium" {
+		t.Errorf("the Job loads %q", got)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"path"
@@ -186,7 +187,7 @@ func refill(ctx context.Context, o Options, h Home, st *State, r *engine.Reporte
 		return err
 	}
 	for _, a := range o.Extras[Servers] {
-		if a["where"] == Here && a[outcome] == "yes" {
+		if a["where"] == Here && a[outcome] == wentWell {
 			if err := k.makeClickHouse(ctx, r, ClickHouse+"-"+a["name"], o.storage(keys), keys, memory()); err != nil {
 				return err
 			}
@@ -231,7 +232,7 @@ func sift(in io.Reader, out io.Writer) error {
 		}
 		name := path.Clean(f.Name)
 		if !fs.ValidPath(name) || f.Typeflag != tar.TypeReg && f.Typeflag != tar.TypeDir {
-			return errors.New("not a file of a copy: " + f.Name)
+			return fmt.Errorf("not a file of a copy: %q", f.Name)
 		}
 		if f.Typeflag == tar.TypeDir {
 			name += "/"

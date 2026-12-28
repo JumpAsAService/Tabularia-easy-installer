@@ -289,6 +289,8 @@ dump, with those that came during it. It has its final name only after it was re
 - What was at work when the copy was made shows as stopped after a restart: run it again.
 - With an S3 storage of yours, the tables stay in your bucket and are **not** in the copy. Never have two Tabularias
   work on one bucket.
+- The answers and the keys in a copy are checked when it is opened, and a file with others in it is refused. The data
+  comes back as it is: start only from copies made by you or by people you trust.
 - A newer installer takes a copy of an older version, and upgrades it. An older installer refuses a newer copy.
 - On a computer with another kind of processor (Intel, ARM), the environments of the Python and R scripts have to be
   built again.

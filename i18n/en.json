@@ -455,6 +455,8 @@
   "problem.copy_foreign.fix": "{file} was not made with «Save a copy». Copies end in .tabularia.",
   "problem.copy_broken.title": "This copy is damaged",
   "problem.copy_broken.fix": "{file} is not whole: it may have been cut short while it was copied from a disk to another. Copy it again from where it was, or choose another.",
+  "problem.copy_wrong.title": "This copy cannot be used",
+  "problem.copy_wrong.fix": "{file} says something that Tabularia does not write in its copies («{field}»): it was changed, or made by something else. Nothing was taken from it. Choose another copy, and trust only those that come from you or from people you know.",
   "problem.copy_newer.title": "This copy needs a newer installer",
   "problem.copy_newer.fix": "It is of Tabularia {here}, and this installer carries {version}. Download the latest installer, then start from the copy.",
   "problem.copy_live.title": "There is already a Tabularia here",

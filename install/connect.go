@@ -223,7 +223,7 @@ func connectServer(o Options, h Home, memory func() int64) connector {
 				OK           bool
 			}
 		}
-		at := "/admin/clickhouse-servers/" + name
+		at := "/admin/clickhouse-servers/" + url.PathEscape(name)
 		r.Note(engine.M("note.server_try", "name", name))
 		// the engine may be starting again for the server before this one
 		if err := t.patiently(ctx, "POST", at+"/check", ask, &try); err != nil {

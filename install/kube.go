@@ -1,6 +1,7 @@
 package install
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -119,10 +120,50 @@ func (k *clients) waitNode(ctx context.Context, limit time.Duration) error {
 	}
 }
 
-// apply sends a file of manifests, server-side: again and again, with the same result.
-// The words given in pairs are replaced in it first.
-func (k *clients) apply(ctx context.Context, asset string, words ...string) error {
+// manifests reads a file of manifests. The words given in pairs are replaced in the strings
+// of what was read, never in its text: whatever is in a value, it stays one value.
+func manifests(asset string, words ...string) (all []*unstructured.Unstructured, err error) {
 	b, err := assets.ReadFile("assets/" + asset)
+	if err != nil {
+		return nil, err
+	}
+	put := strings.NewReplacer(words...)
+	docs := yaml.NewYAMLOrJSONDecoder(bytes.NewReader(b), 4096)
+	for {
+		o := &unstructured.Unstructured{}
+		if err := docs.Decode(o); errors.Is(err, io.EOF) {
+			return all, nil
+		} else if err != nil {
+			return nil, err
+		}
+		if len(o.Object) > 0 {
+			replaced(o.Object, put)
+			all = append(all, o)
+		}
+	}
+}
+
+// replaced puts the words in every string of v, and gives it back.
+func replaced(v any, put *strings.Replacer) any {
+	switch v := v.(type) {
+	case string:
+		return put.Replace(v)
+	case map[string]any:
+		for k, x := range v {
+			v[k] = replaced(x, put)
+		}
+	case []any:
+		for i, x := range v {
+			v[i] = replaced(x, put)
+		}
+	}
+	return v
+}
+
+// apply sends a file of manifests, server-side: again and again, with the same result.
+// The words are those of manifests.
+func (k *clients) apply(ctx context.Context, asset string, words ...string) error {
+	all, err := manifests(asset, words...)
 	if err != nil {
 		return err
 	}
@@ -131,17 +172,7 @@ func (k *clients) apply(ctx context.Context, asset string, words ...string) erro
 		return err
 	}
 	kinds := restmapper.NewDiscoveryRESTMapper(groups)
-	docs := yaml.NewYAMLOrJSONDecoder(strings.NewReader(strings.NewReplacer(words...).Replace(string(b))), 4096)
-	for {
-		var o unstructured.Unstructured
-		if err := docs.Decode(&o); errors.Is(err, io.EOF) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		if len(o.Object) == 0 {
-			continue
-		}
+	for _, o := range all {
 		gvk := o.GroupVersionKind()
 		m, err := kinds.RESTMapping(gvk.GroupKind(), gvk.Version)
 		if err != nil {
@@ -151,10 +182,11 @@ func (k *clients) apply(ctx context.Context, asset string, words ...string) erro
 		if m.Scope.Name() == meta.RESTScopeNameNamespace {
 			to = k.dyn.Resource(m.Resource).Namespace(o.GetNamespace())
 		}
-		if _, err := to.Apply(ctx, o.GetName(), &o, metav1.ApplyOptions{FieldManager: manager, Force: true}); err != nil {
+		if _, err := to.Apply(ctx, o.GetName(), o, metav1.ApplyOptions{FieldManager: manager, Force: true}); err != nil {
 			return fmt.Errorf("%s %s: %w", o.GetKind(), o.GetName(), err)
 		}
 	}
+	return nil
 }
 
 // secret makes a Secret once. The value of an existing one stays: the volume next to it

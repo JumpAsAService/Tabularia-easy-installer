@@ -163,7 +163,7 @@ func (k *clients) beginSamples(ctx context.Context, o Options, h Home) error {
 	if err := k.secret(ctx, "sampledb-admin", map[string]string{"email": o.Email, "password": password}); err != nil {
 		return err
 	}
-	return k.apply(ctx, "samples-job.yaml", "VERSION", Version, "SCALE", o.Samples)
+	return k.apply(ctx, "samples-job.yaml", "VERSION", Version, "@scale@", o.Samples)
 }
 
 // watchSamples follows the Job to its end, telling what its log says.

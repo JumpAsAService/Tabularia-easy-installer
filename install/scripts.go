@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -91,7 +92,8 @@ func repositoryProblem(v, example string) *engine.Problem {
 
 const pemHead = "-----BEGIN CERTIFICATE-----"
 
-// certificate gives an authority's certificate: the answer is it, or the file with it.
+// certificate gives an authority's certificate: the answer is it, or the file with it. Only
+// the certificates are taken, written anew, and not what else is around them.
 func certificate(v string) (string, error) {
 	if !strings.HasPrefix(v, pemHead) {
 		b, err := os.ReadFile(v)
@@ -100,10 +102,19 @@ func certificate(v string) (string, error) {
 		}
 		v = string(b)
 	}
-	if !x509.NewCertPool().AppendCertsFromPEM([]byte(v)) {
+	var out strings.Builder
+	for b, rest := pem.Decode([]byte(v)); b != nil; b, rest = pem.Decode(rest) {
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		if _, err := x509.ParseCertificate(b.Bytes); err == nil {
+			pem.Encode(&out, &pem.Block{Type: b.Type, Bytes: b.Bytes})
+		}
+	}
+	if out.Len() == 0 {
 		return "", errors.New("no certificate in it")
 	}
-	return strings.TrimSpace(v) + "\n", nil
+	return out.String(), nil
 }
 
 // withCertificate keeps the certificate in the place of its file, which may go away.

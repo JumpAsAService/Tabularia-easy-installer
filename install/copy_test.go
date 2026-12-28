@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -143,7 +145,7 @@ func TestWhatIsNotACopy(t *testing.T) {
 		"names of ours":     {saveIt(t, []piece{{"../" + keysPart, text("{}")}, {"/" + notePart, text("{}")}, {databasePart, text("x")}}), "copy_foreign", ""},
 		"no database":       {saveIt(t, slices.Delete(slices.Clone(theirs), 2, 3)), "copy_broken", ""},
 		"no files":          {saveIt(t, slices.Delete(slices.Clone(theirs), 3, 4)), "copy_broken", ""},
-		"their storage":     {saveIt(t, slices.Delete(of(theCopy, NewKeys(""), Extras{Storage: {{"bucket": "x"}}}), 3, 4)), "", ""},
+		"their storage":     {saveIt(t, slices.Delete(of(theCopy, NewKeys(""), Extras{Storage: {ownStorage}}), 3, 4)), "", ""},
 		"no keys":           {saveIt(t, of(theCopy, &Keys{}, Extras{})), "copy_broken", ""},
 		"older":             {with(func(c *Copy) { c.Version = "1.0.0" }), "", ""},
 		"newer":             {with(func(c *Copy) { c.Version = "99.0.0" }), "copy_newer", ""},
@@ -163,6 +165,103 @@ func TestWhatIsNotACopy(t *testing.T) {
 			t.Errorf("%s: it was opened, and then %v", name, err)
 		}
 		a.Close()
+	}
+}
+
+// A copy may come from anywhere: what no installation would have written in it is refused when
+// it is opened, before any of it is used.
+func TestWhatACopySaysIsChecked(t *testing.T) {
+	theirs := Answers{"where": Elsewhere, "repository": "r.example.com/x", "username": "me", "password": "p:w+/=", outcome: "yes"}
+	with := func(a Answers, kv ...string) Answers {
+		a = maps.Clone(a)
+		for i := 0; i < len(kv); i += 2 {
+			a[kv[i]] = kv[i+1]
+		}
+		return a
+	}
+	night := Answers{"name": "night", "where": Here, outcome: "yes"}
+	servers := func(a ...Answers) Extras { return Extras{ClickHouse: {{"where": Here}}, Servers: a} }
+	secret := filepath.Join(t.TempDir(), "a file of this computer.pem")
+	_, ca, _ := signed(t, nil)
+	os.WriteFile(secret, []byte(ca), 0o600)
+
+	type changed struct {
+		say    func(*Copy)
+		keys   func(*Keys)
+		extras Extras
+	}
+	open := func(c changed) (*archive, *engine.Problem) {
+		is, k := theCopy, NewKeys("")
+		if c.say != nil {
+			c.say(&is)
+		}
+		if c.keys != nil {
+			c.keys(k)
+		}
+		return openCopy(saveIt(t, of(is, k, c.extras)))
+	}
+	for field, c := range map[string]changed{
+		"name":                  {say: func(c *Copy) { c.Name = "a b" }},
+		"email":                 {say: func(c *Copy) { c.Email = "bob@example.com\nx: y" }},
+		"port":                  {say: func(c *Copy) { c.Port = 80 }},
+		"samples":               {say: func(c *Copy) { c.Samples = "small }" }},
+		"lang":                  {say: func(c *Copy) { c.Lang = "../en" }},
+		"encryptionKey":         {keys: func(k *Keys) { k.Fernet = "short" }},
+		"sessionKey":            {keys: func(k *Keys) { k.JWT = "" }},
+		"databasePassword":      {keys: func(k *Keys) { k.Database = "a\nb" }},
+		"storagePassword":       {keys: func(k *Keys) { k.Storage = "a\u2028b" }},
+		"clickhousePassword":    {keys: func(k *Keys) { k.ClickHouse = "a\rb" }},
+		"registryPassword":      {keys: func(k *Keys) { k.Registry = "not of ours" }},
+		"scriptsRootPassword":   {keys: func(k *Keys) { k.ScriptsRoot = "--help" }},
+		"scriptsPassword":       {keys: func(k *Keys) { k.Scripts = "a\nb" }},
+		"administratorPassword": {keys: func(k *Keys) { k.AdminPassword = "\x1b[2Jhello" }},
+		"servers.0.name":        {extras: servers(with(night, "name", "night\"\nkind: x"))},
+		"servers.1.name":        {extras: servers(night, night)},
+		"servers.0.done":        {extras: servers(with(night, outcome, "maybe"))},
+		"servers.0.where":       {extras: servers(with(night, "where", ""))},
+		"servers.0.color":       {extras: servers(with(night, "color", "red"))},
+		"scripts.repository":    {extras: Extras{Scripts: {with(theirs, "repository", "r.example.com/$(x)")}}},
+		"scripts.ca":            {extras: Extras{Scripts: {with(theirs, "ca", secret)}}},
+		"storage.endpoint":      {extras: Extras{Storage: {with(ownStorage, "endpoint", "nowhere", outcome, "yes")}}},
+		"mail":                  {extras: Extras{"mail": {{}}}},
+	} {
+		if _, p := open(c); p == nil || p.Code != "copy_wrong" || p.Args["field"] != field {
+			t.Errorf("%s: %+v", field, p)
+		}
+	}
+	if _, p := open(changed{extras: Extras{"a\x1b[2J" + strings.Repeat("b", 500): {{}}}}); p == nil || len(fmt.Sprint(p.Args["field"])) != 60 || strings.Contains(p.Detail, "\x1b") {
+		t.Errorf("a name that is not one is shown as it is: %+v", p)
+	}
+
+	for name, c := range map[string]changed{
+		"as it is":     {},
+		"an older one": {keys: func(k *Keys) { k.ClickHouse, k.Registry, k.ScriptsRoot, k.Scripts = "", "", "", "" }, say: func(c *Copy) { c.Samples, c.Lang = "", "" }},
+		"no samples":   {say: func(c *Copy) { c.Samples = NoSamples }},
+		// what the keys are when their own file was lost (Home.Keys)
+		"keys of theirs": {keys: func(k *Keys) { k.Storage, k.ClickHouse = "wJalr/K7+bPx=", `it's "one": {x} # y` }, extras: Extras{Storage: {ownStorage}}},
+		"a password":     {keys: func(k *Keys) { k.AdminPassword, k.AdminMade = "it's: \"mine\" # {ü}\n", false }},
+		// they were connected, or refused: their secrets are forgotten by now
+		"connected": {extras: Extras{AI: {{"kind": "anthropic", outcome: "yes"}}, Git: {{"url": "https://git.example.com/x.git", "mode": "write", "branch": "main", "folder": "tabularia", "username": "git", outcome: "no"}},
+			Registry: {{"host": "registry.example.com", "username": "me", outcome: "no"}}, Scripts: {with(theirs, "ca", ca)}}},
+		"to be connected": {extras: servers(night, with(night, "name", "day", outcome, "no"), Answers{"name": "noon", "where": Here})},
+	} {
+		a, p := open(c)
+		if p != nil {
+			t.Errorf("%s: %v %v", name, p, p.Args)
+			continue
+		}
+		o := opts()
+		o.Extras = a.extras
+		if bad := o.Validate(); len(bad) > 0 {
+			t.Errorf("%s: it was opened, and cannot be installed: %v", name, bad)
+		}
+		a.Close()
+	}
+
+	// one that was refused can be answered again
+	has := Extras{AI: {{"kind": "anthropic", outcome: "no"}}}
+	if x := has.merge(Extras{AI: {{"kind": "anthropic", "apiKey": "k"}}}); len(x.Problems()) > 0 || len(x.due(AI)) != 1 {
+		t.Errorf("%v %v", x, x.Problems())
 	}
 }
 

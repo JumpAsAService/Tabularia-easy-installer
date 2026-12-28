@@ -16,15 +16,18 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/i18n"
 )
 
 // A copy is all there is in an installation, in one file: a zip with the parts below. The
@@ -204,7 +207,70 @@ func openCopy(file string) (_ *archive, p *engine.Problem) {
 	if c.keys.Fernet == "" || c.part(databasePart) == nil || c.part(filesPart) == nil && !c.extras.has(Storage) {
 		return broken(errors.New("a part is missing"))
 	}
+	if at, p := c.wrong(); p != nil {
+		return nil, engine.Fail("copy_wrong", fmt.Errorf("%s: %s", at, p.Code), "file", file, "field", at)
+	}
 	return c, nil
+}
+
+// wrong gives the first answer or key of a copy that no installation would have written, and
+// what is the matter with it. A copy may have come from anywhere: what it says is used only
+// after this.
+func (c *archive) wrong() (at string, p *engine.Problem) {
+	bad := map[string]*engine.Problem{}
+	unless := func(ok bool, at, code string) {
+		if !ok {
+			bad[at] = &engine.Problem{Code: code}
+		}
+	}
+	unless(c.Copy.Name == "" || nameOK.MatchString(c.Copy.Name), "name", "bad_name")
+	unless(EmailProblem(c.Email) == nil, "email", "bad_email")
+	unless(c.Port >= 1024 && c.Port <= 65535, "port", "bad_port")
+	unless(c.Samples == "" || c.Samples == NoSamples || (Options{Samples: c.Samples}).size().ID != "", "samples", "bad_samples")
+	unless(c.Lang == "" || slices.Contains(i18n.Languages, c.Lang), "lang", "extra_choice")
+
+	k := c.keys
+	fernet, err := base64.URLEncoding.DecodeString(k.Fernet)
+	unless(err == nil && len(fernet) == 32, "encryptionKey", "extra_text")
+	// some may be the person's: of a storage or a server of theirs (Home.Keys)
+	for at, v := range map[string]string{"sessionKey": k.JWT, "databasePassword": k.Database, "storagePassword": k.Storage, "clickhousePassword": k.ClickHouse} {
+		needed := at == "sessionKey" || at == "databasePassword" || at == "storagePassword" && !c.extras.has(Storage)
+		unless(oneLine(v) && (v != "" || !needed), at, "extra_text")
+	}
+	for at, v := range map[string]string{"registryPassword": k.Registry, "scriptsRootPassword": k.ScriptsRoot, "scriptsPassword": k.Scripts} {
+		unless(v == "" || secretMade.MatchString(v), at, "extra_text")
+	}
+	// what a person chose is only ever given to who asks for a password, whatever is in it;
+	// one made here is also shown
+	unless(k.AdminPassword != "" && len(k.AdminPassword) <= maxPassword && (!k.AdminMade || oneLine(k.AdminPassword)), "administratorPassword", "extra_text")
+
+	for _, a := range c.extras[Scripts] { // the certificate itself: the name of a file would be of one here
+		if a["ca"] != "" && !strings.HasPrefix(a["ca"], pemHead) {
+			bad[Scripts+".ca"] = engine.Fail("extra_certificate", nil)
+		}
+	}
+	if len(bad) == 0 {
+		bad = c.extras.Problems()
+	}
+	if len(bad) == 0 {
+		return "", nil
+	}
+	at = slices.Min(slices.Collect(maps.Keys(bad)))
+	return legible(at), bad[at]
+}
+
+// secretMade is a secret made here (Keys.scriptKeys), which goes through a shell of a pod.
+var secretMade = regexp.MustCompile(`^[0-9a-f]{16,72}$`)
+
+// legible is a name out of a file as it can be shown.
+func legible(s string) string {
+	r := []rune(strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return -1
+		}
+		return r
+	}, s))
+	return string(r[:min(len(r), 60)])
 }
 
 // begins: the file starts as a copy does, whatever came of the rest.
@@ -227,7 +293,7 @@ func (c *archive) whole(ctx context.Context, r *engine.Reporter) error {
 			return ctx.Err()
 		}
 		if err != nil {
-			return engine.Fail("copy_broken", fmt.Errorf("%s: %w", f.Name, err), "file", c.File.Name())
+			return engine.Fail("copy_broken", fmt.Errorf("%q: %w", f.Name, err), "file", c.File.Name())
 		}
 	}
 	return nil

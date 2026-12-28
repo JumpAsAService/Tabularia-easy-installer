@@ -455,6 +455,8 @@
   "problem.copy_foreign.fix": "{file} non è stato fatto con «Salva una copia». Le copie finiscono in .tabularia.",
   "problem.copy_broken.title": "Questa copia è rovinata",
   "problem.copy_broken.fix": "{file} non è intero: può essersi interrotto mentre passava da un disco all'altro. Copialo di nuovo da dove stava, o scegline un altro.",
+  "problem.copy_wrong.title": "Questa copia non si può usare",
+  "problem.copy_wrong.fix": "{file} dice qualcosa che Tabularia non scrive nelle sue copie («{field}»): è stata cambiata, o fatta da altro. Da lì non è stato preso niente. Scegli un'altra copia, e fidati solo di quelle tue o di persone che conosci.",
   "problem.copy_newer.title": "Per questa copia serve un installer più recente",
   "problem.copy_newer.fix": "È di Tabularia {here}, e questo installer porta la {version}. Scarica l'ultimo installer, poi riparti dalla copia.",
   "problem.copy_live.title": "Qui c'è già una Tabularia",

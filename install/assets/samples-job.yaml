@@ -17,7 +17,7 @@ spec:
           image: jumpasaservice/tabularia-sampledb:VERSION
           command: [python, seed_tabularia.py]
           env:
-            - { name: SAMPLES_SCALE, value: SCALE }
+            - { name: SAMPLES_SCALE, value: "@scale@" }
             - { name: GATEWAY_URL, value: "http://tabularia-tabularia-gateway.tabularia.svc.cluster.local:8000" }
             - name: AUTH__ADMIN_EMAIL
               valueFrom: { secretKeyRef: { name: sampledb-admin, key: email } }
