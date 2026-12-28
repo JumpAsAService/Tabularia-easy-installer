@@ -11,8 +11,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // Msg is a sentence of the catalog (i18n), by key: the engine never writes prose.
@@ -28,10 +31,27 @@ func M(key string, kv ...any) Msg {
 		if m.Args == nil {
 			m.Args = map[string]any{}
 		}
-		m.Args[fmt.Sprint(kv[i])] = kv[i+1]
+		v := kv[i+1]
+		if s, ok := v.(string); ok {
+			v = plain(s)
+		}
+		m.Args[fmt.Sprint(kv[i])] = v
 	}
 	return m
 }
+
+// plain is what a program, a server or a file said, without what a terminal would take for
+// an order.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, painted.ReplaceAllString(s, ""))
+}
+
+var painted = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
 
 // Problem is a failure a person can act on. The catalog holds, for its code, what
 // happened («problem.<code>.title») and what to do («problem.<code>.fix»). Detail is the
@@ -56,7 +76,7 @@ func (p *Problem) Unwrap() error { return p.cause }
 func Fail(code string, cause error, kv ...any) *Problem {
 	p := &Problem{Code: code, Args: M("", kv...).Args, cause: cause}
 	if cause != nil {
-		p.Detail = cause.Error()
+		p.Detail = plain(cause.Error())
 	}
 	return p
 }
@@ -117,7 +137,7 @@ type Reporter struct {
 }
 
 func (r *Reporter) Note(m Msg)      { r.emit(Event{Kind: Note, Step: r.step, Msg: &m}) }
-func (r *Reporter) Log(line string) { r.emit(Event{Kind: Log, Step: r.step, Line: line}) }
+func (r *Reporter) Log(line string) { r.emit(Event{Kind: Log, Step: r.step, Line: plain(line)}) }
 func (r *Reporter) Progress(current, total int64, unit string) {
 	r.emit(Event{Kind: Progress, Step: r.step, Current: current, Total: total, Unit: unit})
 }

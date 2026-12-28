@@ -126,3 +126,17 @@ func TestGraphsThatCannotRun(t *testing.T) {
 		}
 	}
 }
+
+// What others said is shown on a terminal, which must not take orders from it.
+func TestWhatOthersSaidIsOnlyText(t *testing.T) {
+	const said, want = "\x1b[31mno\x1b[0m\r\n\x1b]0;title\a\tè \x1b[2J\u009b1mup", "no\n]0;title\tè 1mup"
+	var line string
+	NewReporter("x", func(e Event) { line = e.Line }).Log(said)
+	p := Fail("x", errors.New(said), "name", said, "n", 7)
+	if p.Detail != want || p.Args["name"] != want || p.Args["n"] != 7 || line != want {
+		t.Errorf("%q %q %q", p.Detail, p.Args, line)
+	}
+	if p.Unwrap().Error() != said {
+		t.Error("the error itself stays as it was")
+	}
+}
