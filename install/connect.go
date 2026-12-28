@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 // What is connected when Tabularia answers, through its own API: from then on it is in its

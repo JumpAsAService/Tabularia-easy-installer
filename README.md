@@ -391,5 +391,5 @@ What it downloads while it installs, as Docker or the images of PostgreSQL and M
 
 [terms]: https://www.docker.com/legal/docker-subscription-service-agreement
 
-<!-- Where the files are to be downloaded from: the one address to change when they are published. -->
-[files]: #make-the-files
+<!-- Where the files are to be downloaded from: the one address to change. -->
+[files]: https://github.com/JumpAsAService/Tabularia-easy-installer/releases/latest

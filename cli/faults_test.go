@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/i18n"
-	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/i18n"
+	"github.com/JumpAsAService/Tabularia-easy-installer/install"
 )
 
 func TestOptionsAnywhere(t *testing.T) {

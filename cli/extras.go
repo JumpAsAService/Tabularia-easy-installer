@@ -10,8 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/install"
 )
 
 // slot is one thing the row of the components can stand on: a component, or one more of

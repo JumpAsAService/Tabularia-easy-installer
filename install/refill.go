@@ -16,7 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 // Starting from a copy is installing with its keys, its components and its answers, and

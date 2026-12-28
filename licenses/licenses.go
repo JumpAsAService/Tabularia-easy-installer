@@ -29,7 +29,7 @@ func Used() ([]Package, error) {
 		goos, arch, _ := strings.Cut(s, "/")
 		cmd := exec.Command("go", "list", "-deps", "-f",
 			"{{with .Module}}{{if not .Main}}{{.Path}}\t{{.Version}}\t{{$.Dir}}\t{{.Dir}}{{end}}{{end}}",
-			"github.com/JumpAsAService/tabularia-installer/cmd/tabularia-installer")
+			"github.com/JumpAsAService/Tabularia-easy-installer/cmd/tabularia-installer")
 		cmd.Env = append(cmd.Environ(), "GOOS="+goos, "GOARCH="+arch, "CGO_ENABLED=0")
 		out, err := cmd.Output()
 		if err != nil {

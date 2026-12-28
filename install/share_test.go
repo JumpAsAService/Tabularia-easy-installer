@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/i18n"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/i18n"
 )
 
 // neighbour is a docker of ours that keeps the node of "test" and the container next to it.

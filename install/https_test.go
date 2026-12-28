@@ -24,7 +24,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 // signed is a certificate as a company makes it: with one in between, and a key apart.

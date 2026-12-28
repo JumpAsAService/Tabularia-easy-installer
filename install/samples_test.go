@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 func stepIDs(o Options, h Home) (ids []string) {

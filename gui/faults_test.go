@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/install"
 )
 
 // The address a browser is started with can be read by everybody on this computer.

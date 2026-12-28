@@ -14,7 +14,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/JumpAsAService/tabularia-installer/licenses"
+	"github.com/JumpAsAService/Tabularia-easy-installer/licenses"
 )
 
 var isLicence = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|copyright|patents|unlicense)([-._].*)?$`)

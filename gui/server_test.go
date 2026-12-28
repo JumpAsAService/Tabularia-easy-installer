@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/install"
-	"github.com/JumpAsAService/tabularia-installer/licenses"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/install"
+	"github.com/JumpAsAService/Tabularia-easy-installer/licenses"
 )
 
 // serve starts a real server on a folder of its own, and gives a browser that has

@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/i18n"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/i18n"
 )
 
 // Tabularia answers on this computer only, and the ports of its node are settled when it is

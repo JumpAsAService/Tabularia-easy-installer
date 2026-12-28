@@ -12,7 +12,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 // storageStep takes the place of the storage made here when the person has one: it tries it.

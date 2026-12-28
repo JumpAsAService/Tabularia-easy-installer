@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/Tabularia-easy-installer/install"
 )
 
 // page is what a server leaves in a file of the person's, for the program opened after it:

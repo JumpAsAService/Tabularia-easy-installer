@@ -1,4 +1,4 @@
-module github.com/JumpAsAService/tabularia-installer
+module github.com/JumpAsAService/Tabularia-easy-installer
 
 go 1.27.4
 

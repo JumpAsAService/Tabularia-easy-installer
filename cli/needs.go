@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/install"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/install"
 )
 
 // provide says what is missing on this computer and, once that is accepted, installs it. on:

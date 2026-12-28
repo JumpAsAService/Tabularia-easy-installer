@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 var ownStorage = Answers{"endpoint": "https://s3.example.com", "bucket": "data", "region": "eu", "accessKey": "AKIA", "secretKey": "very-secret"}

@@ -27,7 +27,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 // The colleagues' connection can be encrypted, with one of two certificates: the company's,

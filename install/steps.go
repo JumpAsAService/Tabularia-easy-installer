@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 // The steps, by name: the graph both the CLI and the GUI draw.

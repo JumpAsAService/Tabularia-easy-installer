@@ -24,11 +24,11 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/term"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
-	"github.com/JumpAsAService/tabularia-installer/gui"
-	"github.com/JumpAsAService/tabularia-installer/i18n"
-	"github.com/JumpAsAService/tabularia-installer/install"
-	"github.com/JumpAsAService/tabularia-installer/licenses"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/gui"
+	"github.com/JumpAsAService/Tabularia-easy-installer/i18n"
+	"github.com/JumpAsAService/Tabularia-easy-installer/install"
+	"github.com/JumpAsAService/Tabularia-easy-installer/licenses"
 )
 
 // Build is the version of the installer itself, set when it is built.

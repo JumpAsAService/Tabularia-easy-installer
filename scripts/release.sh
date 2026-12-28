@@ -12,7 +12,7 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 build() {
 	echo "$1 $2"
 	CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -o "$tmp/$1-$2/" \
-		-ldflags "-s -w -X github.com/JumpAsAService/tabularia-installer/cli.Build=$version" ./cmd/$name
+		-ldflags "-s -w -X github.com/JumpAsAService/Tabularia-easy-installer/cli.Build=$version" ./cmd/$name
 }
 build windows amd64
 for arch in arm64 amd64; do build darwin $arch; build linux $arch; done

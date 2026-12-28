@@ -4,7 +4,7 @@ package main
 import (
 	"os"
 
-	"github.com/JumpAsAService/tabularia-installer/cli"
+	"github.com/JumpAsAService/Tabularia-easy-installer/cli"
 )
 
 func main() { os.Exit(cli.Main(os.Args[1:])) }

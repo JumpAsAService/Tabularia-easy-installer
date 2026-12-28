@@ -9,7 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/JumpAsAService/tabularia-installer/i18n"
+	"github.com/JumpAsAService/Tabularia-easy-installer/i18n"
 )
 
 type words = *i18n.Catalog

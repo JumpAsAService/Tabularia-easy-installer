@@ -28,7 +28,7 @@ import (
 	kubetesting "k8s.io/client-go/testing"
 	kindexec "sigs.k8s.io/kind/pkg/exec"
 
-	"github.com/JumpAsAService/tabularia-installer/engine"
+	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
 // pretend puts a docker of ours first in the PATH: a script, which writes down what it is
