@@ -230,14 +230,14 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	press(f, "enter")
-	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "The installer creates it") {
+	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "The installer creates it") || !strings.Contains(v, "ClickHouse does better on another machine") {
 		t.Fatalf("ClickHouse made here is not the first choice:\n%s", v)
 	}
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	for range len(f.sheet.questions()) {
 		press(f, "enter")
 	}
-	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "cannot see this storage") {
+	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "cannot see this storage") || strings.Contains(v, "does better on another") {
 		t.Fatalf("a server elsewhere with the storage here:\n%s", v)
 	}
 	f.Update(tea.KeyPressMsg{Code: tea.KeyUp})

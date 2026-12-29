@@ -342,6 +342,10 @@ Without the storage, the engine or that registry the installation stops there, b
 you change the answers. If one of the others does not answer, Tabularia works all the same, and the installer says what
 was not connected and why.
 
+**To see how fast ClickHouse can be, use one in the cloud or on another machine.** Made here it shares processor, memory
+and disk with Tabularia, and on a personal computer DuckDB, which is there already, is usually faster: the installer says
+so where it is chosen. Here it is fine for trying it out.
+
 **ClickHouse made here** has nothing to fill in: a user that can do only its work, the keys of the storage kept by the
 server in a named collection, limits that make a large query spill to disk. It takes about 1 GB of memory more at rest,
 and when it works up to a third of Docker's memory, 2 GB at least, unless you say how much: **Memory, in GB** in the page,

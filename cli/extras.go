@@ -318,6 +318,10 @@ func (s *sheet) view(width int) string {
 			under = ink(p.bad, wrap(title+". "+fix, room))
 		case here && q.Kind == "choice":
 			under = ink(p.muted, wrap(s.say(q.ID+"."+s.a[q.ID]+".about"), room))
+			if s.a[q.ID] == install.Here && (s.c.ID == install.ClickHouse || s.c.ID == install.Servers) { // before it is chosen
+				title, fix := w.Problem(engine.Fail("clickhouse_here", nil))
+				under += "\n" + ink(p.warn, wrap(markWarn+" "+title, room)) + "\n" + ink(p.muted, wrap(fix, room))
+			}
 		case here:
 			hint := cmp.Or(s.say(q.ID+"."+s.a["where"]+".about"), s.say(q.ID+".about"))
 			if q.Optional && hint == "" {

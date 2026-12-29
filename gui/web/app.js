@@ -486,7 +486,7 @@ const button = (cls, name, text, onclick) => h(`button.${cls}`, { type: 'button'
 function checksList() {
   const line = (cls, name, ...what) => h('li', {}, h(`span.${cls}`, {}, icon(name)), h('div', {}, ...what))
   if (!checks) return h('ul.checks', { 'aria-label': t('ui.checking') }, h('li', {}, h('span'), h('div.bone')))
-  const rest = checks.filter((c) => c.problem && c.id !== 'samples') // which is said where they are chosen
+  const rest = checks.filter((c) => c.problem && !['samples', 'engine'].includes(c.id)) // which are said where they are chosen
   return h('ul.checks', {}, rest.length ? rest.map((c) => line(c.level === 'fail' ? 'bad' : 'warn', c.level === 'fail' ? 'circle-x' : 'triangle-alert', h('b', {}, title(c.problem)), h('p', {}, remedy(c.problem)))) : line('ok', 'check', t('ui.fine')))
 }
 
@@ -581,8 +581,10 @@ function parts(adding, changed) {
       return h('div.field', {}, h('label.tick', {}, h('input', { type: 'checkbox', id, checked: a[q.id] === 'true', onchange: (e) => { a[q.id] = String(e.target.checked) } }), name), note)
     }
     if (q.kind === 'choice') {
-      const row = track(id, q.choices.map((v) => [v, own(`${q.id}.${v}`)]), a[q.id], (v) => { a[q.id] = v; say(null); redraw(); changed(); render() }, note.id)
-      return h('fieldset.field', {}, h('legend', {}, name), row, note)
+      const here = q.id === 'where' && ['clickhouse', 'servers'].includes(c.id) && { code: 'clickhouse_here' } // it can be done, and it is better known before
+      const advice = here && h('div.advice', { role: 'status', hidden: a.where !== 'cluster' }, icon('triangle-alert'), h('div', {}, h('b', {}, title(here)), h('p', {}, remedy(here))))
+      const row = track(id, q.choices.map((v) => [v, own(`${q.id}.${v}`)]), a[q.id], (v) => { a[q.id] = v; if (advice) advice.hidden = v !== 'cluster'; say(null); redraw(); changed(); render() }, note.id)
+      return h('fieldset.field', {}, h('legend', {}, name), row, note, advice)
     }
     const secret = q.kind === 'secret'
     const input = h('input', { id, type: secret ? 'password' : 'text', value: a[q.id] ?? '', placeholder: q.example ?? '', autocomplete: secret ? 'new-password' : 'off', spellcheck: false, inputMode: q.kind === 'number' ? 'numeric' : null,

@@ -110,6 +110,19 @@ const stories = {
     await p.find('#size-small').do('change')
     assert(p.find('.advice').hidden, p.panel.seen)
   },
+  async 'a ClickHouse on this computer is advised against, and one elsewhere is not'() {
+    const p = await open({})
+    p.find('.more').open = true
+    const advised = () => p.sees(T['problem.clickhouse_here.title'])
+    assert(!advised(), p.panel.seen)
+    p.find('#part-clickhouse').checked = true
+    await p.find('#part-clickhouse').do('change')
+    assert(advised() && !p.find('form').disabled, p.panel.seen)
+    await p.find('#x-clickhouse-0-where-external').do('change')
+    assert(!advised(), p.panel.seen)
+    await p.find('#x-clickhouse-0-where-cluster').do('change')
+    assert(advised(), p.panel.seen)
+  },
   async 'too much memory for ClickHouse is said under its question'() {
     const p = await open({})
     p.find('.more').open = true

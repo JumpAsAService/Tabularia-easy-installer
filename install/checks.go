@@ -126,6 +126,10 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 		add("samples", Warning, engine.M("found.samples_massive"), engine.Fail("samples_massive", nil))
 	}
 
+	if !o.Upgrade && o.Extras.made() > has.made() { // it works, and is no faster than what is there
+		add("engine", Warning, engine.M("found.clickhouse_here"), engine.Fail("clickhouse_here", nil))
+	}
+
 	dir, worst := info.disk()
 	if disk, ok := freeDisk(dir); ok {
 		code := "little_disk"

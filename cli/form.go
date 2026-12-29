@@ -482,7 +482,7 @@ func checksText(w words, p palette, checks []install.Check, looking, short bool,
 		}
 		title, fix := w.Problem(c.Problem)
 		found := ""
-		if c.ID != "cluster" && c.ID != "port" && c.ID != "docker" { // the title has said it
+		if c.ID != "cluster" && c.ID != "port" && c.ID != "docker" && c.ID != "engine" { // the title has said it
 			found = "  " + ink(p.muted, w.Msg(c.Found))
 		}
 		line := cut(ink(col, mark)+" "+strong(col, title)+found, width)

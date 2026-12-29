@@ -95,7 +95,8 @@ func TestClickHouseMemory(t *testing.T) {
 }
 
 // Too much memory for ClickHouse is refused before anything is made, and not to an
-// installation that has it already. A billion rows on a PC is only advised against.
+// installation that has it already. A billion rows on a PC, and a new server on the same
+// one, are only advised against.
 func TestTheChecksOfClickHouse(t *testing.T) {
 	pretend(t, by(`info) echo '{"NCPU":8,"MemTotal":16000000000,"ServerVersion":"29.0","DockerRootDir":"/","OSType":"linux"}';; context) echo unix:///nowhere.sock;; `, node("abc", "18080")))
 	h := remember(t, State{NodeID: "abc"})
@@ -113,11 +114,20 @@ func TestTheChecksOfClickHouse(t *testing.T) {
 			t.Errorf("%q GB of 15: %+v", memory, c)
 		}
 	}
+	if c := look("", "small", Here)["engine"]; c.Level != Warning || c.Problem.Code != "clickhouse_here" {
+		t.Errorf("one more engine on the same computer: %+v", c)
+	}
+	if _, there := look("", "small", Elsewhere)["engine"]; there {
+		t.Error("a server elsewhere is advised against")
+	}
 	if err := h.write(extrasFile, Extras{ClickHouse: {{"where": Here, "memory": "12"}}}); err != nil {
 		t.Fatal(err)
 	}
 	if c := look("12", "small", Here)["clickhouse"]; c.Level != Warning {
 		t.Errorf("it is there with 12: %+v", c)
+	}
+	if _, there := look("12", "small", Here)["engine"]; there {
+		t.Error("the one that is there is advised against")
 	}
 	if c := look("", "massive", Here)["samples"]; c.Level != Warning || c.Problem.Code != "samples_massive" {
 		t.Errorf("a billion rows: %+v", c)
