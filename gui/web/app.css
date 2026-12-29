@@ -133,6 +133,9 @@ code, pre { font: 400 12px/1.6 var(--mono); }
 .checks li { display: grid; grid-template-columns: 16px 1fr; gap: 9px; align-items: start; }
 .checks svg.i { width: 15px; height: 15px; margin-top: 2.5px; }
 .checks b { font-weight: 600; } .checks p { color: var(--muted); }
+.advice { display: grid; grid-template-columns: 16px 1fr; gap: 9px; margin-top: 10px; font-size: 13px; }
+.advice[hidden] { display: none; } .advice svg.i { width: 15px; height: 15px; margin-top: 2.5px; color: var(--warning); }
+.advice b { font-weight: 600; } .advice p { color: var(--muted); }
 .checks .bone { height: 12px; margin: 4px 0; border-radius: 4px; background: var(--panel-2); animation: breathe 1.4s ease-in-out infinite alternate; }
 @keyframes breathe { to { opacity: .45; } }
 

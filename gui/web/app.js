@@ -486,7 +486,7 @@ const button = (cls, name, text, onclick) => h(`button.${cls}`, { type: 'button'
 function checksList() {
   const line = (cls, name, ...what) => h('li', {}, h(`span.${cls}`, {}, icon(name)), h('div', {}, ...what))
   if (!checks) return h('ul.checks', { 'aria-label': t('ui.checking') }, h('li', {}, h('span'), h('div.bone')))
-  const rest = checks.filter((c) => c.problem)
+  const rest = checks.filter((c) => c.problem && c.id !== 'samples') // which is said where they are chosen
   return h('ul.checks', {}, rest.length ? rest.map((c) => line(c.level === 'fail' ? 'bad' : 'warn', c.level === 'fail' ? 'circle-x' : 'triangle-alert', h('b', {}, title(c.problem)), h('p', {}, remedy(c.problem)))) : line('ok', 'check', t('ui.fine')))
 }
 
@@ -519,15 +519,18 @@ async function speak(lang) {
 /** The sample data: yes or no, and among the advanced options how much of it. */
 function samples(changed) {
   let size = answers.samples === 'none' ? S.sizes[0].id : answers.samples
-  const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' }), about = h('div.hint', { id: 'size-hint', 'aria-live': 'polite' })
+  const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' }), about = h('div.hint', { id: 'size-hint', 'aria-live': 'polite' }), advice = h('div.advice', { role: 'status', hidden: true })
   const set = (id) => { answers.samples = id; tell(); changed(); render() }
-  const much = h('fieldset.field', {}, h('legend', {}, t('ui.samples_much')), track('size', S.sizes.map((s) => [s.id, t(`size.${s.id}`)]), size, (id) => { size = id; set(id) }, about.id), about)
+  const much = h('fieldset.field', {}, h('legend', {}, t('ui.samples_much')), track('size', S.sizes.map((s) => [s.id, t(`size.${s.id}`)]), size, (id) => { size = id; set(id) }, about.id), about, advice)
   const tell = () => {
     const s = S.sizes.find((x) => x.id === size), none = answers.samples === 'none'
     hint.textContent = none ? t('size.none_about') : t('ui.samples_about', { time: t(`size.${size}_time`) })
     much.hidden = none
     // said here too: the checks may be out of sight
     const wrong = checks?.find((c) => c.level === 'fail' && c.problem.code === 'little_disk_samples')?.problem
+    const heavy = checks?.find((c) => c.id === 'samples')?.problem // it can be done, and it is better known before
+    advice.hidden = !heavy || none
+    advice.replaceChildren(...(heavy ? [icon('triangle-alert'), h('div', {}, h('b', {}, title(heavy)), h('p', {}, remedy(heavy)))] : []))
     about.className = `hint${wrong ? ' bad' : ''}`
     about.textContent = wrong ? whole(wrong) : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
   }
@@ -549,14 +552,22 @@ const connected = (id) => (S.options.extras?.[id] ?? []).some((a) => a.done === 
 
 function parts(adding, changed) {
   const mine = answers.extras, box = h('div.parts'), marks = new Map()
-  const offered = S.components.filter((c) => !adding || S.status.open || !(c.first || (c.id === 'clickhouse' && there('clickhouse') && !pending('clickhouse'))))
+  // the ClickHouse that is there stays where it is. Of one made here the memory can still change
+  const settled = (c) => adding && !S.status.open && c.id === 'clickhouse' && there('clickhouse') && !pending('clickhouse')
+  const kept = S.options.extras?.clickhouse?.[0]
+  const offered = S.components.filter((c) => !adding || S.status.open || !(c.first || (settled(c) && kept.where !== 'cluster')))
+    .map((c) => (settled(c) ? { ...c, fields: c.fields.filter((q) => q.id === 'memory'), has: { where: kept.where, ...(kept.memory && { memory: kept.memory }) } } : c))
   const rows = new Map(offered.map((c) => [c.id, h('div.part')]))
 
   /** One question, as its kind wants it. */
   function question(c, i, q, redraw) {
     const a = mine[c.id][i], id = `x-${c.id}-${i}-${q.id}`, key = c.many ? `${c.id}.${i}.${q.id}` : `${c.id}.${q.id}`
     const own = (k) => S.text[`extra.${c.id}.${k}`] ?? S.text[`extra.${k}`] ?? '' // some components say it their way
-    const name = own(q.id), about = () => own(`${q.id}${q.kind === 'choice' ? `.${a[q.id]}` : ''}.about`)
+    const name = own(q.id), about = () => {
+      const hint = own(`${q.id}.${q.kind === 'choice' ? a[q.id] : a.where}.about`) || own(`${q.id}.about`)
+      const found = q.id === 'memory' && a.where === 'cluster' && !c.many && checks?.find((x) => x.id === 'clickhouse' && !x.problem)?.found // what an empty answer comes to
+      return found ? `${hint} ${t(found.key, found.args)}.` : hint
+    }
     const note = h('div.hint', { id: `${id}-hint`, 'aria-live': 'polite' }, about())
     const say = (p) => {
       note.className = `hint${p ? ' bad' : ''}`
@@ -575,7 +586,7 @@ function parts(adding, changed) {
     }
     const secret = q.kind === 'secret'
     const input = h('input', { id, type: secret ? 'password' : 'text', value: a[q.id] ?? '', placeholder: q.example ?? '', autocomplete: secret ? 'new-password' : 'off', spellcheck: false, inputMode: q.kind === 'number' ? 'numeric' : null,
-      'aria-describedby': `${id}-hint`, oninput: () => { a[q.id] = input.value; say(null) } })
+      'aria-describedby': `${id}-hint`, oninput: () => { a[q.id] = input.value; say(null) }, onchange: q.id === 'memory' ? changed : null })
     return h('div.field', {}, h('label', { htmlFor: id }, name, q.optional && h('span', {}, ` · ${t('ui.extras_optional')}`)), input, note)
   }
 
@@ -601,7 +612,7 @@ function parts(adding, changed) {
     const wrong = h('div.hint.bad', { hidden: true })
     marks.set(c.id, { say: (p) => { wrong.hidden = !p; wrong.textContent = p ? whole(p) : '' }, focus: () => tick.focus() })
     const tick = h('input', { type: 'checkbox', id: `part-${c.id}`, checked: on, 'aria-describedby': `part-${c.id}-about`, onchange: () => {
-      if (tick.checked) mine[c.id] = [empty(c)]
+      if (tick.checked) mine[c.id] = [c.has ? { ...c.has } : empty(c)]
       else { delete mine[c.id]; if (c.id === 'clickhouse' && !there('clickhouse')) delete mine.servers }
       drawPart(c)
       if (c.id === 'clickhouse' && rows.has('servers')) drawPart(offered.find((x) => x.id === 'servers'))
@@ -615,11 +626,16 @@ function parts(adding, changed) {
     const left = c.many - (S.options.extras?.[c.id]?.length ?? 0) - (mine[c.id]?.length ?? 0)
     const plus = on && c.many && left > 0 && h('button.quiet', { type: 'button', onclick: () => { mine[c.id].push(empty(c)); drawPart(c); changed(); render(); box.querySelector(`#x-${c.id}-${mine[c.id].length - 1}-name`)?.focus() } }, icon('plus'), t('ui.server_more'))
     row.className = `part${on ? ' on' : ''}`
-    row.replaceChildren(h('label.want', {}, tick, icon(looks[c.id][0]), h('b', {}, t(`extra.${c.id}`), adding && connected(c.id) && h('em', {}, t('ui.extras_there'))), h('small', { id: `part-${c.id}-about` }, t(`extra.${c.id}.about`))), wrong, ...list, plus || '')
+    row.replaceChildren(h('label.want', {}, tick, icon(looks[c.id][0]), h('b', {}, t(`extra.${c.id}`), adding && connected(c.id) && h('em', {}, t('ui.extras_there'))), h('small', { id: `part-${c.id}-about` }, t(`extra.${c.id}.${c.has ? 'there' : 'about'}`))), wrong, ...list, plus || '')
   }
   for (const c of offered) { drawPart(c); box.append(rows.get(c.id)) }
   return {
     el: box,
+    /** What the checks say of the memory asked for a server made here. */
+    tell() {
+      const p = checks?.find((c) => c.level === 'fail' && c.id === 'clickhouse')?.problem
+      marks.get('clickhouse.memory')?.say(p ?? null)
+    },
     /** Shows what the server found wrong; says whether any of it was here. */
     wrong(bad) {
       for (const [k, m] of marks) m.say(bad[k])
@@ -631,7 +647,7 @@ function parts(adding, changed) {
   }
 }
 /** What the checks need to know: only what is to be made here takes room. */
-const made = () => encodeURIComponent(JSON.stringify(Object.fromEntries(['clickhouse', 'servers', 'scripts'].filter((id) => answers.extras[id]).map((id) => [id, answers.extras[id].map(({ name, where }) => ({ name, where }))]))))
+const made = () => encodeURIComponent(JSON.stringify(Object.fromEntries(['clickhouse', 'servers', 'scripts'].filter((id) => answers.extras[id]).map((id) => [id, answers.extras[id].map(({ name, where, memory }) => ({ name, where, ...(/^\d+$/.test(memory ?? '') && { memory }) }))]))))
 
 let adding = false // components, to an installation that is there
 const add = () => { adding = true; answers.password = ''; run &&= { ...run, seen: true }; render() }
@@ -777,7 +793,7 @@ const views = {
     const wrap = h('div.with'); f.password.input.replaceWith(wrap); wrap.append(f.password.input, eye)
     const go = h('button.primary.wide', { type: 'submit' }, t('ui.install'))
     const cmd = h('code')
-    const terminal = () => { const wanted = Object.keys(answers.extras); cmd.textContent = `${S.program} install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port} --samples ${answers.samples}${!wanted.length ? '' : wanted.join() === 'clickhouse' && answers.extras.clickhouse[0].where === 'cluster' ? ' --clickhouse cluster' : ' --components FILE'}${flags()}` }
+    const terminal = () => { const wanted = Object.keys(answers.extras); cmd.textContent = `${S.program} install --email ${answers.email || 'ada@example.com'} --port ${answers.port || S.options.port} --samples ${answers.samples}${!wanted.length ? '' : wanted.join() === 'clickhouse' && answers.extras.clickhouse[0].where === 'cluster' ? ` --clickhouse cluster${answers.extras.clickhouse[0].memory ? ` --clickhouse-memory ${answers.extras.clickhouse[0].memory}` : ''}` : ' --components FILE'}${flags()}` }
     terminal()
     const again = () => { terminal(); look(true) }
     f.port.input.addEventListener('change', again)
@@ -791,7 +807,7 @@ const views = {
     tick = () => {
       const was = list.dataset.of, is = checks ? JSON.stringify(checks) + S.lang : ''
       if (was !== is) {
-        list.dataset.of = is; list.replaceChildren(checksList()); data.tell()
+        list.dataset.of = is; list.replaceChildren(checksList()); data.tell(); optionals.tell()
         found.textContent = (checks ?? []).map((c) => say(c.found)).join(' · ')
         if (checks?.some((c) => c.level === 'fail' && c.id === 'port')) extra.open = true // where it is changed
       }
@@ -814,7 +830,8 @@ const views = {
 
   add() {
     answers.extras ??= Object.fromEntries(Object.entries(structuredClone(S.options.extras ?? {})).filter(([id]) => S.status.open || pending(id)))
-    const list = parts(true, () => {})
+    const list = parts(true, () => look(true))
+    tick = () => { const is = JSON.stringify(checks ?? null); if (list.el.dataset.of !== is) { list.el.dataset.of = is; list.tell() } }
     const known = !!keys?.password
     const mine = today(() => t(known ? 'ui.extras_password' : 'ui.extras_password_mine'))
     const go = h('button.primary.wide', { type: 'submit' }, t(S.status.open ? 'ui.resume' : 'ui.extras_apply'))

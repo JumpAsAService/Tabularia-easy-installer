@@ -25,7 +25,7 @@ func TestTheChartIsToldOfClickHouse(t *testing.T) {
 		`CLICKHOUSE_EXTERNAL__TRANSPORT: "s3"`,
 		`CLICKHOUSE_EXTERNAL__S3_ENDPOINT: "` + storageURL + `"`,
 		`CLICKHOUSE_EXTERNAL__S3_NAMED_COLLECTION: "` + collection + `"`,
-		`CLICKHOUSE_EXTERNAL__MAX_MEMORY_USAGE: "1431655765"`, // not 1.431655765e+09
+		`CLICKHOUSE_EXTERNAL__MAX_MEMORY_USAGE: "2863136768"`, // not 2.863136768e+09
 		k.ClickHouse,
 	} {
 		if !strings.Contains(m, s) {
@@ -72,9 +72,59 @@ func TestClickHouseIsSetUpAsTheChartIsTold(t *testing.T) {
 }
 
 func TestClickHouseMemory(t *testing.T) {
-	for docker, want := range map[int64]int64{4 * gb: 2 * gb, 16 * gb: 4 * gb, 256 * gb: 16 * gb} {
-		if got := withClickHouse().clickhouseMemory(docker); got != want {
+	for docker, want := range map[int64]int64{4 * gb: 2 * gb, 15 * gb: 5 * gb, 256 * gb: 16 * gb} {
+		o := withClickHouse()
+		if got := o.clickhouseMemory(o.Extras.one(ClickHouse), docker); got != want {
 			t.Errorf("of %d: %d, want %d", docker, got, want)
+		}
+	}
+	// what the person says counts, in the server and in what Tabularia is told of it
+	o := withClickHouse()
+	o.Extras[ClickHouse] = []Answers{{"where": Here, "memory": "10"}}
+	if got := o.clickhouseMemory(o.Extras.one(ClickHouse), 15*gb); got != 10*gb {
+		t.Errorf("10 GB were asked for: %d", got)
+	}
+	told := values(o, NewKeys(""), "UTC", 15*gb)["externalServices"].(vals)["clickhouse"].(vals)
+	if told["maxMemoryUsage"] != int64(5*gb) {
+		t.Errorf("a query is given %v", told["maxMemoryUsage"])
+	}
+	o.Extras[Servers] = []Answers{{"name": "night", "where": Here}, {"name": "far", "where": Elsewhere, "memory": "64"}}
+	if all, said := o.memoryAsked(20 * gb); all != 14*gb || !said {
+		t.Errorf("together: %d %v", all, said)
+	}
+}
+
+// Too much memory for ClickHouse is refused before anything is made, and not to an
+// installation that has it already. A billion rows on a PC is only advised against.
+func TestTheChecksOfClickHouse(t *testing.T) {
+	pretend(t, by(`info) echo '{"NCPU":8,"MemTotal":16000000000,"ServerVersion":"29.0","DockerRootDir":"/","OSType":"linux"}';; context) echo unix:///nowhere.sock;; `, node("abc", "18080")))
+	h := remember(t, State{NodeID: "abc"})
+	look := func(memory, samples, where string) map[string]Check {
+		o := opts()
+		o.Samples, o.Extras = samples, Extras{ClickHouse: {{"where": where, "memory": memory}}}
+		out := map[string]Check{}
+		for _, c := range Checks(t.Context(), o, h) {
+			out[c.ID] = c
+		}
+		return out
+	}
+	for memory, want := range map[string]Level{"": Fine, "11": Fine, "12": Blocked} {
+		if c := look(memory, "small", Here)["clickhouse"]; c.Level != want || (want == Blocked) != (c.Problem != nil) {
+			t.Errorf("%q GB of 15: %+v", memory, c)
+		}
+	}
+	if err := h.write(extrasFile, Extras{ClickHouse: {{"where": Here, "memory": "12"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if c := look("12", "small", Here)["clickhouse"]; c.Level != Warning {
+		t.Errorf("it is there with 12: %+v", c)
+	}
+	if c := look("", "massive", Here)["samples"]; c.Level != Warning || c.Problem.Code != "samples_massive" {
+		t.Errorf("a billion rows: %+v", c)
+	}
+	for _, c := range []map[string]Check{look("", "robust", Here), look("", "massive", Elsewhere)} {
+		if _, there := c["samples"]; there {
+			t.Error("advised against without a reason")
 		}
 	}
 }

@@ -91,7 +91,7 @@ func values(o Options, k *Keys, zone string, docker int64) vals {
 		"monitoring": vals{"enabled": true, "extraNamespaces": []any{depsNS}},
 	}
 	if a := o.Extras.one(ClickHouse); a != nil {
-		s := serverOf(a, ClickHouse, s3, k, o.clickhouseMemory(docker))
+		s := serverOf(a, ClickHouse, s3, k, o.clickhouseMemory(a, docker))
 		v["externalServices"].(vals)["clickhouse"] = vals{
 			"enabled": true, "host": s.host, "port": s.port, "secure": s.secure, "database": s.database, "username": s.username,
 			"transport": "s3", "s3Endpoint": s.s3, "s3NamedCollection": s.collection,

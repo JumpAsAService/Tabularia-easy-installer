@@ -84,9 +84,7 @@ func takeAway(dir string, names ...string) error {
 	}
 	for _, f := range files {
 		if f.Type().IsRegular() && slices.ContainsFunc(names, func(n string) bool { ok, _ := filepath.Match(n, f.Name()); return ok }) {
-			if no := os.Remove(filepath.Join(dir, f.Name())); !errors.Is(no, os.ErrNotExist) {
-				err = errors.Join(err, no)
-			}
+			err = errors.Join(err, remove(filepath.Join(dir, f.Name())))
 		}
 	}
 	return err

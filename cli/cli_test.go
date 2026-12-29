@@ -230,7 +230,7 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	press(f, "enter")
-	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "Nothing to fill in") {
+	if v := ansi.Strip(f.View().Content); f.sheet == nil || !strings.Contains(v, "The installer creates it") {
 		t.Fatalf("ClickHouse made here is not the first choice:\n%s", v)
 	}
 	f.Update(tea.KeyPressMsg{Code: tea.KeyRight})
@@ -245,7 +245,7 @@ func TestTheFormAsksAgainForWhatIsWrong(t *testing.T) {
 		f.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	}
 	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
-	press(f, "enter")
+	press(f, "enter", "enter") // where, and how much memory
 	if v := ansi.Strip(f.View().Content); f.sheet != nil || f.options().Extras.Where() != install.Here || !strings.Contains(v, "‹ ClickHouse engine ›") {
 		t.Fatalf("%v\n%s", f.options().Extras, v)
 	}
@@ -285,14 +285,26 @@ func TestTheUninstallWantsTheName(t *testing.T) {
 }
 
 func TestAddingAsksOnlyForWhatIsMissing(t *testing.T) {
-	has := install.Extras{install.ClickHouse: {{"where": install.Here}}}
+	has := install.Extras{install.ClickHouse: {{"where": install.Here, "memory": "4"}}}
 	f := newForm(t.Context(), i18n.Load("en"), install.Options{Name: "form-test", Port: 18080}, install.Home(t.TempDir())).add(has)
 	for _, s := range f.slots() {
-		if s.c.ID == install.Storage || s.c.ID == install.ClickHouse {
+		if s.c.ID == install.Storage {
 			t.Errorf("%s is offered to an installation that has it", s.c.ID)
 		}
 	}
-	press(f, "enter", "n", "i", "g", "h", "t", "enter", "enter") // the first is one more server
+	// of the ClickHouse that is there the memory can change, and nothing else
+	if press(f, "enter"); f.sheet == nil || len(f.sheet.questions()) != 1 || f.sheet.a["memory"] != "4" {
+		t.Fatalf("%s", ansi.Strip(f.View().Content))
+	}
+	press(f, "backspace", "9", "enter")
+	if a := f.options().Extras[install.ClickHouse]; f.sheet != nil || len(a) != 1 || a[0]["memory"] != "9" || a[0]["where"] != install.Here {
+		t.Fatalf("%v\n%s", a, ansi.Strip(f.View().Content))
+	}
+	f = newForm(t.Context(), i18n.Load("en"), install.Options{Name: "form-test", Port: 18080}, install.Home(t.TempDir())).add(install.Extras{install.ClickHouse: {{"where": install.Elsewhere}}})
+	if f.slots()[1].c.ID == install.ClickHouse {
+		t.Error("a server of the person's can be changed from here")
+	}
+	press(f, "enter", "n", "i", "g", "h", "t", "enter", "enter", "enter") // the first is one more server
 	if x := f.options().Extras; f.sheet != nil || len(x[install.Servers]) != 1 || x[install.Servers][0]["name"] != "night" {
 		t.Fatalf("%v\n%s", x, ansi.Strip(f.View().Content))
 	}

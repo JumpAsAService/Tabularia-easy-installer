@@ -204,8 +204,10 @@ Open the installer and press **Uninstall**, at the bottom of the page. On a serv
 
     tabularia-installer uninstall
 
-It asks for the name of the installation, because **it deletes all that you and your colleagues have done**. If you may
-need it again, save a copy first: the files in `Tabularia-copies` stay. Then throw away the program too. Docker stays: remove it as any other program, if you do not need it.
+It asks for the name of the installation, because **it deletes all that you and your colleagues have done**, the sample
+data too. If you may need it again, save a copy first: the files in `Tabularia-copies` stay. Then throw away the program
+too. Docker stays: remove it as any other program, if you do not need it. On Windows the space comes back to Docker, and
+not always to the disk: Docker Desktop keeps its own file as large as it has been.
 
 ---
 
@@ -310,6 +312,10 @@ An invented pasta and bakery company, with its order system on PostgreSQL and it
 | `robust` | 12 million | 60 million | about an hour | 20 GB |
 | `massive` | 12 million | 1 billion | a couple of hours | 50 GB |
 
+`small` and `medium` are the sizes for a personal computer. For `massive` the installer advises a ClickHouse in the cloud
+or on a server, with a storage both can reach: here the rows are loaded, but a flow on a billion of them may stop for
+memory or last hours.
+
 Tabularia can be used while they arrive, and they keep arriving if you close the installer. To add them to an
 installation that has none: **Add the sample data** in the page, or `tabularia-installer install --samples small`.
 
@@ -338,7 +344,11 @@ was not connected and why.
 
 **ClickHouse made here** has nothing to fill in: a user that can do only its work, the keys of the storage kept by the
 server in a named collection, limits that make a large query spill to disk. It takes about 1 GB of memory more at rest,
-and up to a quarter of Docker's memory when it works. In a script: `--clickhouse cluster`. **A server you have** reads
+and when it works up to a third of Docker's memory, 2 GB at least, unless you say how much: **Memory, in GB** in the page,
+`--clickhouse cluster --clickhouse-memory 8` in a script. One query takes at most half of it, all together two thirds. To
+change it later: **Add a component**, or `tabularia-installer add --clickhouse cluster --clickhouse-memory 8`. ClickHouse
+starts again, the data stays. It cannot have more than Docker has, less 3 GB for the rest of Tabularia. A limit saved in
+Tabularia, under **Administration**, **Settings**, wins over these. **A server you have** reads
 the storage by itself, and cannot see one that lives in this computer's cluster: it needs your own S3 storage too, one
 that both can reach. ClickHouse is not taken away afterwards: there may be flows that run on it.
 

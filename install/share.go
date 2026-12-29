@@ -209,14 +209,14 @@ func UnshareSteps(name string, h Home) []engine.Step {
 		if _, _, err := ours(ctx, name, h); err != nil {
 			return engine.Msg{}, err
 		}
-		if err := unshare(ctx, name); err != nil {
+		if err := unshare(ctx, r, name); err != nil {
 			return engine.Msg{}, err
 		}
 		return engine.M("done.unshare"), nil
 	}}}
 }
 
-func unshare(ctx context.Context, name string) error {
+func unshare(ctx context.Context, r *engine.Reporter, name string) error {
 	c, err := inspect(ctx, shareName(name))
 	if err != nil {
 		return trouble(ctx, err)
@@ -224,10 +224,7 @@ func unshare(ctx context.Context, name string) error {
 	if !c.shares() {
 		return nil
 	}
-	if _, err := docker(ctx, "rm", "--force", "--volumes", c.ID); err != nil { // the certificate goes with it
-		return engine.Fail("unexpected", err)
-	}
-	return nil
+	return takeDown(ctx, r, c.ID) // the certificate goes with it
 }
 
 // share has the container there, as it should be, and gives its port.
@@ -271,7 +268,7 @@ func share(ctx context.Context, name string, h Home, https *HTTPS, r *engine.Rep
 			return 0, engine.Fail("cannot_write", err, "dir", string(h))
 		}
 	}
-	if err := unshare(ctx, name); err != nil {
+	if err := unshare(ctx, r, name); err != nil {
 		return 0, err
 	}
 	networks := slices.Sorted(maps.Keys(node.NetworkSettings.Networks))
@@ -300,7 +297,7 @@ func share(ctx context.Context, name string, h Home, https *HTTPS, r *engine.Rep
 			}
 		}
 		if err != nil {
-			unshare(context.WithoutCancel(ctx), name) // Docker leaves there what it could not start
+			unshare(context.WithoutCancel(ctx), r, name) // Docker leaves there what it could not start
 		}
 		return err
 	}

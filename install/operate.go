@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"sigs.k8s.io/kind/pkg/cluster"
-
 	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
 )
 
@@ -275,7 +273,7 @@ func RemoveSteps(name string, h Home) []engine.Step {
 				return engine.Msg{}, err
 			}
 			if st != nil { // first: nobody comes in to something that is going away
-				if err := unshare(ctx, name); err != nil {
+				if err := unshare(ctx, r, name); err != nil {
 					return engine.Msg{}, err
 				}
 				if st.Image != "" {
@@ -283,9 +281,9 @@ func RemoveSteps(name string, h Home) []engine.Step {
 				}
 			}
 			if st != nil && node != nil {
-				kind := cluster.NewProvider(cluster.ProviderWithDocker(), cluster.ProviderWithLogger(kindLog{r}))
-				if err := kind.Delete(name, h.Kubeconfig()); err != nil {
-					return engine.Msg{}, engine.Fail("unexpected", err)
+				r.Note(engine.M("note.remove"))
+				if err := takeDown(ctx, r, node.ID); err != nil {
+					return engine.Msg{}, err
 				}
 			}
 			if st != nil && st.Base != "" { // almost 1 GB: Docker refuses if another cluster uses it
@@ -305,16 +303,22 @@ func RemoveSteps(name string, h Home) []engine.Step {
 					takeAway(dir, st.unfinished())
 				}
 			}
-			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", extrasFile, httpsFile, "state.json"} {
-				if err := os.Remove(h.file(f)); err != nil && !os.IsNotExist(err) {
-					return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
-				}
+			// what Helm noted for itself may stay behind: there are no data and no keys in it
+			for _, d := range []string{"discovery", "http"} {
+				unlessBusy(func() error { return os.RemoveAll(filepath.Join(h.cache(), d)) })
 			}
 			// the copies made before the upgrades are of no use without the keys. Not a copy of
-			// everything, or another file, that the person put there
-			if err := errors.Join(takeAway(h.backups(), "[0-9]*-????????-??????.dump", "keys-????????-??????.json"),
-				os.RemoveAll(filepath.Join(h.cache(), "discovery")), os.RemoveAll(filepath.Join(h.cache(), "http"))); err != nil {
-				return engine.Msg{}, engine.Fail("cannot_write", err, "dir", string(h))
+			// everything, or another file, that the person put there. The state is the last to go:
+			// whoever tries again still has an installation to remove
+			err := takeAway(h.backups(), "[0-9]*-????????-??????.dump", "keys-????????-??????.json")
+			for _, f := range []string{"kubeconfig", "kubeconfig.lock", "keys.json", "values.yaml", extrasFile, httpsFile} {
+				err = errors.Join(err, remove(h.file(f)))
+			}
+			if err == nil {
+				err = remove(h.file("state.json"))
+			}
+			if err != nil {
+				return engine.Msg{}, engine.Fail("cannot_remove", err, "dir", string(h))
 			}
 			h.tidy()
 			os.Remove(h.cache())
@@ -324,3 +328,34 @@ func RemoveSteps(name string, h Home) []engine.Step {
 		}},
 	}
 }
+
+// takeDown removes a node with all that is in it. Docker may refuse at first, with a lot to
+// delete or a computer that is busy, and finish by itself a moment later: what counts is
+// whether the node is still there.
+func takeDown(ctx context.Context, r *engine.Reporter, node string) error {
+	for begun := time.Now(); ; {
+		_, said := docker(ctx, "rm", "--force", "--volumes", node)
+		left, err := inspect(ctx, node)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err == nil && left == nil {
+			return nil
+		}
+		if err != nil {
+			if _, p := askDocker(ctx); p != nil {
+				return p
+			}
+		}
+		if time.Since(begun) > stubborn {
+			return engine.Fail("remove_refused", cmp.Or(said, err))
+		}
+		r.Log(fmt.Sprintf("docker rm: %v", cmp.Or(said, err, errors.New("it is still there"))))
+		if err := pause(ctx, min(3*time.Second, stubborn/10)); err != nil {
+			return err
+		}
+	}
+}
+
+// stubborn is for how long a node that does not go away is asked again.
+var stubborn = 2 * time.Minute

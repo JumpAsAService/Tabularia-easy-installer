@@ -71,6 +71,7 @@ func Main(args []string) int {
 	fs.IntVar(&a.opts.Port, "port", 0, "")
 	fs.StringVar(&a.opts.Samples, "samples", "", "")
 	clickhouse, file := fs.String("clickhouse", "", ""), fs.String("components", "", "")
+	memory := fs.String("clickhouse-memory", "", "")
 	https, certificate := fs.String("https", "", ""), fs.String("certificate", "", "")
 	key, address := fs.String("key", "", ""), fs.String("address", "", "")
 	saveAs := fs.String("file", "", "")
@@ -89,7 +90,7 @@ func Main(args []string) int {
 	a.opts.Password = os.Getenv("TABULARIA_ADMIN_PASSWORD")
 	a.said = a.opts
 	fs.Visit(func(f *flag.Flag) {
-		if slices.Contains([]string{"email", "port", "samples", "clickhouse"}, f.Name) {
+		if slices.Contains([]string{"email", "port", "samples", "clickhouse", "clickhouse-memory"}, f.Name) {
 			a.given += " --" + f.Name + " " + f.Value.String()
 		} else if f.Name == "components" {
 			a.given += ` --components "` + f.Value.String() + `"`
@@ -122,7 +123,7 @@ func Main(args []string) int {
 	case command != "install" && a.from != "":
 		fmt.Fprintln(os.Stderr, "--from: "+a.w.T("cli.opt_from"))
 		return 2
-	case a.from != "" && a.opts.Email+a.opts.Samples+*file+*clickhouse != "":
+	case a.from != "" && a.opts.Email+a.opts.Samples+*file+*clickhouse+*memory != "":
 		fmt.Fprintln(os.Stderr, a.w.T("cli.from_alone"))
 		return 2
 	}
@@ -131,13 +132,18 @@ func Main(args []string) int {
 			return a.fail(err)
 		}
 	}
+	if *memory != "" && *clickhouse != install.Here {
+		fmt.Fprintln(os.Stderr, "--clickhouse-memory: "+a.w.T("cli.opt_memory"))
+		return 2
+	}
 	switch *clickhouse {
 	case "", "none":
 	case install.Here: // the one there is nothing to say about
 		if a.opts.Extras == nil {
 			a.opts.Extras = install.Extras{}
 		}
-		a.opts.Extras[install.ClickHouse] = []install.Answers{{"where": install.Here}}
+		a.opts.Extras[install.ClickHouse] = []install.Answers{{"where": install.Here, "memory": *memory}}
+		a.opts.Extras = a.opts.Extras.Clean()
 	default:
 		return a.fail(engine.Fail("extra_choice", nil))
 	}
@@ -379,7 +385,7 @@ func (a *app) help() {
 	})
 	list(w.T("cli.options"), [][2]string{
 		{"--email", w.T("cli.opt_email")}, {"--port", w.T("cli.opt_port")}, {"--name", w.T("cli.opt_name")},
-		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")}, {"--components", w.T("cli.opt_components")},
+		{"--samples", w.T("cli.opt_samples")}, {"--clickhouse", w.T("cli.opt_clickhouse")}, {"--clickhouse-memory", w.T("cli.opt_memory")}, {"--components", w.T("cli.opt_components")},
 		{"--from", w.T("cli.opt_from")}, {"--file", w.T("cli.opt_file")},
 		{"--https", w.T("cli.opt_https")}, {"--certificate", w.T("cli.opt_certificate")}, {"--key", w.T("cli.opt_key")}, {"--address", w.T("cli.opt_address")},
 		{"--yes", w.T("cli.opt_yes")}, {"--accept-needs", w.T("cli.opt_accept_needs")}, {"--no-open", w.T("cli.opt_no_open")}, {"--plain", w.T("cli.opt_plain")},

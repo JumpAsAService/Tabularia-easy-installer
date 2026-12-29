@@ -67,7 +67,7 @@ var server = []Field{
 	{ID: "database", Kind: "text", Default: "default", Only: Elsewhere},
 	{ID: "username", Kind: "text", Default: "default", Only: Elsewhere},
 	{ID: "password", Kind: "secret", Only: Elsewhere},
-	{ID: "memory", Kind: "number", Example: "16", Optional: true, Only: Elsewhere},
+	{ID: "memory", Kind: "number", Example: "8", Optional: true},
 	{ID: "collection", Kind: "text", Example: "tabularia_s3", Optional: true, Only: Elsewhere, Extra: true},
 	{ID: "s3Endpoint", Kind: "text", Optional: true, Only: Elsewhere, Extra: true},
 }

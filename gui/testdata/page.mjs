@@ -101,6 +101,46 @@ const stories = {
     const p = await open({ checks: [{ id: 'port', level: 'fail', found: { key: 'found.port_taken', args: { port: 1 } }, problem: { code: 'port_taken', args: { port: 1 } } }] })
     assert(p.sees(T['ui.port']), p.panel.seen)
   },
+  async 'a billion rows on a PC are advised against where they are chosen'() {
+    const p = await open({ checks: [{ id: 'samples', level: 'warn', found: { key: 'found.samples_massive' }, problem: { code: 'samples_massive' } }] })
+    assert(p.sees(T['ui.fine']), p.panel.seen) // it is not of this computer
+    p.find('.more').open = true
+    assert(p.sees(T['problem.samples_massive.title']) && !p.find('.advice').hidden && !p.find('form').disabled, p.panel.seen)
+    p.server.checks = []
+    await p.find('#size-small').do('change')
+    assert(p.find('.advice').hidden, p.panel.seen)
+  },
+  async 'too much memory for ClickHouse is said under its question'() {
+    const p = await open({})
+    p.find('.more').open = true
+    p.find('#part-clickhouse').checked = true
+    p.server.checks = [{ id: 'clickhouse', level: 'ok', found: { key: 'found.clickhouse', args: { bytes: 5 * 2 ** 30 } } }]
+    await p.find('#part-clickhouse').do('change')
+    assert(p.sees(T['extra.memory.cluster.about']) && p.sees(T['found.clickhouse'].replace('{bytes|gb}', '5 GB')), p.panel.seen)
+    p.server.checks = [{ id: 'clickhouse', level: 'fail', found: { key: 'found.clickhouse', args: { bytes: 2 ** 36 } }, problem: { code: 'clickhouse_memory', args: { most: 12 * 2 ** 30, has: 15 * 2 ** 30 } } }]
+    p.find('#x-clickhouse-0-memory').value = '64'
+    await p.find('#x-clickhouse-0-memory').do('input')
+    await p.find('#x-clickhouse-0-memory').do('change')
+    assert(p.find('#x-clickhouse-0-memory-hint').textContent.includes('12 GB'), p.panel.seen)
+    assert([...p.panel.all()].some((k) => k.tag === 'code' && k.textContent.includes('--clickhouse cluster --clickhouse-memory 64')), p.panel.textContent)
+  },
+  async 'the memory of the ClickHouse made here can change later'() {
+    for (const [where, offered] of [['cluster', true], ['external', false]]) {
+      const p = await open({ status: running, options: { extras: { clickhouse: [{ where, memory: '4' }] } } })
+      await p.button(T['ui.extras_add']).do('click')
+      assert.equal(!!p.find('#part-clickhouse'), offered, p.panel.seen)
+      if (!offered) continue
+      assert(p.sees(T['extra.clickhouse.there']), p.panel.seen)
+      p.find('#part-clickhouse').checked = true
+      await p.find('#part-clickhouse').do('change')
+      const memory = p.find('#x-clickhouse-0-memory')
+      assert(memory.value === '4' && !p.sees(T['extra.where.external']), p.panel.seen)
+      memory.value = '9'
+      await memory.do('input')
+      await p.find('form').do('submit')
+      assert.deepEqual(p.server.posted.at(-1)[1].extras, { clickhouse: [{ where: 'cluster', memory: '9' }] })
+    }
+  },
   async 'without Docker nothing is asked, and the page goes on by itself'() {
     const p = await open(lacking(windows))
     assert(p.sees(T['need.wsl']) && p.sees(T['need.docker_windows.terms']) && p.sees(T['ui.needs_mine']) && !p.find('#email'), p.panel.seen)

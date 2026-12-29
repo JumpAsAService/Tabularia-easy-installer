@@ -195,20 +195,21 @@ func connectRegistry(ctx context.Context, r *engine.Reporter, t *tabularia, a An
 }
 
 // connectServer adds a ClickHouse server next to the first, making it if it is to be here.
-func connectServer(o Options, h Home, memory func() int64) connector {
+func connectServer(o Options, h Home, docker func() int64) connector {
 	return func(ctx context.Context, r *engine.Reporter, t *tabularia, a Answers) (engine.Msg, error) {
 		keys, err := h.Keys()
 		if err != nil {
 			return engine.Msg{}, err
 		}
 		name, s3 := a["name"], o.storage(keys)
-		s := serverOf(a, ClickHouse+"-"+name, s3, keys, memory())
+		memory := o.clickhouseMemory(a, docker())
+		s := serverOf(a, ClickHouse+"-"+name, s3, keys, memory)
 		if a["where"] == Here {
 			k, err := connect(h)
 			if err != nil {
 				return engine.Msg{}, err
 			}
-			if err := k.makeClickHouse(ctx, r, ClickHouse+"-"+name, s3, keys, memory()); err != nil {
+			if err := k.makeClickHouse(ctx, r, ClickHouse+"-"+name, s3, keys, memory); err != nil {
 				return engine.Msg{}, err
 			}
 		}

@@ -364,6 +364,14 @@ func unlessBusy(do func() error) error {
 	}
 }
 
+// remove a file, if it is there.
+func remove(file string) error {
+	if err := unlessBusy(func() error { return os.Remove(file) }); !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
 func (h Home) read(n string, into any) error {
 	var b []byte
 	err := unlessBusy(func() (err error) { b, err = os.ReadFile(h.file(n)); return })

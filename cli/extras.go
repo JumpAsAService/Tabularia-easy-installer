@@ -27,8 +27,14 @@ type slot struct {
 func (f *form) slots() []slot {
 	out := []slot{{}}
 	for _, c := range install.Components {
-		if f.adding && (c.First || c.ID == install.ClickHouse && f.has[c.ID]) {
+		if f.adding && c.First {
 			continue
+		}
+		if f.keeps(c.ID) { // it stays where it is; of one made here the memory can still change
+			if f.stored.Where() != install.Here {
+				continue
+			}
+			c.Fields = slices.DeleteFunc(slices.Clone(c.Fields), func(q install.Field) bool { return q.ID != "memory" })
 		}
 		n := len(f.extras[c.ID])
 		for i := range n {
@@ -39,6 +45,17 @@ func (f *form) slots() []slot {
 		}
 	}
 	return out
+}
+
+// keeps: the installation has it, and only some of its answers can still change.
+func (f *form) keeps(id string) bool { return f.adding && id == install.ClickHouse && f.has[id] }
+
+// about is what a component is for, or what can be done with the one that is there.
+func (f *form) about(id string) string {
+	if f.keeps(id) {
+		return f.w.T("extra." + id + ".there")
+	}
+	return f.w.T("extra." + id + ".about")
 }
 
 func (f *form) slotName(s slot) string {
@@ -66,7 +83,7 @@ func (f *form) answersOf(s slot) install.Answers {
 func (f *form) extrasAbout(width int) string {
 	about, all := []string{f.w.T("ui.extras_about")}, f.slots()
 	for _, s := range all[1:] {
-		about = append(about, f.w.T("extra."+s.c.ID+".about"))
+		about = append(about, f.about(s.c.ID))
 	}
 	return tallest(about, f.slot, width)
 }
@@ -94,6 +111,11 @@ type sheet struct {
 
 func (f *form) open(s slot) tea.Cmd {
 	sh := &sheet{slot: s, f: f, a: install.Answers{}, inputs: map[string]*textinput.Model{}}
+	if f.keeps(s.c.ID) {
+		for _, k := range []string{"where", "memory"} {
+			sh.a[k] = f.stored[s.c.ID][0][k]
+		}
+	}
 	maps.Copy(sh.a, f.answersOf(s))
 	for _, q := range s.c.Fields {
 		if sh.a[q.ID] == "" && f.answersOf(s) == nil {
@@ -253,7 +275,7 @@ func (s *sheet) view(width int) string {
 	w, p := s.f.w, s.f.p
 	var b strings.Builder
 	b.WriteString("\n" + indent(header(p, w.T("extra."+s.c.ID)), 2) + "\n")
-	b.WriteString(indent(ink(p.muted, wrap(w.T("extra."+s.c.ID+".about"), width-7)), 7) + "\n\n")
+	b.WriteString(indent(ink(p.muted, wrap(s.f.about(s.c.ID), width-7)), 7) + "\n\n")
 	qs, col := s.questions(), 0
 	for _, q := range qs {
 		col = max(col, min(30, lipgloss.Width(s.say(q.ID))))
@@ -297,7 +319,7 @@ func (s *sheet) view(width int) string {
 		case here && q.Kind == "choice":
 			under = ink(p.muted, wrap(s.say(q.ID+"."+s.a[q.ID]+".about"), room))
 		case here:
-			hint := s.say(q.ID + ".about")
+			hint := cmp.Or(s.say(q.ID+"."+s.a["where"]+".about"), s.say(q.ID+".about"))
 			if q.Optional && hint == "" {
 				hint = w.T("ui.extras_optional")
 			}

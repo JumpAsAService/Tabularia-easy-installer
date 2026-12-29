@@ -35,8 +35,8 @@ func URL(port int) string { return fmt.Sprintf("http://localhost:%d", port) }
 // together: the database, the queue and the storage start at the same time.
 func Steps(o Options, h Home) []engine.Step {
 	node := nodeName(o.Name)
-	var v vals       // the chart's values, known once the keys are
-	var memory int64 // of ClickHouse
+	var v vals    // the chart's values, known once the keys are
+	var has int64 // memory, Docker
 	steps := []engine.Step{
 		{ID: StepChecks, Do: func(ctx context.Context, r *engine.Reporter) (engine.Msg, error) {
 			r.Note(engine.M("note.checking"))
@@ -147,7 +147,7 @@ func Steps(o Options, h Home) []engine.Step {
 			if p != nil {
 				return engine.Msg{}, p
 			}
-			memory = o.clickhouseMemory(info.MemTotal)
+			has = info.MemTotal
 			v = values(o, k, zone(), info.MemTotal)
 			if a := o.Extras.one(Scripts); a != nil {
 				v["extraEnv"] = vals{"SCRIPTS__BUILD_MEMORY": buildMemory(info.MemTotal)}
@@ -287,7 +287,7 @@ func Steps(o Options, h Home) []engine.Step {
 	if o.Extras.has(ClickHouse) {
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
 		steps[i].Needs = append(steps[i].Needs, ClickHouse)
-		steps = slices.Insert(steps, i, clickhouseStep(o, h, func() int64 { return memory }))
+		steps = slices.Insert(steps, i, clickhouseStep(o, h, func() int64 { return has }))
 	}
 	if o.Extras.has(Scripts) {
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
@@ -301,9 +301,9 @@ func Steps(o Options, h Home) []engine.Step {
 		i := slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == StepApp })
 		steps[i].Needs = append(steps[i].Needs, StepRefill)
 		i = slices.IndexFunc(steps, func(s engine.Step) bool { return s.ID == ClickHouse || s.ID == StepApp })
-		steps = slices.Insert(steps, i, refillStep(o, h, func() int64 { return memory }))
+		steps = slices.Insert(steps, i, refillStep(o, h, func() int64 { return has }))
 	}
-	steps = append(steps, connections(o, h, func() int64 { return memory })...)
+	steps = append(steps, connections(o, h, func() int64 { return has })...)
 	if o.Upgrade { // the sample data stays as it is
 		if st, err := h.State(); err == nil && st != nil && st.Network != 0 {
 			steps = append(steps, reshareStep(o, h))

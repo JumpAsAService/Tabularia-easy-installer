@@ -82,8 +82,8 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 		}
 		// left half made by an interruption, or never got ready: there is nothing in it
 		r.Note(engine.M("note.cluster_again"))
-		if err := kind.Delete(o.Name, h.Kubeconfig()); err != nil {
-			return engine.Fail("cluster_failed", err)
+		if err := takeDown(ctx, r, node.ID); err != nil {
+			return err
 		}
 	}
 	r.Note(engine.M("note.node_image"))
@@ -145,6 +145,7 @@ func makeCluster(ctx context.Context, o Options, h Home, r *engine.Reporter) err
 			}
 		}
 	}()
+	os.Remove(h.file("kubeconfig.lock")) // left by a program that was killed, kind would stop at it
 	err = kind.Create(o.Name,
 		cluster.CreateWithV1Alpha4Config(clusterOn(o.Port)),
 		cluster.CreateWithKubeconfigPath(h.Kubeconfig()),

@@ -112,6 +112,20 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 		add("memory", Fine, engine.M("found.memory", "bytes", info.MemTotal), nil)
 	}
 
+	if all, said := o.memoryAsked(info.MemTotal); all > 0 {
+		most := mostClickHouse(info.MemTotal)
+		l := level(most, all, all)
+		if was, _ := (Options{Extras: has}).memoryAsked(info.MemTotal); !said { // it was worked out here
+			l = Fine
+		} else if l == Blocked && was == all { // what is there goes on, also with a Docker that has less now
+			l = Warning
+		}
+		add("clickhouse", l, engine.M("found.clickhouse", "bytes", all), engine.Fail("clickhouse_memory", nil, "most", most, "has", info.MemTotal))
+	}
+	if o.Samples == "massive" && size.ID != "" && o.Extras.Where() != Elsewhere {
+		add("samples", Warning, engine.M("found.samples_massive"), engine.Fail("samples_massive", nil))
+	}
+
 	dir, worst := info.disk()
 	if disk, ok := freeDisk(dir); ok {
 		code := "little_disk"

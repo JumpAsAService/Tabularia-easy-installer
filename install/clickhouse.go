@@ -42,12 +42,43 @@ func (x Extras) made() (n int) {
 	return n
 }
 
-// clickhouseMemory is what each of the servers made here may take: a quarter of what Docker
-// has when it is one, less than half all together, and never so little that it does not work
-// or so much that this computer does nothing else.
-func (o Options) clickhouseMemory(docker int64) int64 {
+// leastClickHouse is the least it works with: below, the server stops the queries for its own
+// needs.
+const leastClickHouse = 2 * gb
+
+// clickhouseMemory is what a server made here may take: what the person said, or else a
+// third of what Docker has when it is one, less than half all together, and never so little
+// that it does not work or so much that this computer does nothing else.
+func (o Options) clickhouseMemory(a Answers, docker int64) int64 {
+	if said := sizeOf(a); said > 0 {
+		return max(said, leastClickHouse)
+	}
 	n := max(1, o.Extras.made())
-	return min(max(docker/int64(2+2*n), 2*gb), 16*gb) >> 20 << 20
+	return min(max(docker/int64(1+2*n), leastClickHouse), 16*gb) >> 20 << 20
+}
+
+// sizeOf is the memory said of a server, in bytes; 0 when it was not.
+func sizeOf(a Answers) int64 {
+	n, _ := strconv.ParseInt(a["memory"], 10, 64)
+	return n * gb
+}
+
+// mostClickHouse is what the servers made here can have together: the rest of Tabularia, and
+// the system in the node, need theirs.
+func mostClickHouse(docker int64) int64 { return max((docker-3*gb)/gb*gb, leastClickHouse) }
+
+// memoryAsked is what the servers made here would take together, and whether the person said
+// it of any of them.
+func (o Options) memoryAsked(docker int64) (all int64, said bool) {
+	for _, id := range []string{ClickHouse, Servers} {
+		for _, a := range o.Extras[id] {
+			if a["where"] == Here {
+				all += o.clickhouseMemory(a, docker)
+				said = said || sizeOf(a) > 0
+			}
+		}
+	}
+	return all, said
 }
 
 // connection to a ClickHouse server, as Tabularia wants it.
@@ -60,16 +91,16 @@ type connection struct {
 
 // serverOf gives the connection to a server: one made here, called name, or the person's.
 // With a limit for each query Tabularia has the server spill to disk (grace_hash for the
-// joins) instead of running out of memory.
+// joins) instead of running out of memory. One made here is for a few people: a single query
+// may have half of it.
 func serverOf(a Answers, name string, s3 Answers, k *Keys, memory int64) connection {
 	if a["where"] == Here {
 		return connection{host: name + "." + depsNS + ".svc.cluster.local", port: 8123, database: clickhouseDB, username: clickhouseUser, password: k.ClickHouse,
-			s3: s3["endpoint"], collection: collection, query: memory / 3, user: memory * 2 / 3}
+			s3: s3["endpoint"], collection: collection, query: memory / 2, user: memory * 2 / 3}
 	}
 	port, _ := strconv.Atoi(a["port"])
-	size, _ := strconv.ParseInt(a["memory"], 10, 64)
 	return connection{host: a["host"], port: port, secure: a["secure"] == "true", database: a["database"], username: a["username"], password: a["password"],
-		s3: cmp.Or(a["s3Endpoint"], s3["endpoint"]), collection: a["collection"], query: size * gb / 3, user: size * gb * 2 / 3}
+		s3: cmp.Or(a["s3Endpoint"], s3["endpoint"]), collection: a["collection"], query: sizeOf(a) / 3, user: sizeOf(a) * 2 / 3}
 }
 
 // clickhouseTry reads the storage as Tabularia will: that user, those keys. It asks for a
@@ -86,7 +117,7 @@ func quoted(s string) string {
 
 // clickhouseStep has the engine there before Tabularia looks for it: made here, or the
 // person's, which must see the same storage.
-func clickhouseStep(o Options, h Home, memory func() int64) engine.Step {
+func clickhouseStep(o Options, h Home, docker func() int64) engine.Step {
 	needs := []string{StepStorage}
 	if o.From != "" { // which starts the storage again
 		needs = append(needs, StepRefill)
@@ -102,7 +133,7 @@ func clickhouseStep(o Options, h Home, memory func() int64) engine.Step {
 		}
 		a, s3 := o.Extras.one(ClickHouse), o.storage(keys)
 		if a["where"] == Here {
-			if err := k.makeClickHouse(ctx, r, ClickHouse, s3, keys, memory()); err != nil {
+			if err := k.makeClickHouse(ctx, r, ClickHouse, s3, keys, o.clickhouseMemory(a, docker())); err != nil {
 				return engine.Msg{}, err
 			}
 			return engine.M("done.clickhouse"), nil

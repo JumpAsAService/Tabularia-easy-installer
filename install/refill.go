@@ -97,7 +97,7 @@ func (h Home) copiedKeys(file string, st *State) (*Keys, error) {
 
 // refillStep puts back what is in the copy. It begins again from nothing each time: until it
 // is done, nobody has worked in there.
-func refillStep(o Options, h Home, memory func() int64) engine.Step {
+func refillStep(o Options, h Home, docker func() int64) engine.Step {
 	needs := []string{StepDatabase, StepStorage}
 	if o.Extras.has(Scripts) {
 		needs = append(needs, Scripts)
@@ -110,7 +110,7 @@ func refillStep(o Options, h Home, memory func() int64) engine.Step {
 		if st == nil || st.From == "" {
 			return engine.M("done.refill"), nil
 		}
-		if err := refill(ctx, o, h, st, r, memory); ctx.Err() != nil {
+		if err := refill(ctx, o, h, st, r, docker); ctx.Err() != nil {
 			return engine.Msg{}, ctx.Err()
 		} else if p := (*engine.Problem)(nil); errors.As(err, &p) {
 			return engine.Msg{}, p
@@ -125,7 +125,7 @@ func refillStep(o Options, h Home, memory func() int64) engine.Step {
 	}}
 }
 
-func refill(ctx context.Context, o Options, h Home, st *State, r *engine.Reporter, memory func() int64) error {
+func refill(ctx context.Context, o Options, h Home, st *State, r *engine.Reporter, docker func() int64) error {
 	c, p := openCopy(o.From)
 	if p != nil {
 		return p
@@ -189,7 +189,7 @@ func refill(ctx context.Context, o Options, h Home, st *State, r *engine.Reporte
 	}
 	for _, a := range o.Extras[Servers] {
 		if a["where"] == Here && a[outcome] == wentWell {
-			if err := k.makeClickHouse(ctx, r, ClickHouse+"-"+a["name"], o.storage(keys), keys, memory()); err != nil {
+			if err := k.makeClickHouse(ctx, r, ClickHouse+"-"+a["name"], o.storage(keys), keys, o.clickhouseMemory(a, docker())); err != nil {
 				return err
 			}
 		}

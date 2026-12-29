@@ -357,7 +357,7 @@ func TestTheWayInAtTheEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	said := n.said()
-	first, node := strings.Index(said, "rm --force --volumes net"), strings.Index(said, "rm -f")
+	first, node := strings.Index(said, "rm --force --volumes net"), strings.Index(said, "rm --force --volumes abc")
 	if first < 0 || node < first || !strings.Contains(said, "image rm "+shareImage()) {
 		t.Errorf("%d %d:\n%s", first, node, said)
 	}

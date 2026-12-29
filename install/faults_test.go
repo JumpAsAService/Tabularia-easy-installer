@@ -40,13 +40,23 @@ func pretend(t *testing.T, script string) string {
 	}
 	dir := t.TempDir()
 	asked := filepath.Join(dir, "asked")
-	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\necho \"$*\" >>'"+asked+"'\n"+script), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n[ -n \"$inside\" ] || echo \"$*\" >>'"+asked+"'\n"+strings.ReplaceAll(goes, "DIR", dir)+script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+":/usr/bin:/bin")
 	t.Setenv("DOCKER_HOST", "")
+	was := stubborn
+	stubborn = time.Second
+	t.Cleanup(func() { stubborn = was })
 	return asked
 }
+
+// goes: what was deleted is not there any more when it is asked for by the same name.
+const goes = `case "$1 $2 $3" in
+"rm --force --volumes") if [ -z "$inside" ]; then inside=1 "$0" "$@"; code=$?; [ $code = 0 ] && : >"DIR/gone-$4"; exit $code; fi;;
+"inspect --type container") if [ -e "DIR/gone-$4" ]; then echo "Error: No such container: x" >&2; exit 1; fi;;
+esac
+`
 
 const (
 	goodInfo = `info) echo '{"NCPU":8,"MemTotal":33000000000,"ServerVersion":"29.0","DockerRootDir":"/","OSType":"linux"}';; context) echo unix:///nowhere.sock;; `
@@ -764,6 +774,40 @@ func TestWhatElseIsInTheFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(h.file("state.json")); err == nil {
 		t.Error("the installation is still there")
+	}
+}
+
+// Docker can refuse to delete a node, or say so while it does: it is asked again, and what
+// counts is whether the node is there. The state stays until all the rest is gone.
+func TestANodeThatDoesNotGoAtOnce(t *testing.T) {
+	run := func(refusals int, patience time.Duration) (Home, string, error) {
+		mark := filepath.Join(t.TempDir(), "tries")
+		there := node("abc", "18080")
+		asked := pretend(t, `n=$(cat '`+mark+`' 2>/dev/null || echo 0)
+gone() { [ "$n" -gt `+fmt.Sprint(refusals)+` ]; }
+`+by(goodInfo, `ps) :;; `, `rm) n=$((n+1)); echo $n >'`+mark+`'; if gone; then exit 0; fi; echo "removal of container abc is already in progress" >&2; exit 1;; `,
+			strings.Replace(there, "inspect) ", `inspect) if gone; then echo "Error: No such container: x" >&2; exit 1; fi; `, 1)))
+		stubborn = patience
+		h := remember(t, State{NodeID: "abc"})
+		os.WriteFile(h.file("kubeconfig.lock"), nil, 0o600) // of a program that was killed
+		return h, asked, Run(t.Context(), h, RemoveSteps("test", h), func(engine.Event) {})
+	}
+	h, asked, err := run(2, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(must(os.ReadFile(asked))), "rm --force --volumes abc"); n != 3 {
+		t.Errorf("asked %d times", n)
+	}
+	if _, err := os.Stat(string(h)); err == nil {
+		t.Error("its folder is still there")
+	}
+	h, _, err = run(1000, 50*time.Millisecond)
+	if p := engine.AsProblem(err); p.Code != "remove_refused" || !strings.Contains(p.Detail, "already in progress") {
+		t.Errorf("%+v", p)
+	}
+	if _, err := os.Stat(h.file("state.json")); err != nil {
+		t.Error("nothing is left to try again with")
 	}
 }
 
