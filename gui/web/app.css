@@ -80,8 +80,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0
 .node .head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--sheen); font-weight: 600; font-size: 13px; }
 .node .head > svg.i:first-child, .node .head > .mark { width: 15px; height: 15px; color: color-mix(in srgb, var(--kind) 80%, var(--text)); }
 .node .head span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.node .head .state { width: 15px; height: 15px; opacity: 0; transform: scale(.6); transition: opacity var(--dur-2), transform var(--dur-3) var(--ease-out); }
-.node.done .state { opacity: 1; transform: none; color: var(--accent-2); }
+.node .head .state { width: 15px; height: 15px; color: var(--accent-2); opacity: 0; transform: scale(.6); transition: opacity var(--dur-2), transform var(--dur-3) var(--ease-out); }
+.node.done .state { opacity: 1; transform: none; }
 .node.failed .state { opacity: 1; transform: none; color: var(--danger); }
 .node:not(.flat) .head { gap: 5px; padding: 8px 6px; }
 .node.tight .head > svg.i:first-child, .node.tight .head > .mark { display: none; } /* the whole name says more */
@@ -106,6 +106,12 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0
 .node.flat .state-box { grid-area: 1 / 4; width: 15px; margin-right: 10px; }
 .node.flat .body { grid-area: 1 / 3; border: 0; padding: 0 10px; min-height: 0; text-align: right; }
 .node.flat .line { position: absolute; left: 0; right: 0; bottom: 0; }
+
+/* the lights of canvas-motion.js: each is there for a moment, and only its opacity or its dash moves */
+.edges .light { stroke: var(--accent-2); stroke-width: 3.4; stroke-linecap: round; opacity: 0; }
+.glow { position: absolute; left: 0; top: 0; border: 1.5px solid var(--lit); border-radius: 10px; opacity: 0; pointer-events: none; --lit: var(--accent-2); --wide: 1; box-shadow: 0 0 0 calc(3px * var(--wide)) color-mix(in srgb, var(--lit) 30%, transparent), 0 0 calc(20px * var(--wide)) color-mix(in srgb, var(--lit) 40%, transparent); }
+.glow.wide { --wide: 2; } .glow.blue { --lit: var(--accent-hi); }
+.spark { position: fixed; z-index: 9; left: -6px; top: -6px; width: 12px; height: 12px; border-radius: 6px; background: var(--accent-hi); box-shadow: 0 0 16px 4px color-mix(in srgb, var(--accent) 60%, transparent); opacity: 0; pointer-events: none; }
 
 /* the log, where the editor has its data */
 .log { background: var(--panel); border-top: 1px solid var(--border); min-width: 0; }
@@ -151,7 +157,8 @@ code, pre { font: 400 12px/1.6 var(--mono); }
 form { display: grid; gap: 14px; }
 /* whatever is open above it, what one came for is in sight */
 .go { position: sticky; bottom: -26px; display: grid; gap: 10px; margin: -4px 0 -26px; padding: 4px 0 26px; background: var(--panel); }
-.field { display: grid; gap: 5px; }
+/* in a column and not in a grid: there a margin can take back the gap, and what closes (panel-motion.js) ends where it is gone */
+.field, .asks { display: flex; flex-direction: column; } .field { gap: 5px; } .asks { gap: 11px; }
 .field label { font-weight: 500; font-size: 12.5px; color: var(--muted); }
 .field input { width: 100%; min-height: 38px; padding: 7px 11px; background: var(--bg-soft); border: 1px solid var(--control-border); border-radius: 8px; caret-color: var(--accent); transition: border-color var(--dur-2), box-shadow var(--dur-2); }
 .field input::placeholder { color: var(--muted); opacity: 1; }
@@ -189,7 +196,7 @@ legend { padding: 0; margin-bottom: 5px; font-weight: 500; font-size: 12.5px; co
 .want b { font-weight: 500; } .want small { grid-column: 3; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 .want em { margin-left: 8px; font-style: normal; font-weight: 400; font-size: 12px; color: var(--accent-2); }
 .part > .hint { margin: 6px 0 0 52px; font-size: 12.5px; }
-.one, .asks { display: grid; gap: 11px; } .one { margin: 12px 0 2px; } .one + .one { padding-top: 14px; border-top: 1px dashed var(--border); }
+.one { display: grid; gap: 11px; margin: 12px 0 2px; } .one + .one { padding-top: 14px; border-top: 1px dashed var(--border); }
 .one > button, .part > button { justify-self: start; } .part > button { margin-top: 8px; }
 .part .field .hint { min-height: 0; } .field label span { font-weight: 400; }
 .asks:empty { display: none; }
@@ -249,9 +256,15 @@ details > pre + .row { margin-top: 8px; align-items: center; gap: 14px; } detail
 #team:disabled { opacity: .6; cursor: default; }
 .sure { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border-soft); }
 
-.panel > * { animation: arrive var(--dur-3) var(--ease-out) backwards; }
-@keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
-.panel.still > * { animation: none; }
+/* panel-motion.js: a box on its way to another height, and the picture of what is going away */
+.panel, .log, .url { position: relative; }
+[data-folds], [data-ghost] { flex: none; align-content: start; overflow-y: clip; }
+[data-ghost] { pointer-events: none; } [data-ghost] > :is(summary, .want) { visibility: hidden; }
+.log > [data-ghost] { position: absolute; top: 100%; left: 0; right: 0; background: var(--panel); }
+[data-cut] { overflow: clip; }
+:is(html, .panel):has([data-folds], [data-ghost]) { overflow-anchor: none; } /* what is above does not move: there is nothing to hold */
+.sweep { position: absolute; left: 0; top: 0; width: 48px; overflow: clip; white-space: nowrap; pointer-events: none; color: color-mix(in srgb, var(--accent-hi), #fff 75%); -webkit-mask-image: linear-gradient(90deg, transparent, #000, transparent); mask-image: linear-gradient(90deg, transparent, #000, transparent); }
+.sweep span { display: block; }
 
 /* who has no key to the page */
 .outside { display: grid; grid-row: 1 / -1; grid-template-columns: minmax(0, 420px); place-content: center; gap: 10px; padding: 24px; }

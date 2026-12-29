@@ -1,6 +1,9 @@
 // The page of the installer. It keeps no truth of its own: what it draws is the state the
 // server tells and the events of the run, from the first.
 import { icons } from '/icons.js'
+import { pressed, live } from '/motion.js'
+import { flow, told, send, room } from '/canvas-motion.js'
+import { unfold, cut, folds, rise, arrive, turned, checked, crown } from '/panel-motion.js'
 
 const $ = (id) => document.getElementById(id)
 
@@ -127,6 +130,7 @@ function listen(mine) {
     mine.last = e.seq
     const { action } = mine
     take(mine, e)
+    told(mine, e, mine === run)
     later()
     if (e.kind === 'done' && e.step === 'open' && action === 'install') { // it can be used already
       keys = (await call('/api/keys')).data
@@ -230,9 +234,11 @@ const looks = {
   docker: ['container', '#38bdf8'], wsl: ['boxes', '#a78bfa'], share: ['users', '#38bdf8'], stop: ['power', '#38bdf8'], wake: ['power', '#38bdf8'], remove: ['boxes', '#ff6b6b'], files: ['file-x', '#ff6b6b'],
 }
 const nodes = new Map()
+let laid = null // the steps as they are drawn
 
 /** The steps to draw: those of the run, or the plan with the state the installation is in. */
 function steps() {
+  if (run && !run.end && !run.steps.size && laid) return laid // the plan is about to be told: until then the drawing stays
   if (run && run.action !== 'uninstall' && run.steps.size && !(run.end && !run.end.problem)) return [...run.steps.values()]
   if (run?.action === 'uninstall' && !run.end) return [...run.steps.values()]
   if (['install', 'upgrade'].includes(run?.action) && run.end) return [...run.steps.values()]
@@ -267,7 +273,7 @@ function place(list, width, height) {
     const full = Math.max(height, tall * step + 40)
     for (let c = 0; c < cols; c++) {
       const here = list.filter((s) => col.get(s.id) === c)
-      here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H, tight: w < 115 }))
+      here.forEach((s, i) => spots.set(s.id, { x: left + c * (w + gap), y: full / 2 + (i - (here.length - 1) / 2) * step - H / 2, w, h: H, gap, tight: w < 115 }))
     }
     // beside the storage it reads: in the middle, the edges of others would seem to end there
     if (spots.has('clickhouse') && spots.has('storage')) spots.get('clickhouse').y = spots.get('storage').y
@@ -290,6 +296,8 @@ function drawCanvas() {
   const narrow = matchMedia('(max-width: 900px)').matches
   const { spots, height, across } = place(list, box.clientWidth, narrow ? 0 : box.clientHeight)
   box.style.minHeight = narrow ? `${height}px` : ''
+  laid = list
+  const after = flow({ root: $('edges'), nodes, list, spots, across, edges: (at) => drawEdges(list, at, across, box.clientWidth, height) }, S.running)
   for (const [id, el] of nodes) if (!spots.has(id)) { el.remove(); nodes.delete(id) }
   for (const s of list) {
     let el = nodes.get(s.id)
@@ -299,7 +307,7 @@ function drawCanvas() {
         h('div.head', {}, name ? icon(name) : mark(), h('span'), h('b.state-box')), h('div.body'), h('div.line', {}, h('i')))
       el.style.setProperty('--kind', kind)
       nodes.set(s.id, el)
-      box.append(el)
+      box.insertBefore(el, list.slice(list.indexOf(s) + 1).map((x) => nodes.get(x.id)).find(Boolean) ?? null) // the Tab key goes as the flow does
     }
     const p = spots.get(s.id)
     const at = `translate(${Math.round(p.x)}px, ${Math.round(p.y)}px)`
@@ -320,7 +328,7 @@ function drawCanvas() {
     line.hidden = !(s.state === 'running' && s.total)
     line.firstChild.style.transform = `scaleX(${s.total ? s.current / s.total : 0})`
   }
-  drawEdges(list, spots, across, box.clientWidth, height)
+  after()
 }
 
 function says(s) {
@@ -352,8 +360,8 @@ function drawEdges(list, spots, across, width, height) {
     if (across) {
       const x1 = a.x + a.w, y1 = a.y + a.h / 2, x2 = b.x, y2 = b.y + b.h / 2
       // an edge that skips a column stays on its own row until it is past the nodes there
-      const past = Math.max(x1, ...[...spots.values()].map((p) => p.x + p.w).filter((x) => x < x2 - 1))
-      const m = (x2 - past) / 2
+      const past = Math.max(x1, x2 - b.gap)
+      const m = Math.max(0, x2 - past) / 2
       d = `M${x1} ${y1}H${past}C${past + m} ${y1} ${x2 - m} ${y2} ${x2} ${y2}`
     } else {
       const x = (a.branch ? a.x - 34 : a.x) + 15, y1 = a.y + a.h, y2 = b.y
@@ -389,21 +397,23 @@ function active(list) {
   return list.find((s) => s.state === 'failed') ?? running.find((s) => s.unit === 'bytes') ?? running[0] ?? null
 }
 function caption() {
-  const id = over ?? picked ?? (run && !run.end ? active(steps())?.id : null)
+  const id = over ?? picked ?? (run && !run.end ? active([...run.steps.values()])?.id : null)
   const known = id && S.text[`about.${id}`]
   $('caption').textContent = known ? t(`about.${id}`, { version: S.version }) : view() === 'setup' ? t('ui.tagline', { version: S.version }) : ''
 }
 
 // ── the log ──
 let logOpen = false
+let sheet = null // its lines: beside them there may be a picture of them, closing
 function drawLog() {
   const box = $('log')
   box.hidden = !run
   if (!run) return
   if (!box.firstChild) {
-    box.append(h('button', { type: 'button', onclick: () => { logOpen = !logOpen; drawLog() } }, icon('terminal'), h('b'), h('code'), icon('chevron-up')), h('pre', { tabIndex: 0 }))
+    sheet = h('pre', { tabIndex: 0 })
+    box.append(h('button', { type: 'button', onclick: () => rise(box, sheet, () => { logOpen = !logOpen; room(); render() }) }, icon('terminal'), h('b'), h('code'), icon('chevron-up')), sheet)
   }
-  const [button, pre] = box.children
+  const button = box.firstChild, pre = sheet
   box.className = `log${logOpen ? ' open' : ''}`
   button.setAttribute('aria-expanded', logOpen)
   button.querySelector('b').textContent = t('ui.log')
@@ -419,6 +429,7 @@ function drawLog() {
 
 // ── the panel ──
 let shown = '' // the view on the screen: it is built again only when it changes
+let inner = false // and it is one that is gone into, and come back from
 let tick = null
 
 /** Tabularia answers, and what is left goes on without us: until the page says that it is over. */
@@ -448,16 +459,21 @@ function view() {
 }
 
 function drawPanel() {
+  if (run?.end) run.well ??= ['install', 'upgrade'].includes(run.action) && !run.end.problem && live(run.end) // what is drawn at the end is for who saw it come
   const v = view(), id = `${v}/${S.lang}/${run?.at ?? ''}/${(S.problem ?? undocked())?.code}/${fell?.code}/${opened}/${byHand}/${S.needs?.map((n) => n.id)}/${v === 'setup' || v === 'add' ? '' : S.status.phase + (S.status.version ?? '') + (S.status.samples ?? '')}/${(v !== 'working' || onlySamples()) && keys?.password}/${onlySamples()}/${JSON.stringify(S.status.shared)}/${way?.action}${way?.seen}`
   const box = $('panel')
   if (id !== shown) {
-    const same = shown.split('/')[0] === v, at = document.activeElement
+    const before = shown.split('/')[0], same = before === v, at = document.activeElement
+    const deep = ['add', 'copies'].includes(v) || (v === 'docker' && (opened || byHand)), way = !before || ['working', 'lost'].includes(v) ? 0 : deep - inner
+    const still = way && before !== 'working' ? !pressed() : same // gone there with the keyboard, one is there
+    inner = deep
     const here = at?.tagName === 'H1' || (!same && (!at || at === document.body || box.contains(at)))
     shown = id
-    box.classList.toggle('still', same)
     tick = null
     box.replaceChildren(...views[v]().filter(Boolean))
     if (!same) box.scrollTop = 0
+    if (!still) arrive([...box.children], way)
+    if (v === 'ready' && run?.well) { run.well = false; if (S.status.phase === 'running') crown(box) }
     if (here) (box.querySelector('[autofocus]') ?? box.querySelector('h1')).focus({ preventScroll: true }) // who uses the keyboard goes on from here
   }
   tick?.()
@@ -475,7 +491,7 @@ function copy(what, text) {
     draw('check', t('ui.copied'))
     setTimeout(draw, 1400, 'copy', word)
   } })
-  const draw = (name, word) => { b.replaceChildren(icon(name), text ? word : ''); b.setAttribute('aria-label', word) }
+  const draw = (name, word) => { b.replaceChildren(icon(name), text ? word : ''); b.setAttribute('aria-label', word); turned(b, name === 'check') }
   draw('copy', word)
   return b
 }
@@ -522,7 +538,7 @@ function samples(changed) {
   const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' }), about = h('div.hint', { id: 'size-hint', 'aria-live': 'polite' }), advice = h('div.advice', { role: 'status', hidden: true })
   const set = (id) => { answers.samples = id; tell(); changed(); render() }
   const much = h('fieldset.field', {}, h('legend', {}, t('ui.samples_much')), track('size', S.sizes.map((s) => [s.id, t(`size.${s.id}`)]), size, (id) => { size = id; set(id) }, about.id), about, advice)
-  const tell = () => {
+  const tell = () => unfold([hint, much, about, advice], () => {
     const s = S.sizes.find((x) => x.id === size), none = answers.samples === 'none'
     hint.textContent = none ? t('size.none_about') : t('ui.samples_about', { time: t(`size.${size}_time`) })
     much.hidden = none
@@ -533,7 +549,7 @@ function samples(changed) {
     advice.replaceChildren(...(heavy ? [icon('triangle-alert'), h('div', {}, h('b', {}, title(heavy)), h('p', {}, remedy(heavy)))] : []))
     about.className = `hint${wrong ? ' bad' : ''}`
     about.textContent = wrong ? whole(wrong) : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
-  }
+  })
   tell()
   const want = track('samples', [['yes', t('ui.samples_yes')], ['none', t('ui.samples_no')]], answers.samples === 'none' ? 'none' : 'yes', (id) => set(id === 'none' ? id : size), hint.id)
   return { want: h('fieldset.field', {}, h('legend', {}, t('ui.samples')), want, hint), much, tell }
@@ -575,7 +591,7 @@ function parts(adding, changed) {
       note.hidden = !note.textContent
       box.querySelector(`#${id}`)?.setAttribute('aria-invalid', !!p)
     }
-    marks.set(key, { say, focus: () => { const el = box.querySelector(`#${id}`) ?? box.querySelector(`[name="${id}"]`); const d = el?.closest('details'); if (d) d.open = true; el?.focus() } })
+    marks.set(key, { say, focus: () => { const el = box.querySelector(`#${id}`) ?? box.querySelector(`[name="${id}"]`); const d = el?.closest('details'); if (d) { cut(d); d.open = true } el?.focus() } })
     note.hidden = !note.textContent
     if (q.kind === 'yes') {
       return h('div.field', {}, h('label.tick', {}, h('input', { type: 'checkbox', id, checked: a[q.id] === 'true', onchange: (e) => { a[q.id] = String(e.target.checked) } }), name), note)
@@ -583,7 +599,7 @@ function parts(adding, changed) {
     if (q.kind === 'choice') {
       const here = q.id === 'where' && ['clickhouse', 'servers'].includes(c.id) && { code: 'clickhouse_here' } // it can be done, and it is better known before
       const advice = here && h('div.advice', { role: 'status', hidden: a.where !== 'cluster' }, icon('triangle-alert'), h('div', {}, h('b', {}, title(here)), h('p', {}, remedy(here))))
-      const row = track(id, q.choices.map((v) => [v, own(`${q.id}.${v}`)]), a[q.id], (v) => { a[q.id] = v; if (advice) advice.hidden = v !== 'cluster'; say(null); redraw(); changed(); render() }, note.id)
+      const row = track(id, q.choices.map((v) => [v, own(`${q.id}.${v}`)]), a[q.id], (v) => { a[q.id] = v; unfold([note, advice], () => { if (advice) advice.hidden = v !== 'cluster'; say(null) }); redraw(); changed(); render() }, note.id)
       return h('fieldset.field', {}, h('legend', {}, name), row, note, advice)
     }
     const secret = q.kind === 'secret'
@@ -598,7 +614,7 @@ function parts(adding, changed) {
     const free = (q) => !q.only, lead = c.fields.filter((q) => free(q) && !q.extra)
     const draw = () => {
       const more = c.fields.filter((q) => !free(q) && !q.extra && asked(q, a)), few = c.fields.filter((q) => q.extra && asked(q, a))
-      rest.replaceChildren(...more.map((q) => question(c, i, q, draw)), ...(few.length ? [h('details', {}, h('summary', {}, t('ui.extras_detail')), ...few.map((q) => question(c, i, q, draw)))] : []))
+      unfold(rest, () => rest.replaceChildren(...more.map((q) => question(c, i, q, draw)), ...(few.length ? [h('details', {}, h('summary', {}, t('ui.extras_detail')), ...few.map((q) => question(c, i, q, draw)))] : [])))
     }
     draw()
     // a question that hangs on a choice stands under it, before the others
@@ -616,17 +632,21 @@ function parts(adding, changed) {
     const tick = h('input', { type: 'checkbox', id: `part-${c.id}`, checked: on, 'aria-describedby': `part-${c.id}-about`, onchange: () => {
       if (tick.checked) mine[c.id] = [c.has ? { ...c.has } : empty(c)]
       else { delete mine[c.id]; if (c.id === 'clickhouse' && !there('clickhouse')) delete mine.servers }
-      drawPart(c)
-      if (c.id === 'clickhouse' && rows.has('servers')) drawPart(offered.find((x) => x.id === 'servers'))
+      unfold([row, c.id === 'clickhouse' && rows.get('servers')], () => {
+        drawPart(c)
+        if (c.id === 'clickhouse' && rows.has('servers')) drawPart(offered.find((x) => x.id === 'servers'))
+      })
       box.querySelector(`#part-${c.id}`).focus()
       changed(); render()
     } })
+    const one = (i) => () => [...row.children].filter((k) => k.className === 'one' && !('ghost' in k.dataset))[i] // now: they are made again each time
     const list = on ? mine[c.id].map((_, i) => {
-      const less = c.many && mine[c.id].length > 1 && h('button.quiet', { type: 'button', onclick: () => { mine[c.id].splice(i, 1); drawPart(c); changed(); render() } }, icon('trash-2'), t('ui.server_less'))
-      return h('div.one', {}, questions(c, i), less)
+      const less = c.many && mine[c.id].length > 1 && h('button.quiet', { type: 'button', onclick: () => { unfold(it, () => { mine[c.id].splice(i, 1); drawPart(c) }); changed(); render() } }, icon('trash-2'), t('ui.server_less'))
+      const it = h('div.one', {}, questions(c, i), less)
+      return it
     }) : []
     const left = c.many - (S.options.extras?.[c.id]?.length ?? 0) - (mine[c.id]?.length ?? 0)
-    const plus = on && c.many && left > 0 && h('button.quiet', { type: 'button', onclick: () => { mine[c.id].push(empty(c)); drawPart(c); changed(); render(); box.querySelector(`#x-${c.id}-${mine[c.id].length - 1}-name`)?.focus() } }, icon('plus'), t('ui.server_more'))
+    const plus = on && c.many && left > 0 && h('button.quiet', { type: 'button', onclick: () => { const n = mine[c.id].length; unfold(one(n), () => { mine[c.id].push(empty(c)); drawPart(c); box.querySelector(`#x-${c.id}-${n}-name`)?.focus({ preventScroll: pressed() }) }); changed(); render() } }, icon('plus'), t('ui.server_more'))
     row.className = `part${on ? ' on' : ''}`
     row.replaceChildren(h('label.want', {}, tick, icon(looks[c.id][0]), h('b', {}, t(`extra.${c.id}`), adding && connected(c.id) && h('em', {}, t('ui.extras_there'))), h('small', { id: `part-${c.id}-about` }, t(`extra.${c.id}.${c.has ? 'there' : 'about'}`))), wrong, ...list, plus || '')
   }
@@ -724,12 +744,13 @@ function connection(on) {
   theirs.append(file('certificate'), file('key'), field('address', { type: 'text', value: d.address, autocomplete: 'off', spellcheck: false, oninput: (e) => { secure = Object.assign(d, { address: e.target.value }); marks.address(null) } }))
   more.append(own, theirs)
   const moves = h('p.small', {})
-  const draw = () => { moves.textContent = t(!d.on && kind !== 'off' ? 'ui.https_back' : 'ui.https_moves'); more.hidden = !d.on; theirs.hidden = !d.company; hint.textContent = t(!d.on ? 'ui.https_off_about' : d.company ? 'ui.https_company_about' : 'ui.https_on_about') }
+  const draw = () => unfold([hint, more, theirs, moves], () => { moves.textContent = t(!d.on && kind !== 'off' ? 'ui.https_back' : 'ui.https_moves'); more.hidden = !d.on; theirs.hidden = !d.company; hint.textContent = t(!d.on ? 'ui.https_off_about' : d.company ? 'ui.https_company_about' : 'ui.https_on_about') })
   draw()
   async function apply() {
     const how = d.on && d.company ? { kind: 'company', certificate: d.certificate, key: d.key, address: d.address } : { kind: d.on ? 'on' : 'off' }
     const r = await act('share', { https: how }), p = r.data?.https
     if (!p) return
+    cut(box)
     box.open = choosing = true
     marks[{ https_key: 'key', https_no_key: 'key', https_locked: 'key', https_address: 'address', https_which: 'address' }[p.code] ?? 'certificate'](p)
   }
@@ -805,13 +826,16 @@ const views = {
       h('section', {}, h('h2', {}, t('ui.extras')), h('p.small', {}, t('ui.extras_about')), optionals.el),
       h('section', {}, h('h2', {}, t('ui.command')), h('div.cmd', {}, cmd, copy(() => cmd.textContent))),
       h('section', {}, h('h2', {}, t('ui.checks_title')), found), company())
+    const reveal = () => { cut(extra); extra.open = true }
     const stuck = () => checks?.some((c) => c.level === 'fail' && c.id !== 'port')
     tick = () => {
       const was = list.dataset.of, is = checks ? JSON.stringify(checks) + S.lang : ''
       if (was !== is) {
-        list.dataset.of = is; list.replaceChildren(checksList()); data.tell(); optionals.tell()
+        const swap = () => list.replaceChildren(checksList())
+        list.dataset.of = is; if (was === undefined) swap(); else checked(list, was === '', swap) // in a panel just made they are there already
+        data.tell(); optionals.tell()
         found.textContent = (checks ?? []).map((c) => say(c.found)).join(' · ')
-        if (checks?.some((c) => c.level === 'fail' && c.id === 'port')) extra.open = true // where it is changed
+        if (checks?.some((c) => c.level === 'fail' && c.id === 'port')) reveal() // where it is changed
       }
       go.textContent = stuck() ? t('ui.recheck') : t('ui.install')
     }
@@ -819,11 +843,13 @@ const views = {
       e.preventDefault()
       if (stuck()) return look()
       go.disabled = true
+      const from = pressed() && go.getBoundingClientRect() // the form is gone once it has begun
       const r = await act('install', { email: answers.email, password: answers.password, port: Number(answers.port) || 0, samples: answers.samples, extras: answers.extras })
       go.disabled = false
+      if (r.ok && from) send(from)
       if (r.status === 422) {
         for (const [id, x] of Object.entries(f)) x.wrong(r.data[id])
-        if (optionals.wrong(r.data) || r.data.port) extra.open = true
+        if (optionals.wrong(r.data) || r.data.port) reveal()
         Object.entries(f).find(([id]) => r.data[id])?.[1].input.focus()
       }
     } }, f.email.el, f.password.el, data.want, extra, h('div.go', {}, go), button('quiet.wide', 'archive', t('ui.from_have'), start))
@@ -860,8 +886,7 @@ const views = {
     const go = button('primary.wide', null, t('ui.from_go'), async () => { go.disabled = true; await act('install', { from }); go.disabled = !from; if (document.activeElement === document.body) go.focus() }) // disabled, it had lost it
     const tell = () => {
       const bucket = all().find((c) => c.file === from)?.bucket
-      outside.hidden = !bucket
-      outside.textContent = bucket ? t('ui.from_outside', { bucket }) : ''
+      unfold(outside, () => { outside.hidden = !bucket; outside.textContent = bucket ? t('ui.from_outside', { bucket }) : '' })
       go.disabled = !from
       cmd.textContent = `${S.program} install --from "${from || 'FILE'}"${flags()}`
     }
@@ -894,7 +919,8 @@ const views = {
     const bits = 32 * 7
     let cells = null
     tick = () => {
-      const list = steps(), s = active(list) ?? list.findLast((x) => x.state !== 'waiting') // over, and how things are now is being asked
+      // of the run, not of the drawing: before its plan and after its end that one tells of the installation
+      const list = [...run.steps.values()], s = active(list) ?? list.findLast((x) => x.state !== 'waiting') // over, and how things are now is being asked
       if (!s) return
       if (top.dataset.of !== s.id) {
         top.dataset.of = s.id
@@ -905,6 +931,7 @@ const views = {
       // how long it takes is what one asks oneself; what each step is stands under the drawing
       lead.textContent = onlySamples() ? t('ui.samples_wait') : run.action === 'install' && !run.wasThere ? t('ui.usual') : run.action === 'start' ? t('ui.usual_start') : S.text[`about.${s.id}`] ? t(`about.${s.id}`, { version: S.version }) : ''
       const bytes = s.unit === 'bytes', counts = s.total > 0 && (bytes || s.id === 'samples')
+      const came = counts && field.hidden
       field.hidden = figures.hidden = !counts
       if (counts) {
         if (!cells) {
@@ -923,8 +950,9 @@ const views = {
         cells.forEach((c, i) => c.classList.toggle('in', Math.floor(i / 32) + (i % 32) * 7 < n))
         field.setAttribute('aria-valuenow', Math.round((s.current / s.total) * 100))
         figures.firstChild.textContent = t('ui.of', bytes ? { current: mb(s.current), total: `${mb(s.total)} MB` } : { current: count(s.current), total: count(s.total) })
-        const spent = s.seen - s.since, came = s.current - s.from
-        figures.lastChild.textContent = s.unit !== 'items' && spent > 6e3 && came > 0 && s.current < s.total ? t('ui.left', { time: about(((s.total - s.current) / came) * spent) }) : ''
+        const spent = s.seen - s.since, got = s.current - s.from
+        figures.lastChild.textContent = s.unit !== 'items' && spent > 6e3 && got > 0 && s.current < s.total ? t('ui.left', { time: about(((s.total - s.current) / got) * spent) }) : ''
+        if (came) arrive([field, figures])
       }
       const going = list.filter((x) => x.state === 'running')
       const told = (x) => (x.total && x.unit !== 'bytes' && !(x === s && counts) ? `${t('ui.of', { current: count(x.current), total: count(x.total) })} · ${say(x.note)}` : say(x.note))
@@ -1038,7 +1066,7 @@ function halt(look) {
   const b = button(look, 'power', t('ui.stop'), (e) => {
     if (e.detail > 1) return // a double click has not read the question
     if (!note.hidden) return act('stop')
-    note.hidden = false
+    unfold(note, () => { note.hidden = false })
     b.lastChild.textContent = t('ui.stop_sure')
   })
   return [b, note]
@@ -1085,12 +1113,11 @@ const company = () => h('div.foot', {}, help(), h('p.small', {}, t('ui.company')
 function removal() {
   const name = S.options.name
   const box = h('div')
-  const closed = () => box.replaceChildren(button('quiet.danger', 'trash-2', t('ui.uninstall'), open))
+  const closed = () => unfold(box, () => box.replaceChildren(button('quiet.danger', 'trash-2', t('ui.uninstall'), open)))
   const open = () => {
     const go = h('button.danger', { type: 'button', disabled: true, onclick: () => act('uninstall', { name }) }, t('ui.remove_all'))
     const input = h('input', { id: 'sure', autocomplete: 'off', spellcheck: false, oninput: () => { go.disabled = input.value.trim().toLowerCase() !== name }, onkeydown: (e) => { if (e.key === 'Enter' && !go.disabled) go.click(); if (e.key === 'Escape') { closed(); box.firstChild.focus() } } })
-    box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure')), ['running', 'stopped'].includes(S.status.phase) && h('p', {}, t('ui.uninstall_save')), S.status.phase === 'running' && button('plain', 'archive', t('ui.save'), () => act('save')), S.options.extras?.storage && h('p', {}, t('ui.uninstall_storage', { bucket: S.options.extras.storage[0].bucket })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go)))
-    input.focus()
+    unfold(box, () => { box.replaceChildren(h('div.sure', {}, h('p', {}, t('ui.uninstall_sure')), ['running', 'stopped'].includes(S.status.phase) && h('p', {}, t('ui.uninstall_save')), S.status.phase === 'running' && button('plain', 'archive', t('ui.save'), () => act('save')), S.options.extras?.storage && h('p', {}, t('ui.uninstall_storage', { bucket: S.options.extras.storage[0].bucket })), h('div.field', {}, h('label', { htmlFor: 'sure' }, t('ui.uninstall_type', { name })), input), h('div.row', {}, button('plain', null, t('ui.keep'), closed), go))); input.focus({ preventScroll: pressed() }) })
   }
   closed()
   return box
@@ -1131,6 +1158,7 @@ function render() {
 
 theme(localStorage.theme ?? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'))
 new ResizeObserver(later).observe($('stage'))
+folds($('panel'))
 setInterval(() => { if (run && !run.end && !lost) later() }, 1000)
 await refresh()
 if (S) {

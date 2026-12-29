@@ -7,8 +7,9 @@ import { pathToFileURL } from 'node:url'
 
 const state = JSON.parse(fs.readFileSync(0, 'utf8')), T = state.text
 const dir = process.argv[2] // each story has a copy of the script: it begins when it is read
-fs.copyFileSync('web/icons.js', `${dir}/icons.mjs`)
-fs.writeFileSync(`${dir}/app.mjs`, fs.readFileSync('web/app.js', 'utf8').replace("'/icons.js'", "'./icons.mjs'"))
+for (const name of fs.readdirSync('web').filter((f) => f.endsWith('.js'))) {
+  fs.writeFileSync(`${dir}/${name.replace(/js$/, 'mjs')}`, fs.readFileSync(`web/${name}`, 'utf8').replace(/from '\/([\w-]+)\.js'/g, "from './$1.mjs'"))
+}
 let copies = 0
 
 class El {
@@ -23,6 +24,7 @@ class El {
   set textContent(s) { if (this.tag === '#text') this.text = String(s); else this.replaceChildren(String(s)) }
   get classList() { return { add: (c) => { this.className += ` ${c}` }, toggle() {} } }
   append(...kids) { for (const k of kids) { const e = k instanceof El ? k : new El('#text', String(k)); e.remove(); e.parent = this; this.childNodes.push(e) } }
+  insertBefore(e, k) { this.append(e); if (k) { this.childNodes.pop(); this.childNodes.splice(this.childNodes.indexOf(k), 0, e) } }
   replaceChildren(...kids) { for (const k of this.childNodes) k.parent = null; this.childNodes = []; this.append(...kids) }
   replaceWith(k) { this.parent.childNodes.splice(this.parent.childNodes.indexOf(this), 1, k); k.parent = this.parent; this.parent = null }
   remove() { if (this.parent) this.parent.childNodes = this.parent.childNodes.filter((k) => k !== this); this.parent = null }
@@ -153,6 +155,34 @@ const stories = {
       await p.find('form').do('submit')
       assert.deepEqual(p.server.posted.at(-1)[1].extras, { clickhouse: [{ where: 'cluster', memory: '9' }] })
     }
+  },
+  async 'the questions come and go at once with what they hang on, and the answers stay with theirs'() {
+    const p = await open({})
+    p.find('.more').open = true
+    const tick = async (id, on) => { p.find(id).checked = on; await p.find(id).do('change') }
+    await tick('#part-clickhouse', true)
+    await p.find('#x-clickhouse-0-where-external').do('change')
+    assert(p.find('#x-clickhouse-0-host') && p.find('#part-servers'), p.panel.seen)
+    await p.find('#x-clickhouse-0-where-cluster').do('change')
+    assert(!p.find('#x-clickhouse-0-host'), p.panel.seen)
+    await tick('#part-servers', true)
+    await p.button(T['ui.server_more']).do('click')
+    assert.equal(document.activeElement.id, 'x-servers-1-name')
+    for (const [i, name] of ['one', 'two'].entries()) { p.find(`#x-servers-${i}-name`).value = name; await p.find(`#x-servers-${i}-name`).do('input') }
+    await p.button(T['ui.server_less']).do('click') // the first of the two
+    assert(p.find('#x-servers-0-name').value === 'two' && !p.find('#x-servers-1-name') && !p.button(T['ui.server_less']), p.panel.seen)
+    await tick('#part-clickhouse', false)
+    assert(!p.find('#x-clickhouse-0-memory') && !p.find('#x-servers-0-name') && !p.sees(T['extra.servers']), p.panel.seen)
+  },
+  async 'into a screen and back, the form is as it was left'() {
+    const p = await open({})
+    p.find('#email').value = 'ada@example.com'
+    await p.find('#email').do('input')
+    p.find('.more').open = true
+    await p.find('.more').do('toggle')
+    await p.button(T['ui.from_have']).do('click')
+    await p.button(T['ui.extras_back']).do('click')
+    assert(p.find('#email').value === 'ada@example.com' && p.find('.more').open && p.sees(T['ui.port']), p.panel.seen)
   },
   async 'without Docker nothing is asked, and the page goes on by itself'() {
     const p = await open(lacking(windows))
@@ -438,6 +468,7 @@ const stories = {
     await p.find('#sure').do('input')
     assert(!p.button(T['ui.remove_all']).disabled)
     await p.button(T['ui.remove_all']).do('click')
+    assert.equal(p.find('h1').textContent, '') // what is done is not told yet, and it is not what is still drawn
     Object.assign(p.server, { status: { phase: 'absent' } })
     await p.tell({ ...plan, steps: [{ id: 'remove' }] }, { kind: 'start', step: 'remove' }, { kind: 'done', step: 'remove', msg: { key: 'done.removed' } }, { kind: 'finish' })
     assert(p.sees(T['ui.removed']) && p.sees(T['ui.removed_next']) && !p.find('#email'), p.panel.seen)
@@ -579,6 +610,50 @@ const stories = {
       await p.button(T['ui.again']).do('click')
       assert.equal(p.server.posted.at(-1)[1].from, '/c/a.tabularia')
     }
+  },
+  async 'what is told again after a reload moves nothing, what happens now does'() {
+    const moved = []
+    El.prototype.animate = function () { if (this.className.startsWith('node ')) moved.push(this.className); return {} }
+    try {
+      const at = new Date(Date.now() - 5000).toISOString(), p = await open({ state: { running: true, action: 'install' } })
+      await p.tell({ ...plan, at }, { kind: 'start', step: 'checks', at }, { kind: 'failed', step: 'checks', problem: { code: 'unexpected' }, at })
+      assert.deepEqual(moved, [])
+      await p.tell({ kind: 'failed', step: 'images', problem: { code: 'unexpected' } })
+      assert.equal(moved.length, 1)
+      assert(moved[0].startsWith('node failed'), 'the state is there before the motion')
+    } finally { delete El.prototype.animate }
+  },
+  async 'what ended before the page was opened is not feasted'() {
+    El.prototype.animate = () => ({})
+    try {
+      const at = new Date(Date.now() - 5000).toISOString(), p = await open({ state: { running: true, action: 'install' } })
+      p.server.status = { ...running, samples: 'ready' }
+      await p.tell({ ...plan, at }, { kind: 'start', step: 'open', at }, { kind: 'done', step: 'open', msg: { key: 'done.open' }, at }, { kind: 'finish', at })
+      assert(p.sees(T['ui.installed_in']) && !p.find('.sweep') && !document.getElementById('canvas').querySelector('.glow'), p.panel.seen)
+    } finally { delete El.prototype.animate }
+  },
+  async 'the log opens and closes, also while it is being written'() {
+    const p = await open({ state: { running: true, action: 'install' } }), log = document.getElementById('log')
+    await p.tell(plan, { kind: 'start', step: 'images' }, { kind: 'log', step: 'images', line: 'pulling one' })
+    const is = () => [log.firstChild.attrs['aria-expanded'], log.querySelector('pre').hidden]
+    assert.deepEqual(is(), ['false', true])
+    await log.firstChild.do('click')
+    await p.tell({ kind: 'log', step: 'images', line: 'pulling two' })
+    assert(log.seen.includes('pulling one') && log.seen.includes('pulling two'), log.seen)
+    assert.deepEqual(is(), ['true', false])
+    await log.firstChild.do('click')
+    assert.deepEqual(is(), ['false', true])
+  },
+  async 'between the order and its plan the drawing stays as it was chosen'() {
+    const p = await open({}), drawn = () => [...document.getElementById('canvas').children].filter((k) => k.className.startsWith('node ')).length
+    p.find('#part-clickhouse').checked = true
+    await p.find('#part-clickhouse').do('change')
+    const chosen = drawn(), order = state.plan.map((s) => T[`step.${s.id}`])
+    const names = [...document.getElementById('canvas').children].filter((k) => k.className.startsWith('node ')).map((k) => order.findIndex((name) => k.textContent.startsWith(name)))
+    assert.deepEqual(names, names.toSorted((a, b) => a - b), 'the keyboard goes through them as the flow does')
+    await p.find('form').do('submit')
+    assert(p.server.posted.length && !p.find('#email'), p.panel.seen)
+    assert.equal(drawn(), chosen)
   },
 }
 const { log } = console
