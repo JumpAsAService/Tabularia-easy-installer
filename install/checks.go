@@ -2,9 +2,11 @@ package install
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/JumpAsAService/Tabularia-easy-installer/engine"
@@ -27,6 +29,7 @@ type Check struct {
 	Level   Level           `json:"level"`
 	Found   engine.Msg      `json:"found"`             // what is there
 	Problem *engine.Problem `json:"problem,omitempty"` // when it is not fine
+	Size    string          `json:"size,omitempty"`    // of «samples»: the one advised here
 }
 
 // The needs, in numbers. Measured on a finished installation with nothing running in it:
@@ -56,15 +59,12 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	// what an installation needed to be made it may not need to go on: the images and the
 	// room they take are there, most likely, and what is really missing will say so
 	there := mine && st.Making == 0 && !o.Upgrade
-	size, needDisk, wantDisk, freeMem := o.size(), int64(needDisk), int64(wantDisk), int64(freeMem)
+	needDisk, wantDisk, freeMem := int64(needDisk), int64(wantDisk), int64(freeMem)
 	if o.Upgrade { // the new programs only: the rest is there, and running
-		size, needDisk, wantDisk, freeMem = Size{}, 4*gb, 6*gb, gb
+		needDisk, wantDisk, freeMem = 4*gb, 6*gb, gb
 	}
 	if there { // so only what is new counts
 		needDisk, wantDisk = gb, 4*gb
-		if o.Samples == st.Samples {
-			size = Size{}
-		}
 	}
 	has, _ := h.Extras()
 	for range o.Extras.made() - has.made() { // the ClickHouse servers to come
@@ -75,6 +75,20 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 	}
 	if c, err := os.Stat(o.From); err == nil { // what is in the copy goes there too
 		needDisk, wantDisk = needDisk+c.Size(), wantDisk+c.Size()
+	}
+	dir, worst := info.disk()
+	disk, known := freeDisk(dir)
+	room := int64(math.MaxInt64)
+	if known {
+		room = disk - wantDisk
+	}
+	best := advised(info.MemTotal, info.NCPU, room)
+	if o.Samples == AdvisedSamples {
+		o.Samples = best
+	}
+	size := o.size()
+	if o.Upgrade || there && o.Samples == st.Samples {
+		size = Size{}
 	}
 	out := []Check{{ID: "docker", Level: Fine, Found: engine.M("found.docker", "version", info.ServerVersion)}}
 	add := func(id string, l Level, found engine.Msg, p *engine.Problem) {
@@ -101,11 +115,11 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 		want = needMem
 		code = "no_memory"
 	}
-	free, known := availableMemory()
+	free, told := availableMemory()
 	switch {
 	case mem != Fine:
 		add("memory", mem, engine.M("found.memory", "bytes", info.MemTotal), engine.Fail(code, nil, "want", want))
-	case known && !info.desktop() && free < freeMem+size.Memory:
+	case told && !info.desktop() && free < freeMem+size.Memory:
 		add("memory", Warning, engine.M("found.memory_free", "bytes", info.MemTotal, "free", free),
 			engine.Fail("busy_memory", nil, "want", freeMem+size.Memory))
 	default:
@@ -122,16 +136,26 @@ func Checks(ctx context.Context, o Options, h Home) []Check {
 		}
 		add("clickhouse", l, engine.M("found.clickhouse", "bytes", all), engine.Fail("clickhouse_memory", nil, "most", most, "has", info.MemTotal))
 	}
-	if o.Samples == "massive" && size.ID != "" && o.Extras.Where() != Elsewhere {
-		add("samples", Warning, engine.M("found.samples_massive"), engine.Fail("samples_massive", nil))
+	if !o.Upgrade && (size.ID != "" || st == nil) {
+		l, found, p := Fine, engine.M("found.samples", "size", best), (*engine.Problem)(nil)
+		bears := advised(info.MemTotal, info.NCPU, math.MaxInt64) // the disk has a check of its own
+		switch at := func(id string) int { return slices.IndexFunc(Sizes, func(s Size) bool { return s.ID == id }) }; {
+		case size.ID == "massive":
+			if o.Extras.Where() != Elsewhere {
+				l, found, p = Warning, engine.M("found.samples_massive"), engine.Fail("samples_massive", nil, "size", best)
+			}
+		case size.ID != "" && at(size.ID) > at(bears):
+			l, p = Warning, engine.Fail("samples_heavy", nil, "size", bears, "has", info.MemTotal, "n", info.NCPU)
+		}
+		add("samples", l, found, p)
+		out[len(out)-1].Size = best
 	}
 
 	if !o.Upgrade && o.Extras.made() > has.made() { // it works, and is no faster than what is there
 		add("engine", Warning, engine.M("found.clickhouse_here"), engine.Fail("clickhouse_here", nil))
 	}
 
-	dir, worst := info.disk()
-	if disk, ok := freeDisk(dir); ok {
+	if known {
 		code := "little_disk"
 		if size.ID != "" && disk >= needDisk {
 			code = "little_disk_samples" // it is their size that does not fit

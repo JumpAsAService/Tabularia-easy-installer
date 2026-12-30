@@ -339,3 +339,31 @@ func TestAddReadsTheFile(t *testing.T) {
 		t.Errorf("with a file that misses an answer: %d", code)
 	}
 }
+
+// The form proposes the size that suits the computer, until the person moves from it.
+func TestTheFormTakesTheSizeAdvised(t *testing.T) {
+	said := func(size string) checkedMsg {
+		return checkedMsg{{ID: "samples", Level: install.Fine, Found: engine.M("found.samples", "size", size), Size: size}}
+	}
+	f := newForm(t.Context(), i18n.Load("en"), install.Options{Name: "form-test", Port: 18080}, "")
+	f.Update(said("robust"))
+	if got := f.options().Samples; got != "robust" {
+		t.Errorf("%s, not the one advised", got)
+	}
+	f.at = fSamples
+	if s := strings.Join(strings.Fields(ansi.Strip(f.draw(120))), " "); !strings.Contains(s, "advised for this computer") || !strings.Contains(s, "sample data advised: «Robust»") {
+		t.Errorf("it does not say so:\n%s", s)
+	}
+	f.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
+	f.Update(said("robust"))
+	if got := f.options().Samples; got != "medium" {
+		t.Errorf("%s, not the one chosen", got)
+	}
+	if s := strings.Join(strings.Fields(ansi.Strip(f.draw(120))), " "); !strings.Contains(s, "for this computer we advise «Robust»") {
+		t.Errorf("it does not say which one:\n%s", s)
+	}
+	f = newForm(t.Context(), i18n.Load("en"), install.Options{Name: "form-test", Port: 18080, Samples: "small"}, "")
+	if f.Update(said("robust")); f.options().Samples != "small" {
+		t.Error("the size asked for was changed")
+	}
+}

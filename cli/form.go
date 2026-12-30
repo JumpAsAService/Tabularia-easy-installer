@@ -37,7 +37,9 @@ type form struct {
 	opts    install.Options
 	fields  [fSamples]textinput.Model // the answers that are typed
 	touched [fSamples]bool
-	size    int   // of the sample data, in sizes
+	size    int  // of the sample data, in sizes
+	picked  bool // that size was chosen: until then it is the one advised
+	best    string
 	rows    []int // what is asked, in the order of the screen
 	extras  install.Extras
 	slot    int // what the row of the components stands on, in slots
@@ -75,7 +77,8 @@ func newForm(ctx context.Context, w words, o install.Options, h install.Home) *f
 	f.speak(w.Lang)
 	f.fields[fPort].SetValue(strconv.Itoa(o.Port))
 	f.fields[fPort].CharLimit = 5
-	// the small ones, unless something else is said: who looks at Tabularia needs something to see
+	// some, unless something else is said: who looks at Tabularia needs something to see
+	f.picked = o.Samples != ""
 	f.size = max(0, slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == cmp.Or(o.Samples, install.Sizes[0].ID) }))
 	f.dress()
 	return f
@@ -93,6 +96,7 @@ var sizes = append([]install.Size{{ID: install.NoSamples}}, install.Sizes...)
 
 // add asks only for components, for an installation that has these already.
 func (f *form) add(stored install.Extras) *form {
+	f.picked = true
 	f.adding, f.stored, f.has = true, stored, map[string]bool{}
 	for id, list := range stored {
 		f.has[id] = len(list) > 0
@@ -119,6 +123,9 @@ func dress(t *textinput.Model, p palette) {
 func (f *form) look() tea.Cmd {
 	f.looking = true
 	o := f.options()
+	if !f.picked {
+		o.Samples = install.AdvisedSamples
+	}
 	return func() tea.Msg { return checkedMsg(install.Checks(f.ctx, o, f.home)) }
 }
 
@@ -134,6 +141,17 @@ func (f *form) options() install.Options {
 	o.Samples = sizes[f.size].ID
 	o.Extras = f.extras
 	return o
+}
+
+// advised takes from the checks the size of the sample data that suits this computer.
+func (f *form) advised() {
+	for _, c := range f.checks {
+		if i := slices.IndexFunc(sizes, func(s install.Size) bool { return s.ID == c.Size }); i >= 0 {
+			if f.best = c.Size; !f.picked {
+				f.size = i
+			}
+		}
+	}
 }
 
 func (f *form) problem(i int) *engine.Problem {
@@ -191,6 +209,7 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return f, frame()
 	case checkedMsg:
 		f.looking, f.checks = false, msg
+		f.advised()
 		return f, nil
 	case tea.KeyPressMsg:
 		switch msg.String() {
@@ -216,7 +235,7 @@ func (f *form) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if f.at == fSamples {
 				if to := f.size + step; to >= 0 && to < len(sizes) {
-					f.size = to
+					f.size, f.picked = to, true
 					return f, f.look() // each size wants its own disk and memory
 				}
 				return f, nil
@@ -427,6 +446,11 @@ func (f *form) sizeAbout(width int) string {
 		text := f.w.T("size.none_about")
 		if s.ID != install.NoSamples {
 			text = f.w.T("ui.samples_size", "orders", f.w.Count(s.Orders), "activities", f.w.Count(s.Activities), "time", f.w.T("size."+s.ID+"_time"), "disk", s.Disk)
+			if f.best == s.ID {
+				text += " · " + f.w.T("ui.samples_best")
+			} else if f.best != "" {
+				text += " · " + f.w.T("ui.samples_better", "size", f.best)
+			}
 		}
 		about = append(about, text)
 	}

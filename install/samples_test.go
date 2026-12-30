@@ -3,6 +3,7 @@ package install
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -138,5 +139,60 @@ func TestTheLogBecomesAStory(t *testing.T) {
 	}
 	if f := thingLine.FindStringSubmatch("[  50s] FAILED: Agent Leaderboard — FAILURE out of memory"); f[2] != "Agent Leaderboard" {
 		t.Errorf("the flow is called %q", f[2])
+	}
+}
+
+// The size advised follows the memory of Docker, the cores and the disk, and a billion rows
+// are never for a PC.
+func TestTheSizeAdvisedForAComputer(t *testing.T) {
+	for _, c := range []struct {
+		docker     int64
+		cpus       int
+		room       int64
+		want, says string
+	}{
+		{4 * gb, 4, 500 * gb, "small", "half of a computer of 8 GB"},
+		{8*gb - 300<<20, 8, 500 * gb, "medium", "8 GB, less what the kernel keeps"},
+		{16 * gb, 16, 500 * gb, "medium", "half of a computer of 32 GB"},
+		{24*gb - 600<<20, 16, 500 * gb, "robust", "24 GB of 32 given to Docker"},
+		{24 * gb, 4, 500 * gb, "medium", "few cores"},
+		{24 * gb, 16, 10 * gb, "medium", "a disk nearly full"},
+		{24 * gb, 16, -gb, "small", "no room at all: the check of the disk says it"},
+		{256 * gb, 64, 5000 * gb, "robust", "a server"},
+	} {
+		if got := advised(c.docker, c.cpus, c.room); got != c.want {
+			t.Errorf("%s: %s, not %s", c.says, got, c.want)
+		}
+	}
+	// what it was measured for: a run of the robust size wants 1.9 GB in each of two processes
+	if each := workerMemory(8, 19*gb) * 3 / 4 / 2; each < 19*gb/10 {
+		t.Errorf("a run has %d MB with the least memory robust is advised for", each>>20)
+	}
+}
+
+func TestTheChecksAdviseASize(t *testing.T) {
+	look := func(docker int64, samples string) Check {
+		pretend(t, by(fmt.Sprintf(`info) echo '{"NCPU":8,"MemTotal":%d,"ServerVersion":"29.0","DockerRootDir":"/","OSType":"linux"}';; context) echo unix:///nowhere.sock;; `, docker)))
+		o := opts()
+		o.Samples = samples
+		for _, c := range Checks(t.Context(), o, Home(t.TempDir())) {
+			if c.ID == "samples" {
+				return c
+			}
+		}
+		t.Fatal("nothing is said of the sample data")
+		return Check{}
+	}
+	for _, samples := range []string{"small", NoSamples, AdvisedSamples} {
+		if c := look(4*gb, samples); c.Level != Fine || c.Size != "small" {
+			t.Errorf("%s with 4 GB: %+v", samples, c)
+		}
+	}
+	if c := look(4*gb, "robust"); c.Level != Warning || c.Problem.Code != "samples_heavy" || c.Problem.Args["size"] != "small" {
+		t.Errorf("12 million orders with 4 GB: %+v", c)
+	}
+	o := opts()
+	if o.Samples = AdvisedSamples; o.Validate()["samples"] == nil {
+		t.Error("an installation is not told a size")
 	}
 }

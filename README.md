@@ -302,17 +302,19 @@ dump, with those that came during it. It has its final name only after it was re
 ## Sample data
 
 An invented pasta and bakery company, with its order system on PostgreSQL and its CRM on ClickHouse, and a folder
-`Sample` in Tabularia with tables, flows, reports and a dashboard. The page and the form propose the small one. With
-`--yes` there is none unless `--samples` asks for it:
+`Sample` in Tabularia with tables, flows, reports and a dashboard. The page and the form propose the largest size that
+suits the computer, and you can choose another; `tabularia-installer check` says which one it is. With `--yes` there is
+none unless `--samples` asks for it:
 
-| Size | Orders | CRM contacts | Time | Free disk, on top |
-|---|---|---|---|---|
-| `small` | 30,000 | 60,000 | about 3 minutes | 1 GB |
-| `medium` | 1 million | 2 million | about ten minutes | 4 GB |
-| `robust` | 12 million | 60 million | about an hour | 20 GB |
-| `massive` | 12 million | 1 billion | a couple of hours | 50 GB |
+| Size | Orders | CRM contacts | Time | Free disk, on top | Advised from |
+|---|---|---|---|---|---|
+| `small` | 30,000 | 60,000 | about 3 minutes | 1 GB | any computer |
+| `medium` | 1 million | 2 million | about ten minutes | 4 GB | 8 GB of memory for Docker, 4 cores |
+| `robust` | 12 million | 60 million | about an hour | 20 GB | 20 GB of memory for Docker, 8 cores |
+| `massive` | 12 million | 1 billion | a couple of hours | 50 GB | a server |
 
-`small` and `medium` are the sizes for a personal computer. For `massive` the installer advises a ClickHouse in the cloud
+The memory is Docker's: Docker Desktop has half of the computer's, unless you give it more. A size above the one advised
+does load, and its largest flows may stop for memory. For `massive` the installer advises a ClickHouse in the cloud
 or on a server, with a storage both can reach: here the rows are loaded, but a flow on a billion of them may stop for
 memory or last hours.
 

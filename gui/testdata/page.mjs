@@ -99,6 +99,21 @@ const stories = {
     const [path, order] = p.server.posted[0]
     assert.deepEqual([path, order.email, order.password, order.samples], ['/api/run', 'ada@example.com', '', 'small'])
   },
+  async 'the size of the sample data is the one advised, until another is chosen'() {
+    const check = (size) => [{ id: 'samples', level: 'ok', found: { key: 'found.samples', args: { size } }, size }]
+    const p = await open({ checks: check('robust') })
+    p.find('.more').open = true
+    assert(p.sees(T['size.robust_time']) && p.sees(T['ui.samples_best']) && p.find('#size-robust').checked, p.panel.seen)
+    await p.find('#size-medium').do('change')
+    assert(p.sees(T['ui.samples_better'].split('{')[0]) && !p.sees(T['ui.samples_best']), p.panel.seen)
+    p.find('#email').value = 'ada@example.com'
+    await p.find('#email').do('input')
+    await p.find('form').do('submit')
+    assert.equal(p.server.posted[0][1].samples, 'medium')
+    const q = await open({ checks: check('robust') })
+    await q.find('form').do('submit')
+    assert.equal(q.server.posted[0][1].samples, 'robust')
+  },
   async 'a port that is taken is changed under the advanced options'() {
     const p = await open({ checks: [{ id: 'port', level: 'fail', found: { key: 'found.port_taken', args: { port: 1 } }, problem: { code: 'port_taken', args: { port: 1 } } }] })
     assert(p.sees(T['ui.port']), p.panel.seen)

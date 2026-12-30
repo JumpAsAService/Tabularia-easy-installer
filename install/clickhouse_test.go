@@ -132,10 +132,8 @@ func TestTheChecksOfClickHouse(t *testing.T) {
 	if c := look("", "massive", Here)["samples"]; c.Level != Warning || c.Problem.Code != "samples_massive" {
 		t.Errorf("a billion rows: %+v", c)
 	}
-	for _, c := range []map[string]Check{look("", "robust", Here), look("", "massive", Elsewhere)} {
-		if _, there := c["samples"]; there {
-			t.Error("advised against without a reason")
-		}
+	if c := look("", "massive", Elsewhere)["samples"]; c.Problem != nil {
+		t.Errorf("advised against without a reason: %+v", c)
 	}
 }
 

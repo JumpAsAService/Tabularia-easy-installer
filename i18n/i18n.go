@@ -92,6 +92,9 @@ func (c *Catalog) Msg(m engine.Msg) string {
 		if f[2] == "|gb" {
 			return c.GB(number(v))
 		}
+		if f[2] == "|size" { // of the sample data
+			return c.T("size." + fmt.Sprint(v))
+		}
 		return fmt.Sprint(v)
 	})
 }

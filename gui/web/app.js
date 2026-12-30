@@ -45,7 +45,7 @@ const gb = (n) => {
   return (g < 9.95 && g % 1 ? g.toFixed(1) : g.toFixed(0)).replace('.', S.lang === 'it' ? ',' : '.') + ' GB'
 }
 function t(key, args = {}) {
-  return (S.text[key] ?? key).replace(/\{(\w+)(\|gb)?\}/g, (all, k, f) => (k in args ? (f ? gb(args[k]) : args[k]) : all))
+  return (S.text[key] ?? key).replace(/\{(\w+)(\|\w+)?\}/g, (all, k, f) => (k in args ? (f === '|gb' ? gb(args[k]) : f === '|size' ? t(`size.${args[k]}`) : args[k]) : all))
 }
 const say = (m) => (m ? t(m.key, m.args) : '')
 const title = (p) => t(`problem.${p.code}.title`, p.args)
@@ -209,9 +209,10 @@ async function look(quiet) {
   const mine = ++looked
   if (!quiet) { checks = null; render() }
   answers.extras ??= structuredClone(S.options.extras ?? {})
-  const { data } = await call(`/api/checks?samples=${answers.samples}&port=${answers.port}&extras=${made()}`)
+  const { data } = await call(`/api/checks?samples=${sized ? answers.samples : 'advised'}&port=${answers.port}&extras=${made()}`)
   if (mine !== looked) return // the answer to an earlier question
   checks = data
+  if (!sized) answers.samples = advised() || answers.samples
   render()
   watch()
 }
@@ -508,7 +509,9 @@ function checksList() {
 
 // the answers, kept while the page changes around them
 const answers = { email: '', password: '', port: '', samples: '', extras: null }
+let sized = false // the size of the sample data was chosen, here or before: until then it is the one advised
 let more = false // the advanced options are open
+const advised = () => checks?.find((c) => c.id === 'samples')?.size
 
 /** One question with its few answers in a row: the choice slides along it. */
 function track(name, all, chosen, pick, about) {
@@ -534,13 +537,19 @@ async function speak(lang) {
 
 /** The sample data: yes or no, and among the advanced options how much of it. */
 function samples(changed) {
-  let size = answers.samples === 'none' ? S.sizes[0].id : answers.samples
+  let size = answers.samples === 'none' ? advised() || S.sizes[0].id : answers.samples
   const hint = h('div.hint', { id: 'samples-hint', 'aria-live': 'polite' }), about = h('div.hint', { id: 'size-hint', 'aria-live': 'polite' }), advice = h('div.advice', { role: 'status', hidden: true })
-  const set = (id) => { answers.samples = id; tell(); changed(); render() }
+  const set = (id) => { sized = true; answers.samples = id; tell(); changed(); render() }
   const much = h('fieldset.field', {}, h('legend', {}, t('ui.samples_much')), track('size', S.sizes.map((s) => [s.id, t(`size.${s.id}`)]), size, (id) => { size = id; set(id) }, about.id), about, advice)
   const tell = () => unfold([hint, much, about, advice], () => {
+    if (!sized && size !== answers.samples) { // the checks have said which
+      size = answers.samples
+      much.querySelector(`#size-${size}`).checked = true
+      much.querySelector('.choice').style.setProperty('--at', S.sizes.findIndex((x) => x.id === size))
+    }
+    const best = advised()
     const s = S.sizes.find((x) => x.id === size), none = answers.samples === 'none'
-    hint.textContent = none ? t('size.none_about') : t('ui.samples_about', { time: t(`size.${size}_time`) })
+    hint.textContent = none ? t('size.none_about') : t(size === best ? 'ui.samples_about_advised' : 'ui.samples_about', { size, time: t(`size.${size}_time`) })
     much.hidden = none
     // said here too: the checks may be out of sight
     const wrong = checks?.find((c) => c.level === 'fail' && c.problem.code === 'little_disk_samples')?.problem
@@ -548,7 +557,7 @@ function samples(changed) {
     advice.hidden = !heavy || none
     advice.replaceChildren(...(heavy ? [icon('triangle-alert'), h('div', {}, h('b', {}, title(heavy)), h('p', {}, remedy(heavy)))] : []))
     about.className = `hint${wrong ? ' bad' : ''}`
-    about.textContent = wrong ? whole(wrong) : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk })
+    about.textContent = wrong ? whole(wrong) : t('ui.samples_size', { orders: count(s.orders), activities: count(s.activities), time: t(`size.${s.id}_time`), disk: s.disk }) + (best ? ` · ${t(best === size ? 'ui.samples_best' : 'ui.samples_better', { size: best })}` : '')
   })
   tell()
   const want = track('samples', [['yes', t('ui.samples_yes')], ['none', t('ui.samples_no')]], answers.samples === 'none' ? 'none' : 'yes', (id) => set(id === 'none' ? id : size), hint.id)
@@ -794,7 +803,7 @@ function today(about) {
 
 const views = {
   setup() {
-    answers.email ||= S.options.email; answers.port ||= S.options.port; answers.samples ||= S.options.samples || S.sizes[0].id; answers.extras ??= structuredClone(S.options.extras ?? {})
+    answers.email ||= S.options.email; answers.port ||= S.options.port; sized ||= !!S.options.samples; answers.samples ||= S.options.samples || S.sizes[0].id; answers.extras ??= structuredClone(S.options.extras ?? {})
     const list = h('div'), found = h('p.small')
     const field = (id, type, hint, more = {}) => {
       const input = h('input', { id, name: id, type, value: answers[id], autocomplete: 'off', spellcheck: false, 'aria-describedby': `${id}-hint`, ...more })
@@ -833,7 +842,7 @@ const views = {
       if (was !== is) {
         const swap = () => list.replaceChildren(checksList())
         list.dataset.of = is; if (was === undefined) swap(); else checked(list, was === '', swap) // in a panel just made they are there already
-        data.tell(); optionals.tell()
+        data.tell(); optionals.tell(); terminal() // which name the size
         found.textContent = (checks ?? []).map((c) => say(c.found)).join(' · ')
         if (checks?.some((c) => c.level === 'fail' && c.id === 'port')) reveal() // where it is changed
       }

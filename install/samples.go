@@ -28,14 +28,21 @@ type Size struct {
 	Activities int64  `json:"activities"` // of the CRM
 	Disk       int64  `json:"disk"`       // free disk it wants, on top of the rest
 	Memory     int64  `json:"memory"`     // free memory, while it loads
+
+	// The computer its flows run well on: what Docker has, and the cores. Without them it is
+	// never the one advised.
+	Docker int64 `json:"-"`
+	CPUs   int   `json:"-"`
 }
 
-// Sizes from the smallest. Numbers of infrastructure/sampledb in Tabularia.
+// Sizes from the smallest. Numbers of infrastructure/sampledb in Tabularia. The joins of the
+// robust one, 42 million rows with 42, want 1.9 GB in each of the two processes of the worker
+// (workerMemory): with 20 GB there is some to spare.
 var Sizes = []Size{
-	{"small", 30_000, 60_000, 1 * gb, 1 * gb},
-	{"medium", 1_000_000, 2_000_000, 4 * gb, 3 * gb},
-	{"robust", 12_000_000, 60_000_000, 20 * gb, 3 * gb},
-	{"massive", 12_000_000, 1_000_000_000, 50 * gb, 3 * gb},
+	{"small", 30_000, 60_000, 1 * gb, 1 * gb, 1, 1},
+	{"medium", 1_000_000, 2_000_000, 4 * gb, 3 * gb, 8 * gb, 4},
+	{"robust", 12_000_000, 60_000_000, 20 * gb, 3 * gb, 20 * gb, 8},
+	{"massive", 12_000_000, 1_000_000_000, 50 * gb, 3 * gb, 0, 0},
 }
 
 // size of the sample data asked for; the zero one when there is none.
@@ -46,6 +53,21 @@ func (o Options) size() Size {
 		}
 	}
 	return Size{}
+}
+
+// AdvisedSamples asks Checks for the size it advises. It is not an answer: an installation is
+// told one of Sizes.
+const AdvisedSamples = "advised"
+
+// advised is the largest size that runs well on a computer with this memory for Docker, these
+// cores, and room on the disk for so much of it; the smallest when none does.
+func advised(docker int64, cpus int, room int64) string {
+	for _, s := range slices.Backward(Sizes) {
+		if s.Docker > 0 && docker >= s.Docker*95/100 && cpus >= s.CPUs && room >= s.Disk {
+			return s.ID
+		}
+	}
+	return Sizes[0].ID
 }
 
 const samplesJob = "sampledb-init"
