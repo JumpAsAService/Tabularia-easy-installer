@@ -103,6 +103,30 @@ func TestTheWorkersLeaveRoomForTheRest(t *testing.T) {
 	}
 }
 
+// Administration → Workers sets how many workers there are and the memory of each, without
+// anybody having to know of an option of the chart.
+func TestTheWorkersAreSetFromThePanel(t *testing.T) {
+	for docker, most := range map[int64]map[string]string{
+		0:       {"worker": "", "documentsWorker": "", "previewWorker": ""}, // not known: the chart's own
+		4 * gb:  {"worker": "2048Mi", "documentsWorker": "2048Mi", "previewWorker": "2048Mi"},
+		24 * gb: {"worker": "22528Mi", "documentsWorker": "22528Mi", "previewWorker": "22528Mi"},
+	} {
+		v := values(opts(), NewKeys(""), "UTC", docker)
+		for w, want := range most {
+			if got, _ := v[w].(vals)["panelMaxMemory"].(string); got != want {
+				t.Errorf("of %d GB, %s goes up to %q, want %q", docker/gb, w, got, want)
+			}
+		}
+		if got, _ := v["adminScaling"].(vals)["machineMemory"].(string); (got != "") != (docker > 0) {
+			t.Errorf("of %d GB, the panel is told %q", docker/gb, got)
+		}
+		m := must(render(v))
+		if !strings.Contains(m, "name: KUBERNETES__SCALING\n") || !strings.Contains(m, "kind: Role\nmetadata:\n  name: tabularia-tabularia-scaler\n") {
+			t.Errorf("of %d GB, the panel cannot change the workers", docker/gb)
+		}
+	}
+}
+
 // All that is made asks for less memory than Docker has at least, also while an upgrade has
 // each program there twice. What does not fit is never started.
 func TestTheLeastMemoryIsEnough(t *testing.T) {

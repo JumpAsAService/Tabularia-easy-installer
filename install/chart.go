@@ -48,16 +48,24 @@ func workerMemory(chart, docker int64) int64 {
 	return min(max(docker/18*3/4*chart, gb), chart*gb)
 }
 
+// restMemory is what Tabularia at rest and its services use, about.
+const restMemory = 2 * gb
+
 // values are the chart's settings for one computer: one copy of everything, and small
 // requests, which here would only keep pods waiting for a core, or for memory, that is free.
 // The chart's own do not fit in the half of 8 GB that Docker Desktop takes. docker is the
 // memory it has.
 func values(o Options, k *Keys, zone string, docker int64) vals {
 	asks := func(cpu string) vals { return vals{"requests": vals{"cpu": cpu, "memory": "64Mi"}} }
+	mib := func(n int64) string { return strconv.FormatInt(n>>20, 10) + "Mi" }
 	worker := func(cpu string, chart int64) vals {
-		r := asks(cpu)
-		r["limits"] = vals{"memory": strconv.FormatInt(workerMemory(chart, docker)>>20, 10) + "Mi"}
-		return vals{"replicaCount": 1, "resources": r}
+		r, own := asks(cpu), workerMemory(chart, docker)
+		r["limits"] = vals{"memory": mib(own)}
+		w := vals{"replicaCount": 1, "resources": r}
+		if docker > 0 { // the most Administration → Workers gives one: what the rest can do without
+			w["panelMaxMemory"] = mib(max(docker-restMemory, own))
+		}
+		return w
 	}
 	s3 := o.storage(k)
 	v := vals{
@@ -90,6 +98,12 @@ func values(o Options, k *Keys, zone string, docker int64) vals {
 		// the Monitoring page: one more pod, which keeps the last 30 days
 		"monitoring": vals{"enabled": true, "extraNamespaces": []any{depsNS}},
 	}
+	// Administration → Workers changes how many workers there are and the memory of each
+	scaling := vals{"enabled": true}
+	if docker > 0 {
+		scaling["machineMemory"] = mib(docker)
+	}
+	v["adminScaling"] = scaling
 	if a := o.Extras.one(ClickHouse); a != nil {
 		s := serverOf(a, ClickHouse, s3, k, o.clickhouseMemory(a, docker))
 		v["externalServices"].(vals)["clickhouse"] = vals{

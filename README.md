@@ -253,7 +253,7 @@ cluster it did not create. Podman, and a Docker on another computer, are recogni
   part, for the pages **Cluster** and **Monitoring** of **Administration**, comes from `registry.k8s.io`: where that is
   closed they go without those figures, and the rest works.
 - Tabularia uses about 2 GB of memory at rest. Its workers share three quarters of what Docker has, and what does not
-  fit goes to the disk.
+  fit goes to the disk. How many workers there are, and the memory of each, change from **Administration → Workers**.
 - It answers on `127.0.0.1` only, in clear. `share` adds a container next to the cluster, `tabularia-network`, with
   no data in it. It comes back with Docker, stays when Tabularia is stopped, to say so to whoever comes, and goes
   away with `uninstall`. The port stays the same for the next time.
